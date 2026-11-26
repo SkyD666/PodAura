@@ -52,10 +52,10 @@ import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SuggestionChip
@@ -73,10 +73,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -90,7 +92,6 @@ import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.setText
-import com.skyd.fundation.ext.format
 import com.skyd.fundation.util.isJvm
 import com.skyd.fundation.util.platform
 import com.skyd.mvi.MviEventListener
@@ -102,9 +103,11 @@ import com.skyd.podaura.ext.toDateTimeString
 import com.skyd.podaura.model.bean.article.ArticleCategoryBean
 import com.skyd.podaura.model.bean.translation.TranslationProfile
 import com.skyd.podaura.model.preference.appearance.read.ReadContentTonalElevationPreference
+import com.skyd.podaura.model.preference.appearance.read.ReadLineHeightPreference
 import com.skyd.podaura.model.preference.appearance.read.ReadTextSizePreference
 import com.skyd.podaura.model.preference.appearance.read.ReadTopBarTonalElevationPreference
 import com.skyd.podaura.ui.component.AnimatedDismissModalBottomSheet
+import com.skyd.podaura.ui.component.dialog.ReadTextSettingsDialog
 import com.skyd.podaura.ui.component.navigation.deeplink.DeepLinkPattern
 import com.skyd.podaura.ui.component.rememberTextSharing
 import com.skyd.podaura.ui.component.webview.HtmlStyleMode
@@ -139,7 +142,7 @@ import podaura.shared.generated.resources.read_screen_get_full_content
 import podaura.shared.generated.resources.read_screen_name
 import podaura.shared.generated.resources.read_screen_open_article_screen
 import podaura.shared.generated.resources.read_screen_show_feed_content
-import podaura.shared.generated.resources.read_screen_text_size
+import podaura.shared.generated.resources.read_screen_text_settings
 import podaura.shared.generated.resources.share
 import podaura.shared.generated.resources.translate_article
 import podaura.shared.generated.resources.translation_configure
@@ -210,7 +213,9 @@ fun ReadScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var openMoreMenu by rememberSaveable { mutableStateOf(false) }
     var openEnclosureBottomSheet by rememberSaveable { mutableStateOf(false) }
-    var openReadTextSizeSliderDialog by rememberSaveable { mutableStateOf(false) }
+    var openReadTextSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var draftTextSize by remember(openReadTextSettingsDialog) { mutableStateOf<Float?>(null) }
+    val textSize = draftTextSize ?: ReadTextSizePreference.size
     var openTranslationBottomSheet by rememberSaveable { mutableStateOf(false) }
 
     val uiState by viewModel.viewState.collectAsStateWithLifecycle()
@@ -288,7 +293,7 @@ fun ReadScreen(
                         expanded = openMoreMenu,
                         onDismissRequest = { openMoreMenu = false },
                         onOpenInBrowserClick = articleLink?.let { { uriHandler.safeOpenUri(it) } },
-                        onReadTextSizeClick = { openReadTextSizeSliderDialog = true },
+                        onReadTextSettingsClick = { openReadTextSettingsDialog = true },
                         onTranslateClick = { openTranslationBottomSheet = true },
                         contentSource = successState?.contentSource ?: ReadContentSource.Feed,
                         fullContentActionEnabled = !uiState.fullContentLoading && (
@@ -376,6 +381,7 @@ fun ReadScreen(
                 is ArticleState.Success -> {
                     Content(
                         articleState = articleState,
+                        textSize = textSize,
                         onPlay = { playMedia(it) },
                         translationState = uiState.translationState,
                         onTranslationDisplayModeChange = {
@@ -434,11 +440,11 @@ fun ReadScreen(
 
     WaitingDialog(visible = uiState.loadingDialog || uiState.fullContentLoading)
 
-    if (openReadTextSizeSliderDialog) {
-        ReadTextSizeSliderDialog(
-            onDismissRequest = { openReadTextSizeSliderDialog = false },
-        )
-    }
+    ReadTextSettingsDialog(
+        visible = openReadTextSettingsDialog,
+        onDismissRequest = { openReadTextSettingsDialog = false },
+        onTextSizePreview = { draftTextSize = it },
+    )
 
     if (openTranslationBottomSheet) {
         val article = uiState.articleState as? ArticleState.Success
@@ -500,6 +506,7 @@ private fun CategoryArea(categories: List<ArticleCategoryBean>) {
 @Composable
 private fun Content(
     articleState: ArticleState.Success,
+    textSize: Float,
     onPlay: (String) -> Unit,
     translationState: TranslationState,
     onTranslationDisplayModeChange: (TranslationDisplayMode) -> Unit,
@@ -652,24 +659,30 @@ private fun Content(
         }
     }
     MediaRow(articleWithFeed = articleState.article, onPlay = onPlay)
-    PodAuraWebView(
-        modifier = Modifier.fillMaxWidth(),
-        content = displayedHtml,
-        baseUrl = articleState.displayedSourceUrl,
-        refererDomain = articleState.displayedSourceUrl?.httpDomain(),
-        styleMode = if (articleState.contentSource == ReadContentSource.FullText) {
-            HtmlStyleMode.HarmonizedSource
-        } else {
-            HtmlStyleMode.ReaderTheme
-        },
-        horizontalPadding = 16f,
-        onImageClick = { imageUrl, _ ->
-            imagePreviewOpener.open(image = imageUrl, title = displayedTitle)
-        },
-        onTimestampClick = { positionSeconds ->
-            onTimestampClick(firstMediaUrl, positionSeconds)
-        },
-    )
+    val colors = MaterialTheme.colorScheme
+    val bodyColor = lerp(start = colors.onSurfaceVariant, stop = colors.onSurface, fraction = 0.4f)
+    ProvideTextStyle(TextStyle(color = bodyColor)) {
+        PodAuraWebView(
+            modifier = Modifier.fillMaxWidth(),
+            content = displayedHtml,
+            baseUrl = articleState.displayedSourceUrl,
+            refererDomain = articleState.displayedSourceUrl?.httpDomain(),
+            styleMode = if (articleState.contentSource == ReadContentSource.FullText) {
+                HtmlStyleMode.HarmonizedSource
+            } else {
+                HtmlStyleMode.ReaderTheme
+            },
+            horizontalPadding = 16f,
+            readerFontSize = textSize,
+            lineHeightMultiplier = ReadLineHeightPreference.multiplier,
+            onImageClick = { imageUrl, _ ->
+                imagePreviewOpener.open(image = imageUrl, title = displayedTitle)
+            },
+            onTimestampClick = { positionSeconds ->
+                onTimestampClick(firstMediaUrl, positionSeconds)
+            },
+        )
+    }
     CategoryArea(article.categories)
 }
 
@@ -678,7 +691,7 @@ private fun MoreMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
     onOpenInBrowserClick: (() -> Unit)?,
-    onReadTextSizeClick: () -> Unit,
+    onReadTextSettingsClick: () -> Unit,
     onTranslateClick: () -> Unit,
     contentSource: ReadContentSource,
     fullContentActionEnabled: Boolean,
@@ -695,7 +708,7 @@ private fun MoreMenu(
                     Res.string.read_screen_get_full_content
                 }
             ),
-            stringResource(Res.string.read_screen_text_size),
+            stringResource(Res.string.read_screen_text_settings),
             stringResource(Res.string.translate_article),
             stringResource(Res.string.read_screen_open_article_screen),
         )
@@ -721,7 +734,7 @@ private fun MoreMenu(
             },
             {
                 onDismissRequest()
-                onReadTextSizeClick()
+                onReadTextSettingsClick()
             },
             {
                 onDismissRequest()
@@ -939,36 +952,6 @@ private fun TranslationProfilePicker(
                     },
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ReadTextSizeSliderDialog(
-    modifier: Modifier = Modifier,
-    onDismissRequest: () -> Unit,
-) {
-    AnimatedDismissModalBottomSheet(
-        onDismissRequest = onDismissRequest
-    ) {
-        Column(
-            modifier = modifier.padding(bottom = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val scope = rememberCoroutineScope()
-            val textSize = ReadTextSizePreference.current
-            Text(
-                modifier = Modifier.padding(start = 16.dp),
-                text = "${textSize.format(2)} Sp",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Slider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                valueRange = 12f..50f,
-                value = textSize,
-                onValueChange = { ReadTextSizePreference.put(scope = scope, value = it) },
-            )
         }
     }
 }

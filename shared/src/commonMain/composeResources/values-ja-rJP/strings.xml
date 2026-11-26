@@ -357,6 +357,8 @@
     <string name="request_headers_screen_key">キー</string>
     <string name="request_headers_screen_value">値</string>
     <string name="player_config_screen_show_progress_indicator">進捗インジケーター</string>
+    <string name="read_screen_text_settings">文字サイズと行間</string>
+    <string name="read_screen_line_spacing">行間</string>
     <string name="read_screen_text_size">テキストサイズ</string>
     <string name="download_without_notifications_tip">通知なしでダウンロードを開始しました</string>
     <string name="open_notification_settings">設定</string>

@@ -370,6 +370,8 @@
     <string name="request_headers_screen_key">Anahtar</string>
     <string name="request_headers_screen_value">Değer</string>
     <string name="player_config_screen_show_progress_indicator">İlerleme göstergesi</string>
+    <string name="read_screen_text_settings">Metin boyutu ve satır aralığı</string>
+    <string name="read_screen_line_spacing">Satır aralığı</string>
     <string name="read_screen_text_size">Metin boyutu</string>
     <string name="download_without_notifications_tip">İndirme bildirim olmadan başlatıldı</string>
     <string name="open_notification_settings">Ayarlar</string>

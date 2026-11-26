@@ -1,6 +1,14 @@
 package com.skyd.podaura.ui.component.webview
 
 object WebViewHtml {
+    // Inline !important declarations outrank the reader stylesheet.
+    const val CLEAR_INLINE_LINE_HEIGHT = """
+var styled = document.querySelectorAll("article [style]");
+for (var i = 0; i < styled.length; i++) {
+    styled[i].style.removeProperty("line-height");
+}
+"""
+
     const val HTML: String = """
 <!DOCTYPE html>
 <html dir="auto">
@@ -18,6 +26,9 @@ object WebViewHtml {
         %s
     </article>
 </main>
+<script>
+%s
+</script>
 <script>
 %s
 </script>

@@ -2,8 +2,12 @@ package com.skyd.fundation.config
 
 import java.io.File
 
+private val databaseDirectory = databaseDirectoryName(
+    isDebug = Const::class.java.getResource("/META-INF/podaura-release") == null,
+)
+
 val Const.DB_DIR: String
-    get() = appDirectories.dataDir + File.separator + "Database"
+    get() = File(appDirectories.dataDir, databaseDirectory).path
 val Const.DATA_STORE_DIR: String
     get() = appDirectories.dataDir + File.separator + "DataStore"
 actual val Const.FEED_ICON_DIR: String

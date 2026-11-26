@@ -1,7 +1,9 @@
 package com.skyd.podaura.ui.component.webview
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.toArgb
 import com.fleeksoft.ksoup.Ksoup
 
@@ -30,7 +32,8 @@ internal data class HtmlRenderPalette(
 internal fun currentHtmlRenderPalette(): HtmlRenderPalette {
     val colors = MaterialTheme.colorScheme
     return HtmlRenderPalette(
-        onSurface = colors.onSurface.toArgb(),
+        // Neutral source text follows the same foreground as unstyled paragraphs.
+        onSurface = LocalTextStyle.current.color.takeOrElse { colors.onSurface }.toArgb(),
         onSurfaceVariant = colors.onSurfaceVariant.toArgb(),
         primary = colors.primary.toArgb(),
         secondary = colors.secondary.toArgb(),
@@ -67,6 +70,7 @@ internal fun String.resolveThemeColorTokens(palette: HtmlRenderPalette): String 
         }
         color.toCssColor()
     }
+
     val document = Ksoup.parseBodyFragment(this)
     document.body().select("[style]").forEach { element ->
         element.attr("style", resolveStyle(element.attr("style")))

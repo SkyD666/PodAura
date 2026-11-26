@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Tonality
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -22,9 +23,13 @@ import androidx.navigation3.runtime.NavKey
 import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
+import com.skyd.fundation.ext.format
 import com.skyd.podaura.model.preference.appearance.feed.TonalElevationPreferenceUtil
 import com.skyd.podaura.model.preference.appearance.read.ReadContentTonalElevationPreference
+import com.skyd.podaura.model.preference.appearance.read.ReadLineHeightPreference
+import com.skyd.podaura.model.preference.appearance.read.ReadTextSizePreference
 import com.skyd.podaura.model.preference.appearance.read.ReadTopBarTonalElevationPreference
+import com.skyd.podaura.ui.component.dialog.ReadTextSettingsDialog
 import com.skyd.podaura.ui.screen.settings.appearance.feed.TonalElevationDialog
 import com.skyd.settings.BaseSettingsItem
 import com.skyd.settings.SettingsLazyColumn
@@ -32,6 +37,7 @@ import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import podaura.shared.generated.resources.Res
+import podaura.shared.generated.resources.read_screen_text_settings
 import podaura.shared.generated.resources.read_style_screen_content_category
 import podaura.shared.generated.resources.read_style_screen_name
 import podaura.shared.generated.resources.read_style_screen_top_bar_category
@@ -47,6 +53,7 @@ fun ReadStyleScreen(
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
+    var openReadTextSettingsDialog by rememberSaveable { mutableStateOf(false) }
 
     ComponeScaffold(
         topBar = {
@@ -81,6 +88,16 @@ fun ReadStyleScreen(
                 }
             }
             group(text = { getString(Res.string.read_style_screen_content_category) }) {
+                item {
+                    val textSize = ReadTextSizePreference.size.format(1)
+                    val lineHeight = ReadLineHeightPreference.multiplier.format(1)
+                    BaseSettingsItem(
+                        icon = rememberVectorPainter(Icons.Outlined.FormatSize),
+                        text = stringResource(Res.string.read_screen_text_settings),
+                        descriptionText = "$textSize sp · $lineHeight×",
+                        onClick = { openReadTextSettingsDialog = true },
+                    )
+                }
                 item {
                     BaseSettingsItem(
                         icon = rememberVectorPainter(Icons.Outlined.Tonality),
@@ -117,4 +134,9 @@ fun ReadStyleScreen(
             )
         }
     }
+
+    ReadTextSettingsDialog(
+        visible = openReadTextSettingsDialog,
+        onDismissRequest = { openReadTextSettingsDialog = false },
+    )
 }

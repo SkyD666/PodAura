@@ -25,7 +25,7 @@ object WebViewStyle {
     fun get(
         fontSize: Float,
         fontPath: String? = null,
-        lineHeight: String,
+        lineHeightMultiplier: Float?,
         letterSpacing: Float,
         horizontalPadding: Float,
         textColor: Int,
@@ -48,7 +48,7 @@ ${applyFontFace(fontPath)}
 :root {
     ${applyFontFamily(fontPath)}
     --font-size: ${fontSize.toInt()}px;
-    --line-height: ${lineHeight};
+    --line-height: ${lineHeightMultiplier ?: "inherit"};
     --letter-spacing: ${letterSpacing}px;
     --text-margin: ${horizontalPadding}px;
     --text-color: ${argbToCssColor(textColor)};
@@ -101,6 +101,8 @@ body > main > article {
     margin-left: var(--text-margin) !important;
     margin-right: var(--text-margin) !important;
 }
+
+${if (lineHeightMultiplier != null) "article, article * { line-height: var(--line-height) ${readerPriority(harmonizedSource)}; }" else ""}
 
 /* Page  */
 body {

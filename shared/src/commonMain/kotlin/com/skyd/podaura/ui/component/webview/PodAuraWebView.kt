@@ -11,6 +11,8 @@ expect fun PodAuraWebView(
     refererDomain: String? = null,
     styleMode: HtmlStyleMode = HtmlStyleMode.ReaderTheme,
     horizontalPadding: Float = 0f,
+    readerFontSize: Float? = null,
+    lineHeightMultiplier: Float? = null,
     onImageClick: ((imageUrl: String, alt: String) -> Unit)? = null,
     onTimestampClick: ((positionSeconds: Long) -> Unit)? = null,
 )

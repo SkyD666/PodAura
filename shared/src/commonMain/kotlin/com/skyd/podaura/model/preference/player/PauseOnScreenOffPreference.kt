@@ -8,6 +8,6 @@ import com.skyd.podaura.model.preference.BasePreference
 object PauseOnScreenOffPreference : BasePreference<Boolean>() {
     private const val PAUSE_ON_SCREEN_OFF = "pauseOnScreenOff"
 
-    override val default = true
+    override val default = false
     override val key = booleanPreferencesKey(PAUSE_ON_SCREEN_OFF)
 }

@@ -7,6 +7,13 @@ import kotlin.test.assertFalse
 class WebViewStyleTest {
 
     @Test
+    fun appliesUnitlessReaderLineHeightToUnwrappedArticleText() {
+        val css = harmonizedSourceCss()
+        assertContains(css, "--line-height: 1.4;")
+        assertContains(css, "article, article * { line-height: var(--line-height)")
+    }
+
+    @Test
     fun keepsListMarkersVisibleInHarmonizedSourceMode() {
         val css = harmonizedSourceCss()
 
@@ -57,7 +64,7 @@ class WebViewStyleTest {
 
     private fun harmonizedSourceCss(): String = WebViewStyle.get(
         fontSize = 16f,
-        lineHeight = "1.4",
+        lineHeightMultiplier = 1.4f,
         letterSpacing = 0f,
         horizontalPadding = 16f,
         textColor = 0xFF111111.toInt(),

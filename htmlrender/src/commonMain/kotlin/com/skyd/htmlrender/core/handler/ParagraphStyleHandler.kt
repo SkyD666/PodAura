@@ -1,6 +1,7 @@
 package com.skyd.htmlrender.core.handler
 
 import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.unit.TextUnit
 import com.fleeksoft.ksoup.nodes.Node
 import com.skyd.htmlrender.base.css.model.CSSDeclaration
 import com.skyd.htmlrender.base.model.TextStyler
@@ -22,6 +23,9 @@ class ParagraphStyleHandler(
         if (isParagraph) {
             super.addTagStylers(list, node, cssDeclarations, styleConfig)
         }
-        list.add(ParagraphStyleStyler { newStyle(styleConfig) })
+        list.add(ParagraphStyleStyler {
+            val style = newStyle(styleConfig)
+            if (styleConfig.lineHeightMultiplier == null) style else style.copy(lineHeight = TextUnit.Unspecified)
+        })
     }
 }

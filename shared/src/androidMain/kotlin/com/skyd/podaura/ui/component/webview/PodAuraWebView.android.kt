@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
@@ -28,6 +29,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.skyd.podaura.ext.safeOpenUri
 import com.skyd.podaura.model.preference.appearance.read.ReadContentTonalElevationPreference
 import com.skyd.podaura.model.preference.appearance.read.ReadTextSizePreference
+import kotlin.math.roundToInt
 
 
 @Composable
@@ -38,6 +40,8 @@ actual fun PodAuraWebView(
     refererDomain: String?,
     styleMode: HtmlStyleMode,
     horizontalPadding: Float,
+    readerFontSize: Float?,
+    lineHeightMultiplier: Float?,
     onImageClick: ((imageUrl: String, alt: String) -> Unit)?,
     onTimestampClick: ((positionSeconds: Long) -> Unit)?,
 ) {
@@ -53,10 +57,12 @@ actual fun PodAuraWebView(
     val linkTextColor: Int = MaterialTheme.colorScheme.primary.toArgb()
     val subheadBold = true
     val subheadUpperCase = false
-    val fontSize = ReadTextSizePreference.current
+    val baseSize =
+        if (readerFontSize == null) ReadTextSizePreference.size else ReadTextSizePreference.default
+    val systemFontScale = LocalConfiguration.current.fontScale
+    val textZoom = readerFontSize?.let { (100f * systemFontScale * it / baseSize).roundToInt() }
     val letterSpacing: Float =
         if (textStyle.letterSpacing.isSp) textStyle.letterSpacing.value else 0f
-    val lineHeight = textStyle.lineHeight.run { if (isEm) "${this}em" else "${this}px" }
     val imgMargin = horizontalPadding
     val imgBorderRadius = 0
     val codeTextColor = MaterialTheme.colorScheme.tertiary.toArgb()
@@ -102,8 +108,8 @@ actual fun PodAuraWebView(
     }
     val html = WebViewHtml.HTML.format(
         WebViewStyle.get(
-            fontSize = fontSize,
-            lineHeight = lineHeight,
+            fontSize = baseSize,
+            lineHeightMultiplier = lineHeightMultiplier,
             letterSpacing = letterSpacing,
             horizontalPadding = horizontalPadding,
             textColor = textColor,
@@ -124,6 +130,7 @@ actual fun PodAuraWebView(
         ),
         baseUrl.orEmpty().escapeHtmlAttribute(),
         renderedContent,
+        if (lineHeightMultiplier != null) WebViewHtml.CLEAR_INLINE_LINE_HEIGHT else "",
         WebViewScript.get(bionicReading),
     )
     AndroidView(
@@ -138,7 +145,8 @@ actual fun PodAuraWebView(
                 this.webViewClient = webViewClient
                 removeJavascriptInterface(JavaScriptInterface.NAME)
                 addJavascriptInterface(javaScriptInterface, JavaScriptInterface.NAME)
-                settings.defaultFontSize = fontSize.toInt()
+                settings.defaultFontSize = baseSize.toInt()
+                if (textZoom != null) settings.textZoom = textZoom
                 if (holder.loadedHtml != html) {
                     holder.loadedHtml = html
                     // Keep untrusted article HTML on an opaque origin. The escaped <base> in

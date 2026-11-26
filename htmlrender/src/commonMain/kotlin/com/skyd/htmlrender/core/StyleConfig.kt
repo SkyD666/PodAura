@@ -10,6 +10,7 @@ data class StyleConfig(
     val textStyle: TextStyle,
     val linkStyles: TextLinkStyles,
     val uriHandler: UriHandler?,
+    val lineHeightMultiplier: Float? = null,
 ) {
     companion object {
         val Default = StyleConfig(

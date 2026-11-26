@@ -11,6 +11,7 @@ import de.stefan_oltmann.msix.CreateMsixTask
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 
 plugins {
     alias(libs.plugins.android.kotlin.multiplatform.library)
@@ -178,6 +179,16 @@ compose.desktop {
             }
         }
     }
+}
+
+// All JVM release launchers and packages consume the release ProGuard output.
+val releaseMarkerJar = tasks.register<Jar>("jvmReleaseMarkerJar") {
+    description = "Packages the marker that selects the production database directory for JVM releases."
+    archiveFileName.set("podaura-release-marker.jar")
+    from("jvm/src/release/resources")
+}
+tasks.withType<AbstractProguardTask>().matching { it.name == "proguardReleaseJars" }.configureEach {
+    inputFiles.from(releaseMarkerJar.flatMap { it.archiveFile })
 }
 
 // Native executable runs need Compose resources beside the .kexe, outside an app bundle.

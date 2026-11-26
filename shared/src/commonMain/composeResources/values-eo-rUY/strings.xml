@@ -370,6 +370,8 @@
     <string name="request_headers_screen_key">Ŝlosilo</string>
     <string name="request_headers_screen_value">Valoro</string>
     <string name="player_config_screen_show_progress_indicator">Progresindikilo</string>
+    <string name="read_screen_text_settings">Tekstogrando kaj interlinia spaco</string>
+    <string name="read_screen_line_spacing">Interlinia spaco</string>
     <string name="read_screen_text_size">Tekstogrando</string>
     <string name="download_without_notifications_tip">Elŝuto komenciĝis sen sciigoj</string>
     <string name="open_notification_settings">Agordoj</string>

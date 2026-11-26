@@ -370,6 +370,8 @@
     <string name="request_headers_screen_key">键</string>
     <string name="request_headers_screen_value">值</string>
     <string name="player_config_screen_show_progress_indicator">进度指示</string>
+    <string name="read_screen_text_settings">字号与行距</string>
+    <string name="read_screen_line_spacing">行间距</string>
     <string name="read_screen_text_size">文字大小</string>
     <string name="download_without_notifications_tip">下载已开始，但不会显示通知</string>
     <string name="open_notification_settings">设置</string>

@@ -41,7 +41,7 @@ class AppDirectoriesTest {
                 val expectedData = File(if (dataHome == data) data else File(home, ".local/share").path, BuildKonfig.packageName).path
                 val expectedCache = File(if (cacheHome == cache) cache else File(home, ".cache").path, BuildKonfig.packageName).path
                 assertEquals(
-                    expected = listOf(expectedData, expectedCache, File(expectedData, "Database").path),
+                    expected = listOf(expectedData, expectedCache, File(expectedData, "Database-debug").path),
                     actual = output,
                 )
             } finally {

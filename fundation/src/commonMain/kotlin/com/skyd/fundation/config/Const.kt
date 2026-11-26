@@ -1,5 +1,8 @@
 package com.skyd.fundation.config
 
+internal fun databaseDirectoryName(isDebug: Boolean): String =
+    if (isDebug) "Database-debug" else "Database"
+
 object Const {
     const val GITHUB_REPO = "https://github.com/SkyD666/PodAura"
     const val GITHUB_LATEST_RELEASE = "https://api.github.com/repos/SkyD666/PodAura/releases/latest"
