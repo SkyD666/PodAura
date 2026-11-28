@@ -49,6 +49,7 @@ class IosDownloadPathsTest {
         val directory = PlatformFile(NSTemporaryDirectory() + "ios-download-relocation-${Uuid.random()}")
             .apply { createDirectories() }
         val documents = PlatformFile(directory, "Documents").apply { createDirectories() }
+        val support = PlatformFile(directory, "Library/Application Support")
         val feed = PlatformFile(documents, "播客 feed").apply { createDirectories() }
         val media = PlatformFile(feed, "episode 01.mp3").apply { writeString("local media") }
         val database = DownloadDatabase.instance(
@@ -79,22 +80,27 @@ class IosDownloadPathsTest {
             )
             val external = completed.copy(id = "external", path = "/external/Documents/feed")
             val sibling = completed.copy(id = "sibling", path = "${oldDocuments}Backup/feed")
-            listOf(completed, missing, paused, simulator, external, sibling).forEach { dao.insert(it) }
+            val debug = completed.copy(
+                id = "debug",
+                path = oldDocuments.removeSuffix("Documents") + "Library/Application Support/app/Video-debug/feed",
+            )
+            listOf(completed, missing, paused, simulator, external, sibling, debug).forEach { dao.insert(it) }
 
             assertTrue(media.exists()) // The media library scans the current Documents directory.
             assertFalse(FileUtil.finalFileExists(completed.path, completed.fileName))
 
-            relocateIosDownloadPaths(dao, documents.path)
+            relocateIosDownloadPaths(dao = dao, documentsPath = documents.path, applicationSupportPath = support.path)
 
             assertEquals(completed.copy(path = feed.path), dao.find(completed.id))
             assertTrue(FileUtil.finalFileExists(dao.find(completed.id)!!.path, completed.fileName))
             assertFalse(FileUtil.finalFileExists(dao.find(missing.id)!!.path, missing.fileName))
             assertEquals(paused.copy(path = feed.path), dao.find(paused.id))
             assertEquals(simulator.copy(path = feed.path), dao.find(simulator.id))
+            assertEquals(debug.copy(path = "${support.path}/app/Video-debug/feed"), dao.find(debug.id))
             assertEquals(external, dao.find(external.id))
             assertEquals(sibling, dao.find(sibling.id))
 
-            relocateIosDownloadPaths(dao, documents.path)
+            relocateIosDownloadPaths(dao = dao, documentsPath = documents.path, applicationSupportPath = support.path)
             assertEquals(completed.copy(path = feed.path), dao.find(completed.id))
         } finally {
             database.close()

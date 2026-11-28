@@ -1,12 +1,14 @@
 package com.skyd.podaura.model.preference.data.medialib
 
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.skyd.fundation.config.buildScopedStorageName
 import com.skyd.podaura.model.preference.persistDirectoryLocation
 import com.skyd.podaura.model.preference.resetDirectoryLocation
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.name
 
-private val mediaLibBookmarkKey = stringPreferencesKey("mediaLibLocationBookmark")
+private val mediaLibBookmarkKey =
+    stringPreferencesKey(buildScopedStorageName("mediaLibLocationBookmark"))
 
 suspend fun persistMediaLibraryLocation(directory: PlatformFile): String {
     val locationKey = checkNotNull(MediaLibLocationPreference.key) {

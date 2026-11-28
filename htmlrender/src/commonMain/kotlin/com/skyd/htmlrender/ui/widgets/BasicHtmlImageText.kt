@@ -1,7 +1,10 @@
 package com.skyd.htmlrender.ui.widgets
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
@@ -16,6 +19,7 @@ import com.skyd.htmlrender.core.styler.ImageAnnotatedStyler
 import com.skyd.htmlrender.core.styler.LinkAnnotatedStyler
 import com.skyd.htmlrender.ui.handler.AnnotatedMarginHandler
 import com.skyd.htmlrender.ui.handler.ListItemAnnotatedHandler
+import com.skyd.htmlrender.ui.listItemTags
 import com.skyd.htmlrender.ui.state.HtmlContentState
 import com.skyd.htmlrender.ui.state.rememberHtmlAnnotator
 import com.skyd.htmlrender.ui.state.rememberHtmlContentState
@@ -26,7 +30,7 @@ import com.skyd.htmlrender.ui.styler.UnorderedListStyler
 @Composable
 fun BasicHtmlImageText(
     html: String?,
-    imageContent: @Composable (ColumnScope.(imgUrl: String) -> Unit),
+    imageContent: @Composable (ColumnScope.(imgUrl: String, linkUrl: String?) -> Unit),
     linkContent: @Composable (ColumnScope.(link: AnnotatedString) -> Unit),
     modifier: Modifier = Modifier,
     styleConfig: StyleConfig = StyleConfig.Default,
@@ -55,7 +59,7 @@ fun BasicHtmlImageText(
     ),
     baseUri: String = "",
     renderDefault: @Composable ColumnScope.(AnnotatedString) -> Unit = { text ->
-        BasicText(
+        HtmlText(
             text = text,
             modifier = Modifier.fillMaxWidth(),
             style = styleConfig.textStyle,
@@ -85,14 +89,28 @@ fun BasicHtmlImageText(
 fun ColumnScope.defaultImageTextRenderTag(
     annotation: AnnotatedString.Range<String>,
     string: AnnotatedString,
-    imageContent: @Composable (ColumnScope.(imgUrl: String) -> Unit),
+    imageContent: @Composable (ColumnScope.(imgUrl: String, linkUrl: String?) -> Unit),
     linkContent: @Composable (ColumnScope.(link: AnnotatedString) -> Unit),
     defaultStyle: TextStyle = TextStyle.Default,
     renderDefault: @Composable (ColumnScope.(AnnotatedString) -> Unit)
 ) {
     when (annotation.tag) {
         ImageAnnotatedStyler.TAG_NAME -> {
-            imageContent(annotation.item)
+            val linkUrl = string.getStringAnnotations(
+                tag = ImageAnnotatedStyler.LINK_TAG,
+                start = annotation.start,
+                end = annotation.end,
+            ).firstOrNull()?.item
+            val marker = listItemTags.firstNotNullOfOrNull { tag ->
+                string.getStringAnnotations(tag = tag, start = 0, end = string.length).firstOrNull()
+            }
+            if (marker == null) {
+                imageContent(annotation.item, linkUrl)
+            } else {
+                ListItemRow(string = string, marker = marker.item, style = defaultStyle) {
+                    Column { imageContent(annotation.item, linkUrl) }
+                }
+            }
         }
 
         LinkAnnotatedStyler.TAG_NAME -> {
@@ -100,23 +118,14 @@ fun ColumnScope.defaultImageTextRenderTag(
         }
 
         OrderedListStyler.TAG_NAME, UnorderedListStyler.TAG_NAME -> {
-            MarginWrapper(string, defaultStyle) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    BasicText(
-                        text = annotation.item,
-                        modifier = Modifier
-                            .width(20.dp)
-                            .alignByBaseline(),
-                        defaultStyle.copy(textAlign = TextAlign.Center)
-                    )
-                    BasicText(
-                        text = string,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alignByBaseline(),
-                        style = defaultStyle
-                    )
-                }
+            ListItemRow(string = string, marker = annotation.item, style = defaultStyle) {
+                HtmlText(
+                    text = string,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alignByBaseline(),
+                    style = defaultStyle,
+                )
             }
         }
 
@@ -124,6 +133,31 @@ fun ColumnScope.defaultImageTextRenderTag(
             MarginWrapper(string, defaultStyle) {
                 this@defaultImageTextRenderTag.renderDefault(string)
             }
+        }
+    }
+}
+
+@Composable
+private fun ListItemRow(
+    string: AnnotatedString,
+    marker: String,
+    style: TextStyle,
+    content: @Composable RowScope.() -> Unit,
+) {
+    MarginWrapper(string, style) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            if (marker.isEmpty()) {
+                Spacer(Modifier.width(20.dp))
+            } else {
+                BasicText(
+                    text = marker,
+                    modifier = Modifier
+                        .width(20.dp)
+                        .alignByBaseline(),
+                    style = style.copy(textAlign = TextAlign.Center),
+                )
+            }
+            content()
         }
     }
 }

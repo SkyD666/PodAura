@@ -49,9 +49,14 @@ import com.skyd.htmlrender.core.styler.IParagraphStyleStyler
 import com.skyd.htmlrender.core.styler.ISpanStyleStyler
 import com.skyd.htmlrender.core.styler.IStringAnnotationStyler
 import com.skyd.htmlrender.core.styler.IUrlAnnotationStyler
+import com.skyd.htmlrender.core.styler.NewLineStyler
+import com.skyd.htmlrender.core.styler.ParagraphEndStyler
+import com.skyd.htmlrender.core.styler.ParagraphStartStyler
 import com.skyd.htmlrender.core.util.ParagraphInterval
 import com.skyd.htmlrender.core.util.buildNotOverlapList
+import com.skyd.htmlrender.core.util.readerLineHeights
 import com.skyd.htmlrender.ui.RawHtmlData
+import com.skyd.htmlrender.ui.splitForLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -103,18 +108,56 @@ class HtmlAnnotator(
         styleConfig: StyleConfig,
         getExternalCSS: (suspend (link: String) -> String)? = null
     ): AnnotatedString = withContext(Dispatchers.Default) {
-        val root = toHtmlNode(doc, handlers, cssHandlers, getExternalCSS, styleConfig)
-        AnnotatedString.Builder().apply {
-            val paragraphIntervalList = ArrayList<ParagraphInterval>()
+        render(
+            doc = doc,
+            styleConfig = styleConfig,
+            getExternalCSS = getExternalCSS
+        ).readerLineHeights(styleConfig)
+    }
 
-            nodeProcessors.forEach { processor ->
+    internal suspend fun renderedParts(
+        raw: RawHtmlData,
+        splitTags: List<String>
+    ): List<AnnotatedString> =
+        withContext(Dispatchers.Default) {
+            val doc = Ksoup.parse(raw.srcHtml, raw.baseUri)
+            val blockBreaks = mutableSetOf<Int>()
+            render(
+                doc = doc,
+                styleConfig = raw.styleConfig,
+                getExternalCSS = null,
+                blockBreaks = blockBreaks
+            )
+                .splitForLayout(tags = splitTags, blockBreaks = blockBreaks)
+                .map { it.readerLineHeights(raw.styleConfig) }
+        }
+
+    private suspend fun render(
+        doc: Document,
+        styleConfig: StyleConfig,
+        getExternalCSS: (suspend (link: String) -> String)?,
+        blockBreaks: MutableSet<Int>? = null,
+    ): AnnotatedString {
+        val root = toHtmlNode(
+            doc = doc,
+            tagHandles = handlers,
+            cssHandles = cssHandlers,
+            getExternalCSS = getExternalCSS,
+            styleConfig = styleConfig,
+        )
+        return AnnotatedString.Builder().apply {
+            val paragraphs = ArrayList<ParagraphInterval>()
+            for (processor in nodeProcessors) {
                 processor.processNode(root)
             }
-
-            handleNode(root, paragraphIntervalList, styleConfig)
-
-            paragraphIntervalList.buildNotOverlapList(length).forEach { e ->
-                addStyle(e.style, e.start, e.end)
+            handleNode(
+                node = root,
+                paragraphIntervalList = paragraphs,
+                styleConfig = styleConfig,
+                breaks = ParagraphBreaks(builder = this, blockBreaks = blockBreaks),
+            )
+            for (paragraph in paragraphs.buildNotOverlapList(length)) {
+                addStyle(style = paragraph.style, start = paragraph.start, end = paragraph.end)
             }
         }.toAnnotatedString()
     }
@@ -123,15 +166,21 @@ class HtmlAnnotator(
         node: HtmlNode,
         paragraphIntervalList: ArrayList<ParagraphInterval>,
         styleConfig: StyleConfig,
+        breaks: ParagraphBreaks,
     ) {
         currentCoroutineContext().ensureActive()
         when (node) {
             is StringNode -> {
-                append(node.string)
+                breaks.append(node.string)
             }
 
             is StyleNode -> {
-                handleStyleNode(node, paragraphIntervalList, styleConfig)
+                handleStyleNode(
+                    node = node,
+                    paragraphIntervalList = paragraphIntervalList,
+                    styleConfig = styleConfig,
+                    breaks = breaks,
+                )
             }
         }
     }
@@ -140,10 +189,16 @@ class HtmlAnnotator(
         node: StyleNode,
         paragraphIntervalList: ArrayList<ParagraphInterval>,
         styleConfig: StyleConfig,
+        breaks: ParagraphBreaks,
     ) {
         suspend fun appendChildren() {
             node.children?.forEach { child ->
-                handleNode(child, paragraphIntervalList, styleConfig)
+                handleNode(
+                    node = child,
+                    paragraphIntervalList = paragraphIntervalList,
+                    styleConfig = styleConfig,
+                    breaks = breaks,
+                )
             }
         }
 
@@ -161,7 +216,7 @@ class HtmlAnnotator(
         val urlStylerList = stylers.filterIsInstance<IUrlAnnotationStyler>().toList()
 
         stylers.filterIsInstance<IBeforeChildrenAnnotatedStyler>().forEach {
-            it.beforeChildren(this)
+            if (it is ParagraphStartStyler) breaks.ensure(it.extraLine) else it.beforeChildren(this)
         }
 
         spanStylerList.forEach {
@@ -184,7 +239,7 @@ class HtmlAnnotator(
         val startIndex = length
 
         stylers.filterIsInstance<IAtChildrenBeforeAnnotatedStyler>().forEach {
-            it.atChildrenBefore(this)
+            if (it === NewLineStyler) breaks.append("\n") else it.atChildrenBefore(this)
         }
 
         appendChildren()
@@ -197,7 +252,11 @@ class HtmlAnnotator(
             pop()
         }
 
+        stylers.filterIsInstance<IAfterChildrenAnnotatedStyler>().forEach {
+            if (it is ParagraphEndStyler) breaks.ensure(it.extraLine) else it.afterChildren(this)
+        }
         val endIndex = length
+        if (startIndex == endIndex) return
         paragraphStylerList.map { styler ->
             ParagraphInterval(startIndex, endIndex, styler.getParagraphStyle())
         }.forEach { e ->
@@ -205,9 +264,6 @@ class HtmlAnnotator(
             e.priority = paragraphStylerList.size
         }
 
-        stylers.filterIsInstance<IAfterChildrenAnnotatedStyler>().forEach {
-            it.afterChildren(this)
-        }
     }
 
     private fun registerBuiltInHandlers(pre: Map<String, TagHandler>?) {
@@ -251,7 +307,8 @@ class HtmlAnnotator(
 
         val lineThroughHandler by lazy {
             SpanStyleHandler(false) { styleConfig ->
-                styleConfig.textStyle.toSpanStyle().copy(textDecoration = TextDecoration.LineThrough)
+                styleConfig.textStyle.toSpanStyle()
+                    .copy(textDecoration = TextDecoration.LineThrough)
             }
         }
         registerHandlerIfAbsent("del") { lineThroughHandler }
@@ -312,7 +369,7 @@ class HtmlAnnotator(
         }
 
         registerHandlerIfAbsent("tt") {
-            SpanStyleHandler { styleConfig ->
+            SpanStyleHandler(isParagraph = false) { styleConfig ->
                 styleConfig.textStyle.toSpanStyle().run { copy(fontFamily = FontFamily.Monospace) }
             }
         }
@@ -417,5 +474,39 @@ class HtmlAnnotator(
         var defaultPreTagHandlers: Map<String, TagHandler>? = null
         var defaultPreCSSHandlers: Map<String, CSSAnnotatedHandler>? = null
         var preNodeProcessors: List<NodeProcessor> = listOf(ParagraphNodeProcessor)
+    }
+}
+
+// Nested block edges request a minimum separation. Explicit breaks always add to the text.
+private class ParagraphBreaks(
+    private val builder: AnnotatedString.Builder,
+    private val blockBreaks: MutableSet<Int>?,
+) {
+    private var end = 0
+    private var trailing = 0
+
+    private fun trailingBreaks(): Int = if (builder.length == end) trailing else 0
+
+    fun ensure(extraLine: Boolean) {
+        if (builder.length == 0) return
+        val needed = (if (extraLine) 2 else 1) - trailingBreaks()
+        if (needed > 0) {
+            blockBreaks?.add(builder.length)
+            if (needed == 2) blockBreaks?.add(builder.length + 1)
+            append(if (needed == 2) "\n\n" else "\n")
+        }
+    }
+
+    fun append(text: String) {
+        val previous = trailingBreaks()
+        builder.append(text)
+        if (text.endsWith('\n')) {
+            trailing = when {
+                text.length == 1 -> previous + 1
+                text.endsWith("\n\n") -> 2
+                else -> 1
+            }
+            end = builder.length
+        }
     }
 }

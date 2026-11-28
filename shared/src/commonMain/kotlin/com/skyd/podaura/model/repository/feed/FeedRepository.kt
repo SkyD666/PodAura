@@ -4,7 +4,9 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
-import com.skyd.fundation.ext.deleteRecursively
+import com.skyd.fundation.config.Const
+import com.skyd.fundation.config.FEED_ICON_DIR
+import com.skyd.fundation.ext.isFile
 import com.skyd.podaura.ext.flowOf
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.ext.isHttpOrHttps
@@ -45,6 +47,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
 
 class FeedRepository(
     private val groupDao: GroupDao,
@@ -233,7 +236,10 @@ internal fun List<FeedBean>.unmutedFeedUrls(): List<String> =
 fun tryDeleteFeedIconFile(path: String?) {
     if (path != null && !path.isHttpOrHttps()) {
         try {
-            Path(path).deleteRecursively()
+            val icon = Path(path)
+            if (icon.parent == Path(Const.FEED_ICON_DIR) && icon.isFile) {
+                SystemFileSystem.delete(icon)
+            }
         } catch (e: Exception) {
             e.printStackTrace()
         }

@@ -37,7 +37,13 @@ kotlin {
                 implementation(libs.kermit)
             }
         }
-        androidMain { dependsOn(koogMain) }
+        androidMain {
+            dependsOn(koogMain)
+            configurations.named(implementationConfigurationName) {
+                // Nano uses Kotlinx. Koog's Jackson adapter for Java pulls in code that requires API 26.
+                exclude(group = "ai.koog", module = "serialization-jackson")
+            }
+        }
         jvmMain { dependsOn(koogMain) }
         iosMain { dependsOn(koogMain) }
         val koogTest = create("koogTest") {

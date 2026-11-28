@@ -1,14 +1,20 @@
 package com.skyd.htmlrender.ui.widgets
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import com.skyd.htmlrender.core.StyleConfig
+import com.skyd.htmlrender.core.util.readerBreakInlineContent
+import com.skyd.htmlrender.core.util.readerLayoutChunks
 import com.skyd.htmlrender.ui.RawHtmlData
 import com.skyd.htmlrender.ui.state.HtmlTextState
 import com.skyd.htmlrender.ui.state.rememberHtmlTextState
@@ -39,8 +45,36 @@ fun HtmlText(
                 softWrap = softWrap,
                 maxLines = maxLines,
                 minLines = minLines,
-                inlineContent = inlineContent
+                inlineContent = if (inlineContent.isEmpty()) {
+                    readerBreakInlineContent
+                } else {
+                    inlineContent + readerBreakInlineContent
+                },
             )
+        }
+    }
+}
+
+@Composable
+fun HtmlText(text: AnnotatedString, modifier: Modifier, style: TextStyle) {
+    val chunks = remember(text) { text.readerLayoutChunks() }
+    if (chunks.size == 1) {
+        BasicText(
+            text = text,
+            modifier = modifier,
+            style = style,
+            inlineContent = readerBreakInlineContent
+        )
+    } else {
+        Column(modifier) {
+            for (chunk in chunks) {
+                BasicText(
+                    text = chunk,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = style,
+                    inlineContent = readerBreakInlineContent,
+                )
+            }
         }
     }
 }

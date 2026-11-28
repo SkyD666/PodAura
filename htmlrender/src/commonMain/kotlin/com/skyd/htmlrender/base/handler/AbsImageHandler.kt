@@ -1,6 +1,7 @@
 package com.skyd.htmlrender.base.handler
 
 
+import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.nodes.Node
 import com.skyd.htmlrender.base.css.model.CSSDeclaration
 import com.skyd.htmlrender.base.model.TextStyler
@@ -15,14 +16,16 @@ abstract class AbsImageHandler : TagHandler() {
     ) {
         list.add(
             getImageStyler(
-                node.absUrl("src").ifBlank { node.attr("src") },
-                cssDeclarations
+                imageUrl = node.absUrl("src").ifBlank { node.attr("src") },
+                linkUrl = (node as? Element)?.closest("a[href]")?.webHref(),
+                cssDeclarations = cssDeclarations,
             )
         )
     }
 
     abstract fun getImageStyler(
         imageUrl: String,
+        linkUrl: String?,
         cssDeclarations: List<CSSDeclaration>?,
     ): ImageStyler
 }

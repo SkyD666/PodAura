@@ -5,7 +5,8 @@ object WebViewStyle {
     private fun readerPriority(harmonizedSource: Boolean): String =
         if (harmonizedSource) "" else "!important"
 
-    private fun argbToCssColor(argb: Int): String = "#${(0xFFFFFF and argb).toString(16).uppercase().padStart(6, '0')}"
+    private fun argbToCssColor(argb: Int): String =
+        "#${(0xFFFFFF and argb).toString(16).uppercase().padStart(6, '0')}"
 
     private fun applyFontFace(
         fontPath: String? = null
@@ -25,7 +26,6 @@ object WebViewStyle {
     fun get(
         fontSize: Float,
         fontPath: String? = null,
-        lineHeightMultiplier: Float?,
         letterSpacing: Float,
         horizontalPadding: Float,
         textColor: Int,
@@ -36,6 +36,8 @@ object WebViewStyle {
         subheadUpperCase: Boolean,
         imgMargin: Float,
         imgBorderRadius: Int,
+        imageLinkContainerColor: Int,
+        imageLinkContentColor: Int,
         linkTextColor: Int,
         codeTextColor: Int,
         codeBgColor: Int,
@@ -48,7 +50,7 @@ ${applyFontFace(fontPath)}
 :root {
     ${applyFontFamily(fontPath)}
     --font-size: ${fontSize.toInt()}px;
-    --line-height: ${lineHeightMultiplier ?: "inherit"};
+    --line-height: inherit;
     --letter-spacing: ${letterSpacing}px;
     --text-margin: ${horizontalPadding}px;
     --text-color: ${argbToCssColor(textColor)};
@@ -101,8 +103,6 @@ body > main > article {
     margin-left: var(--text-margin) !important;
     margin-right: var(--text-margin) !important;
 }
-
-${if (lineHeightMultiplier != null) "article, article * { line-height: var(--line-height) ${readerPriority(harmonizedSource)}; }" else ""}
 
 /* Page  */
 body {
@@ -212,6 +212,46 @@ p > img {
     border-radius: var(--img-border-radius) ${readerPriority(harmonizedSource)};
 }
 
+.podaura-image-link-origin {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    z-index: 2147483647;
+    pointer-events: none;
+}
+
+.podaura-image-link {
+    position: absolute;
+    pointer-events: auto;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+}
+
+.podaura-image-link::before {
+    content: "";
+    grid-area: 1 / 1;
+    width: min(32px, 100%);
+    height: min(32px, 100%);
+    border-radius: 50%;
+    background-color: ${argbToCssColor(imageLinkContainerColor)};
+}
+
+.podaura-image-link:active::before {
+    box-shadow: inset 0 0 0 16px ${argbToCssColor(imageLinkContentColor)}1A;
+}
+
+.podaura-image-link::after {
+    content: "";
+    grid-area: 1 / 1;
+    width: min(20px, 100%);
+    height: min(20px, 100%);
+    background-color: ${argbToCssColor(imageLinkContentColor)};
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7h-2zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
 img + small {
     display: inline-block;
     line-height: calc(min(1.5, var(--line-height))) !important;
@@ -273,7 +313,9 @@ blockquote {
     margin-left: 0.5em ${readerPriority(harmonizedSource)};
     padding-left: calc(0.9em) ${readerPriority(harmonizedSource)};
     background-color: var(--blockquote-bg-color) ${readerPriority(harmonizedSource)};
-    border-left: var(--blockquote-border-width) solid var(--blockquote-border-color) ${readerPriority(harmonizedSource)};
+    border-left: var(--blockquote-border-width) solid var(--blockquote-border-color) ${
+        readerPriority(harmonizedSource)
+    };
     line-height: var(--line-height) ${readerPriority(harmonizedSource)};
     letter-spacing: var(--letter-spacing) ${readerPriority(harmonizedSource)};
     text-align: var(--text-align) ${readerPriority(harmonizedSource)};
@@ -301,7 +343,9 @@ table {
 
 table th,
 table td {
-    border: var(--table-border-width) solid var(--table-border-color) ${readerPriority(harmonizedSource)};
+    border: var(--table-border-width) solid var(--table-border-color) ${
+        readerPriority(harmonizedSource)
+    };
     padding: var(--table-cell-padding) ${readerPriority(harmonizedSource)};
     line-height: var(--line-height) ${readerPriority(harmonizedSource)};
     letter-spacing: var(--letter-spacing) ${readerPriority(harmonizedSource)};

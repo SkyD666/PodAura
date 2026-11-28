@@ -2,7 +2,81 @@ package com.skyd.htmlrender.ui
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
+import com.skyd.htmlrender.ui.styler.OrderedListStyler
+import com.skyd.htmlrender.ui.styler.UnorderedListStyler
 
+
+internal val listItemTags = setOf(OrderedListStyler.TAG_NAME, UnorderedListStyler.TAG_NAME)
+
+internal fun AnnotatedString.splitForLayout(
+    tags: List<String>,
+    blockBreaks: Set<Int>
+): List<AnnotatedString> {
+    val (listTags, contentTags) = tags.partition { it in listItemTags }
+    val rows = splitByAnnotation(listTags)
+    return buildList {
+        var offset = 0
+        for ((index, row) in rows.withIndex()) {
+            // Empty items get their own row. Their point annotations can also touch the next slice.
+            val marker = listTags.firstNotNullOfOrNull { tag ->
+                row.getStringAnnotations(tag = tag, start = 0, end = row.length).firstOrNull {
+                    row.isEmpty() || it.start < it.end
+                }
+            }
+            var start = 0
+            var end = row.length
+            if (marker != null) {
+                // The list row supplies its own block boundaries, regardless of paragraph wrappers.
+                while (start < end && offset + start in blockBreaks) start++
+                while (end > start && offset + end - 1 in blockBreaks) end--
+            }
+            val slice = row.subSequence(start, end)
+            val content = if (marker != null || rows.size > 1) {
+                slice.flatMapAnnotations { if (it.tag in listItemTags) emptyList() else listOf(it) }
+            } else {
+                slice
+            }
+            val parts = content.splitByAnnotation(contentTags).stackedParts(
+                afterBlock = marker == null && index > 0 && offset in blockBreaks,
+                beforeBlock = marker == null && index < rows.lastIndex,
+            )
+            for ((partIndex, part) in parts.withIndex()) {
+                if (marker == null) {
+                    add(part)
+                } else {
+                    // All parts share the indentation, but only the first displays the marker.
+                    add(buildAnnotatedString {
+                        append(part)
+                        addStringAnnotation(
+                            tag = marker.tag,
+                            annotation = if (partIndex == 0) marker.item else "",
+                            start = 0,
+                            end = length,
+                        )
+                    })
+                }
+            }
+            offset += row.length
+        }
+    }
+}
+
+private fun List<AnnotatedString>.stackedParts(
+    afterBlock: Boolean,
+    beforeBlock: Boolean
+): List<AnnotatedString> {
+    if (size == 1 && !afterBlock && !beforeBlock) return this
+    return mapIndexedNotNull { index, part ->
+        if (part.text == " ") return@mapIndexedNotNull null
+        // A stacked widget already breaks the line once. A separate <br> between lists still
+        // occupies its own line, whereas a structural newline between two images does not.
+        val startsRow = if (index == 0) afterBlock else !this[index - 1].endsWith('\n')
+        val start = if (startsRow && part.startsWith('\n')) 1 else 0
+        val endsRow = index < lastIndex || beforeBlock || part.all { it == '\n' }
+        val end = if (endsRow && part.endsWith('\n')) part.length - 1 else part.length
+        if (start > end) null else part.subSequence(start, end)
+    }
+}
 
 /**
  * Splits the annotated string into a list of annotated substrings based on the specified list of tags.
@@ -51,9 +125,8 @@ fun AnnotatedString.splitByAnnotation(tag: String): List<AnnotatedString> {
         for (range in ranges) {
             if (index < range.start) {
                 yield(subSequence(index, range.start))
-            } else if (index >= range.end && range.start != range.end) {
-                // If the current range is fully covered by the previous range and not an empty range,
-                // skip it to handle the fully overlapping case
+            } else if (index > range.end || (index == range.end && range.start != range.end)) {
+                // An empty range behind the cursor was already covered by its parent.
                 continue
             }
             // Yield the substring for the current range, starting from the maximum of the current index

@@ -4,9 +4,13 @@ import androidx.room3.ConstructedBy
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.RoomDatabaseConstructor
+import com.skyd.fundation.config.buildScopedStorageName
 
 
 const val DOWNLOAD_FILE_NAME = "Downloader"
+
+// Older debug queues contain absolute paths into the release media library and must not resume.
+internal val downloadDatabaseName = buildScopedStorageName(DOWNLOAD_FILE_NAME)
 
 // The Room compiler generates the `actual` implementations.
 @Suppress("KotlinNoActualForExpect")

@@ -1,7 +1,9 @@
 package com.skyd.fundation.config
 
-internal fun databaseDirectoryName(isDebug: Boolean): String =
-    if (isDebug) "Database-debug" else "Database"
+expect val usesSeparateDebugStorage: Boolean
+
+fun buildScopedStorageName(name: String): String =
+    if (usesSeparateDebugStorage) "$name-debug" else name
 
 object Const {
     const val GITHUB_REPO = "https://github.com/SkyD666/PodAura"

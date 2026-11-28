@@ -8,7 +8,7 @@ import com.skyd.fundation.config.DB_DIR
 import com.skyd.fundation.util.joinPath
 
 actual fun DownloadDatabase.Companion.builder(): RoomDatabase.Builder<DownloadDatabase> {
-    val dbPath = joinPath(Const.DB_DIR, DOWNLOAD_FILE_NAME)
+    val dbPath = joinPath(Const.DB_DIR, downloadDatabaseName)
     return Room.databaseBuilder<DownloadDatabase>(
         name = dbPath,
     ).setDriver(BundledSQLiteDriver())

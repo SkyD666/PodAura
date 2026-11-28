@@ -1,12 +1,32 @@
 package com.skyd.podaura.model.repository.fullcontent
 
+import com.fleeksoft.ksoup.Ksoup
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class FullContentHtmlProcessorTest {
+
+    @Test
+    fun imageLinksKeepTheirTargetsThroughExtraction() {
+        val base = "https://example.org/show/post"
+        val html = """
+            <article><p>Photos and tickets for the upcoming live recording.</p>
+            <a href=""><img src="a.jpg">Current article</a><a href="$base"><img src="b.jpg"></a>
+            <a href="?at=12:30"><img src="c.jpg"></a>
+            <a href="//cdn.example:8443/My Episode"><img src="d.jpg"></a></article>
+        """.trimIndent()
+        val extracted = FullContentHtmlProcessor.processArticleFragment(html = html, baseUrl = base)
+        val links = Ksoup.parseBodyFragment(extracted, base).select("a")
+        assertEquals(
+            listOf("", base, "$base?at=12:30", "https://cdn.example:8443/My%20Episode"),
+            links.map { it.attr("href") },
+        )
+        assertTrue(links.first()!!.hasAttr("href"))
+    }
 
     @Test
     fun preservesSemanticStylesButDropsPageSpecificTypographyAndLayout() {

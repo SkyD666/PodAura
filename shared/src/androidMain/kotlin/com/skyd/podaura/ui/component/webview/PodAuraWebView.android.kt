@@ -7,6 +7,7 @@ import android.os.Build
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +30,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.skyd.podaura.ext.safeOpenUri
 import com.skyd.podaura.model.preference.appearance.read.ReadContentTonalElevationPreference
 import com.skyd.podaura.model.preference.appearance.read.ReadTextSizePreference
+import org.jetbrains.compose.resources.stringResource
+import podaura.shared.generated.resources.Res
+import podaura.shared.generated.resources.open_link_in_browser
+import podaura.shared.generated.resources.read_screen_preview_image
 import kotlin.math.roundToInt
 
 
@@ -65,6 +70,7 @@ actual fun PodAuraWebView(
         if (textStyle.letterSpacing.isSp) textStyle.letterSpacing.value else 0f
     val imgMargin = horizontalPadding
     val imgBorderRadius = 0
+    val imageLinkColors = IconButtonDefaults.filledTonalIconButtonColors()
     val codeTextColor = MaterialTheme.colorScheme.tertiary.toArgb()
     val codeBgColor =
         MaterialTheme.colorScheme.surfaceColorAtElevation((tonalElevation + 6).dp).toArgb()
@@ -96,20 +102,20 @@ actual fun PodAuraWebView(
     } else {
         remember(holderKey) { PodAuraWebViewHolder(context) }
     }
-    val webViewClient = remember(refererDomain, uriHandler, onTimestampClick) {
+    val webViewClient = remember(holder, refererDomain, uriHandler, onTimestampClick) {
         WebViewClient(
             refererDomain = refererDomain,
             onOpenLink = { url -> uriHandler.safeOpenUri(url) },
             onTimestampClick = onTimestampClick,
+            onPageLoaded = holder::applyLineHeight,
         )
     }
     val javaScriptInterface = remember(onImageClick) {
         JavaScriptInterface(onImageClick = onImageClick)
     }
-    val html = WebViewHtml.HTML.format(
-        WebViewStyle.get(
+    val document = WebViewHtml(
+        css = WebViewStyle.get(
             fontSize = baseSize,
-            lineHeightMultiplier = lineHeightMultiplier,
             letterSpacing = letterSpacing,
             horizontalPadding = horizontalPadding,
             textColor = textColor,
@@ -120,6 +126,8 @@ actual fun PodAuraWebView(
             subheadUpperCase = subheadUpperCase,
             imgMargin = imgMargin,
             imgBorderRadius = imgBorderRadius,
+            imageLinkContainerColor = imageLinkColors.containerColor.toArgb(),
+            imageLinkContentColor = imageLinkColors.contentColor.toArgb(),
             linkTextColor = linkTextColor,
             codeTextColor = codeTextColor,
             codeBgColor = codeBgColor,
@@ -128,10 +136,16 @@ actual fun PodAuraWebView(
             selectionBgColor = selectionBgColor,
             harmonizedSource = styleMode == HtmlStyleMode.HarmonizedSource,
         ),
-        baseUrl.orEmpty().escapeHtmlAttribute(),
-        renderedContent,
-        if (lineHeightMultiplier != null) WebViewHtml.CLEAR_INLINE_LINE_HEIGHT else "",
-        WebViewScript.get(bionicReading),
+        baseUrl = baseUrl.orEmpty().escapeHtmlAttribute(),
+        imageLinkLabel = stringResource(Res.string.open_link_in_browser).escapeHtmlAttribute(),
+        imagePreviewLabel = if (onImageClick != null) {
+            stringResource(Res.string.read_screen_preview_image).escapeHtmlAttribute()
+        } else {
+            ""
+        },
+        content = renderedContent,
+        script = WebViewScript.get(bionicReading = bionicReading),
+        imageScript = WebViewScript.images(imageClickInterface = JavaScriptInterface.NAME),
     )
     AndroidView(
         modifier = modifier,
@@ -147,12 +161,7 @@ actual fun PodAuraWebView(
                 addJavascriptInterface(javaScriptInterface, JavaScriptInterface.NAME)
                 settings.defaultFontSize = baseSize.toInt()
                 if (textZoom != null) settings.textZoom = textZoom
-                if (holder.loadedHtml != html) {
-                    holder.loadedHtml = html
-                    // Keep untrusted article HTML on an opaque origin. The escaped <base> in
-                    // WebViewHtml remains responsible for resolving relative links and images.
-                    loadDataWithBaseURL(null, html, "text/HTML", "UTF-8", null)
-                }
+                holder.updateDocument(document, lineHeightMultiplier)
             }
         },
         onRelease = {
@@ -176,7 +185,33 @@ private class PodAuraWebViewHolder(context: Context) : ViewModel() {
         context = contextWrapper,
         webViewClient = WebViewClient(refererDomain = null, onOpenLink = {}),
     )
-    var loadedHtml: String? = null
+    private var loadedDocument: WebViewHtml? = null
+    private var readerLineHeight: Float? = null
+
+    fun updateDocument(document: WebViewHtml, lineHeightMultiplier: Float?) {
+        val previousHeight = readerLineHeight
+        readerLineHeight = lineHeightMultiplier
+        if (loadedDocument != document) {
+            loadedDocument = document
+            // Keep the document on an opaque origin. Its escaped <base> resolves relative URLs.
+            webView.loadDataWithBaseURL(
+                null,
+                document.render(lineHeightMultiplier),
+                "text/HTML",
+                "UTF-8",
+                null
+            )
+        } else if (previousHeight != lineHeightMultiplier) {
+            applyLineHeight(webView)
+        }
+    }
+
+    fun applyLineHeight(view: WebView) {
+        view.evaluateJavascript(
+            "if (window.podauraSetReaderLineHeight) window.podauraSetReaderLineHeight($readerLineHeight);",
+            null,
+        )
+    }
 
     fun attach(context: Context) {
         if (released) return
@@ -185,9 +220,13 @@ private class PodAuraWebViewHolder(context: Context) : ViewModel() {
 
     fun detach(refererDomain: String?) {
         if (released) return
-        // Keep handling page completion and resource requests while this WebView is retained in
-        // the back stack. Only disable link navigation, whose callback belongs to the detached UI.
-        webView.webViewClient = WebViewClient(refererDomain = refererDomain, onOpenLink = {})
+        // Keep handling resource requests while this WebView is retained in the back stack.
+        // The link navigation callback belongs to the detached UI.
+        webView.webViewClient = WebViewClient(
+            refererDomain = refererDomain,
+            onOpenLink = {},
+            onPageLoaded = ::applyLineHeight,
+        )
         webView.removeJavascriptInterface(JavaScriptInterface.NAME)
         contextWrapper.baseContext = applicationContext
     }

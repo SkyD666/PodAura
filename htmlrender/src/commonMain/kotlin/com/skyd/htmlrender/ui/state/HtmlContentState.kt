@@ -8,7 +8,6 @@ import com.skyd.htmlrender.core.HtmlAnnotator
 import com.skyd.htmlrender.ui.RawHtmlData
 import com.skyd.htmlrender.ui.cache.HtmlAnnotatorCache
 import com.skyd.htmlrender.ui.cache.rememberLifecycle
-import com.skyd.htmlrender.ui.splitByAnnotation
 
 
 @Composable
@@ -17,7 +16,7 @@ fun rememberHtmlContentState(
     annotator: HtmlAnnotator = rememberHtmlAnnotator(),
     cache: HtmlAnnotatorCache<List<AnnotatedString>> = rememberLifecycle(),
     buildHtml: suspend HtmlAnnotator.(rawHtmlData: RawHtmlData) -> List<AnnotatedString> = {
-        from(it).splitByAnnotation(splitTags)
+        renderedParts(raw = it, splitTags = splitTags)
     },
 ): HtmlContentState = remember(annotator, buildHtml) {
     HtmlContentState(annotator, cache, splitTags, buildHtml)

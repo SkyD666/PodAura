@@ -7,11 +7,16 @@ import com.skyd.fundation.util.joinPath
 import kotlin.experimental.ExperimentalNativeApi
 
 @OptIn(ExperimentalNativeApi::class)
-val Const.DB_DIR: String
-    get() = joinPath(
-        Directories.applicationSupport,
-        BuildKonfig.packageName,
-        databaseDirectoryName(isDebug = Platform.isDebugBinary),
-    ).ensureDirectoryExists()
+actual val usesSeparateDebugStorage: Boolean = Platform.isDebugBinary
 
-expect val Const.DATA_STORE_DIR: String
+internal fun managedStorageDirectory(name: String): String =
+    joinPath(Directories.applicationSupport, BuildKonfig.packageName, buildScopedStorageName(name))
+        .ensureDirectoryExists()
+
+val Const.DB_DIR: String
+    get() = managedStorageDirectory("Database")
+actual val Const.FEED_ICON_DIR: String
+    get() = managedStorageDirectory("Pictures/FeedIcon")
+
+val Const.DATA_STORE_DIR: String
+    get() = managedStorageDirectory("DataStore")

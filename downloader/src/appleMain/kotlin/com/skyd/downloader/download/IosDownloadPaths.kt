@@ -1,17 +1,25 @@
 package com.skyd.downloader.download
 
 import com.skyd.downloader.db.DownloadDao
+import com.skyd.fundation.ext.iosContainerRelativePath
 
-private val iosDocumentsPath = Regex(
-    "^/.*/Containers/Data/Application/" +
-            "[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/Documents(?=/|$)"
-)
-
-// iOS can relocate the app container during an update; Documents keeps its relative layout.
-internal suspend fun relocateIosDownloadPaths(dao: DownloadDao, documentsPath: String) {
+// iOS can relocate the app container during an update.
+internal suspend fun relocateIosDownloadPaths(
+    dao: DownloadDao,
+    documentsPath: String,
+    applicationSupportPath: String,
+) {
     dao.getAllEntity().forEach { download ->
-        val oldDocuments = iosDocumentsPath.find(download.path)?.value ?: return@forEach
-        val path = documentsPath.trimEnd('/') + download.path.removePrefix(oldDocuments)
+        val relative = iosContainerRelativePath(download.path) ?: return@forEach
+        val path = when {
+            relative == "Documents" || relative.startsWith("Documents/") ->
+                documentsPath.trimEnd('/') + relative.removePrefix("Documents")
+
+            relative == "Library/Application Support" || relative.startsWith("Library/Application Support/") ->
+                applicationSupportPath.trimEnd('/') + relative.removePrefix("Library/Application Support")
+
+            else -> return@forEach
+        }
         if (path != download.path) dao.relocatePath(download.id, download.path, path)
     }
 }

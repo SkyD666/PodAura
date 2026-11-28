@@ -9,7 +9,7 @@ import podaura.shared.generated.resources.no_browser_found
 fun UriHandler.safeOpenUri(uri: String) {
     try {
         openUri(uri)
-    } catch (_: IllegalArgumentException) {
+    } catch (_: Exception) {
         Logger.w(blockString(Res.string.no_browser_found, uri))
     }
 }

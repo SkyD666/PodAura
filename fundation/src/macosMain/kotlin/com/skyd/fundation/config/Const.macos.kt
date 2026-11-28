@@ -5,12 +5,6 @@ import com.skyd.fundation.util.Directories
 import com.skyd.fundation.util.ensureDirectoryExists
 import com.skyd.fundation.util.joinPath
 
-actual val Const.DATA_STORE_DIR: String
-    get() = joinPath(Directories.applicationSupport, BuildKonfig.packageName, "DataStore")
-        .ensureDirectoryExists()
-actual val Const.FEED_ICON_DIR: String
-    get() = joinPath(Directories.applicationSupport, BuildKonfig.packageName, "Pictures", "FeedIcon")
-        .ensureDirectoryExists()
 actual val Const.MPV_CACHE_DIR: String
     get() = joinPath(Directories.applicationSupport, BuildKonfig.packageName, "Mpv", "Cache")
         .ensureDirectoryExists()
@@ -18,8 +12,7 @@ actual val Const.MPV_CONFIG_DIR: String
     get() = joinPath(Directories.applicationSupport, BuildKonfig.packageName, "Mpv", "Config")
         .ensureDirectoryExists()
 actual val Const.VIDEO_DIR: String
-    get() = joinPath(Directories.applicationSupport, BuildKonfig.packageName, "Video")
-        .ensureDirectoryExists()
+    get() = managedStorageDirectory("Video")
 actual val Const.DEFAULT_FILE_PICKER_PATH: String
     get() = Directories.home
 actual val Const.TEMP_PICTURES_DIR: String

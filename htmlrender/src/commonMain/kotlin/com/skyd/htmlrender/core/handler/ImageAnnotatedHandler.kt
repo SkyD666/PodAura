@@ -8,6 +8,7 @@ import com.skyd.htmlrender.core.styler.ImageAnnotatedStyler
 class ImageAnnotatedHandler : AbsImageHandler() {
     override fun getImageStyler(
         imageUrl: String,
+        linkUrl: String?,
         cssDeclarations: List<CSSDeclaration>?
-    ): ImageStyler = ImageAnnotatedStyler(imageUrl)
+    ): ImageStyler = ImageAnnotatedStyler(imageUrl = imageUrl, linkUrl = linkUrl)
 }

@@ -19,7 +19,11 @@ internal actual class DownloadManager actual constructor() : KoinComponent {
 
     actual suspend fun reconcile() {
         if (platform == Platform.iOS) {
-            relocateIosDownloadPaths(downloadDao, Directories.documents)
+            relocateIosDownloadPaths(
+                dao = downloadDao,
+                documentsPath = Directories.documents,
+                applicationSupportPath = Directories.applicationSupport,
+            )
         }
         queue.reconcile()
     }

@@ -4,11 +4,13 @@ import com.fleeksoft.ksoup.Ksoup
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
 import com.fleeksoft.ksoup.safety.Safelist
+import com.skyd.htmlrender.base.handler.webHref
 import moe.tlaster.readability.Readability
 import moe.tlaster.readability.ReadabilityOptions
 
 internal object FullContentHtmlProcessor {
     private const val STYLE_SNAPSHOT_ATTRIBUTE = "data-podaura-style"
+    private const val EMPTY_IMAGE_HREF = "data-podaura-empty-image-href"
     private const val SRCSET_RESOLUTION_ATTRIBUTE = "data-podaura-srcset-url"
     private const val MAX_DOCUMENT_ELEMENTS = 50_000
     private const val MAX_EMBEDDED_STYLE_CHARS = 512 * 1024
@@ -175,7 +177,13 @@ internal object FullContentHtmlProcessor {
         if (cleanedDocument.body().text().isBlank() && !hasRenderableMedia) {
             throw FullContentException("No readable article content")
         }
-        return cleaned
+        val emptyImageLinks = cleanedDocument.select("a[$EMPTY_IMAGE_HREF]")
+        if (emptyImageLinks.isEmpty()) return cleaned
+        emptyImageLinks.forEach {
+            it.removeAttr(EMPTY_IMAGE_HREF)
+            it.attr("href", "")
+        }
+        return cleanedDocument.body().html()
     }
 
     private fun normalizeLazyMedia(document: Document) {
@@ -225,6 +233,15 @@ internal object FullContentHtmlProcessor {
         document.select("[$STYLE_SNAPSHOT_ATTRIBUTE]")
             .forEach { it.removeAttr(STYLE_SNAPSHOT_ATTRIBUTE) }
         removePageChrome(document)
+        document.select("a[$EMPTY_IMAGE_HREF]").removeAttr(EMPTY_IMAGE_HREF)
+        document.select("a[href]:has(img)").forEach { link ->
+            if (link.attr("href").isBlank()) {
+                // Both Readability and the safelist can resolve an empty href to the article URL.
+                link.attr(EMPTY_IMAGE_HREF, "")
+            } else {
+                link.webHref()?.let { link.attr("href", it) }
+            }
+        }
         val appliedStyles = mutableMapOf<Element, MutableMap<String, AppliedStyle>>()
         val globalVariables = mutableMapOf<String, String>()
         var order = 0
@@ -568,7 +585,7 @@ internal object FullContentHtmlProcessor {
             "var", "time", "del", "ins", "font", "center", "audio", "video",
         )
         .addAttributes(":all", "class", "id", "style", "dir", "lang", "title")
-        .addAttributes("a", "href", "name", "rel")
+        .addAttributes("a", "href", "name", "rel", EMPTY_IMAGE_HREF)
         .addAttributes("img", "src", "srcset", "sizes", "alt", "width", "height", "loading")
         .addAttributes("source", "src", "srcset", "sizes", "type", "media")
         .addAttributes("audio", "src", "controls", "preload")

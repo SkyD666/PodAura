@@ -3,7 +3,6 @@ package com.skyd.htmlrender.ui.widgets
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
@@ -22,7 +21,11 @@ fun BasicHtmlContent(
     modifier: Modifier = Modifier,
     baseUri: String = "",
     renderDefault: @Composable ColumnScope.(AnnotatedString) -> Unit = { text ->
-        BasicText(text, Modifier.fillMaxWidth(), styleConfig.textStyle)
+        HtmlText(
+            text = text,
+            modifier = Modifier.fillMaxWidth(),
+            style = styleConfig.textStyle,
+        )
     }
 ): Unit = with(state) {
     rawHtmlData = html?.let { RawHtmlData(it, styleConfig, baseUri) }
@@ -46,7 +49,11 @@ fun BasicHtmlContentUI(
     modifier: Modifier = Modifier,
     defaultStyle: TextStyle = TextStyle.Default,
     renderDefault: @Composable ColumnScope.(AnnotatedString) -> Unit = { text ->
-        BasicText(text, Modifier.fillMaxWidth(), defaultStyle)
+        HtmlText(
+            text = text,
+            modifier = Modifier.fillMaxWidth(),
+            style = defaultStyle,
+        )
     }
 ) {
     Column(modifier) {

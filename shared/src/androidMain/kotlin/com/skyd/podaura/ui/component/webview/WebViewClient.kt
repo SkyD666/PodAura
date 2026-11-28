@@ -18,8 +18,14 @@ class WebViewClient(
     private val refererDomain: String?,
     private val onOpenLink: (url: String) -> Unit,
     private val onTimestampClick: ((positionSeconds: Long) -> Unit)? = null,
+    private val onPageLoaded: ((WebView) -> Unit)? = null,
 ) : WebViewClient() {
     private val log = Logger.withTag("WebViewClient")
+
+    override fun onPageFinished(view: WebView, url: String?) {
+        super.onPageFinished(view, url)
+        onPageLoaded?.invoke(view)
+    }
 
     override fun shouldInterceptRequest(
         view: WebView?,
@@ -41,23 +47,6 @@ class WebViewClient(
             }
         }
         return super.shouldInterceptRequest(view, request)
-    }
-
-    override fun onPageFinished(view: WebView, url: String?) {
-        super.onPageFinished(view, url)
-        val jsCode = """
-            javascript:(function() {
-                var imgs = document.getElementsByTagName("img");
-                for (var i = 0; i < imgs.length; i++) {
-                    imgs[i].pos = i;
-                    imgs[i].onclick = function(event) {
-                        event.preventDefault();
-                        window.${JavaScriptInterface.NAME}.onImageClick(this.src, this.alt);
-                    }
-                }
-            })()
-            """
-        view.loadUrl(jsCode)
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

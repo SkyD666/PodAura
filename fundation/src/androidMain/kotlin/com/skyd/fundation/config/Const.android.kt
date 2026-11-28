@@ -5,6 +5,9 @@ import android.os.Environment
 import com.skyd.fundation.di.get
 import java.io.File
 
+// Android build types already have separate application sandboxes.
+actual val usesSeparateDebugStorage = false
+
 actual val Const.FEED_ICON_DIR: String
     get() = File(get<Context>().filesDir.path, "Pictures/FeedIcon")
         .apply { if (!exists()) mkdirs() }.path

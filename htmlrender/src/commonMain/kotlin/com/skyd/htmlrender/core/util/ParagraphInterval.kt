@@ -24,36 +24,36 @@ fun List<ParagraphInterval>.buildNotOverlapList(totalLength: Int): List<Paragrap
         return this
     }
 
-    val indexes = buildSet {
+    val sorted = sortedBy { it.start }
+    if (sorted.all { it.start < it.end } &&
+        (1 until sorted.size).all { sorted[it - 1].end <= sorted[it].start }
+    ) {
+        return sorted
+    }
+
+    val boundaries = buildSet {
         add(0)
-        this@buildNotOverlapList.forEach { styler ->
-            add(styler.start)
-            add(styler.end)
-        }
         add(totalLength)
+        for (interval in sorted) {
+            add(interval.start)
+            add(interval.end)
+        }
     }.sorted()
-
-
-    var start = indexes.firstOrNull() ?: return this
-
-    val sortedList = sortedBy { it.start }
-
+    val active = mutableListOf<ParagraphInterval>()
+    var next = 0
     return buildList {
-        indexes.forEach { end ->
-            sortedList.filterIncludeList(start, end)?.mergeWithPriority(start, end)?.also(::add)
-
-            start = end
+        for (i in 0 until boundaries.lastIndex) {
+            val start = boundaries[i]
+            val end = boundaries[i + 1]
+            active.removeAll { it.end <= start }
+            while (next < sorted.size && sorted[next].start <= start) {
+                val interval = sorted[next++]
+                if (interval.end > start) active.add(interval)
+            }
+            active.mergeWithPriority(start, end)?.let(::add)
         }
     }
 }
-
-internal fun List<ParagraphInterval>.filterIncludeList(
-    start: Int,
-    end: Int
-): List<ParagraphInterval>? = filter { styler ->
-    styler.start < end && styler.end > start
-}.ifEmpty { null }
-
 
 internal fun List<ParagraphInterval>.mergeWithPriority(
     start: Int,

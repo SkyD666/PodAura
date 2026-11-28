@@ -1,8 +1,5 @@
 package com.skyd.htmlrender.base
 
-import androidx.compose.ui.text.ParagraphStyle
-import androidx.compose.ui.unit.TextUnit
-import androidx.compose.ui.unit.sp
 import co.touchlab.kermit.Logger
 import com.fleeksoft.ksoup.nodes.Document
 import com.fleeksoft.ksoup.nodes.Element
@@ -22,8 +19,6 @@ import com.skyd.htmlrender.base.model.StringNode
 import com.skyd.htmlrender.base.model.StyleNode
 import com.skyd.htmlrender.base.model.TextStyler
 import com.skyd.htmlrender.core.StyleConfig
-import com.skyd.htmlrender.core.styler.ISpanStyleStyler
-import com.skyd.htmlrender.core.styler.ParagraphStyleStyler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
@@ -75,19 +70,10 @@ suspend fun toHtmlNode(
 
     val textFlow = TextFlowState()
 
-    val multiplier = styleConfig.lineHeightMultiplier
-    val baseFontSize = styleConfig.textStyle.fontSize
-    fun handleNode(
-        node: Node,
-        inheritedFontSize: TextUnit,
-        recordTextSize: (TextUnit) -> Unit,
-    ): HtmlNode? {
+    fun handleNode(node: Node): HtmlNode? {
         ensureActive()
         if (node is TextNode) {
-            return textFlow.normalize(node.text())?.let { text ->
-                if (multiplier != null) recordTextSize(inheritedFontSize)
-                StringNode(text)
-            }
+            return textFlow.normalize(node.text())?.let(::StringNode)
         }
 
         val name = node.nodeName()
@@ -99,7 +85,7 @@ suspend fun toHtmlNode(
         if (handler == null && name != "body" && name != "#comment") {
             Logger.w(tag = TAG) { "unsupported node:${node.nodeName()}" }
         }
-        val cssDeclarations = buildFinalCSS(cssMap, node)
+        val cssDeclarations = buildFinalCSS(cssMap = cssMap, node = node, handlers = cssHandles)
 
         val stylers = ArrayList<TextStyler>().apply {
             handler?.run {
@@ -107,81 +93,41 @@ suspend fun toHtmlNode(
             }
             cssDeclarations?.let { declarations ->
                 declarations.forEach { css ->
-                    if (multiplier != null && css.property == "line-height") return@forEach
+                    if (styleConfig.lineHeightMultiplier != null && css.property == "line-height") return@forEach
                     cssHandles[css.property]?.run {
                         addStyle(this@apply, css.value)
                     }
                 }
             }
-        }
-
-        // Compose applies line height to a whole paragraph, including its inline text runs.
-        val isReadingBlock = multiplier != null && node is Element && node.tag().isBlock()
-        var fontSize = inheritedFontSize
-        if (multiplier != null) {
-            for (styler in stylers.filterIsInstance<ISpanStyleStyler>()) {
-                val size = styler.getSpanStyler().fontSize
-                if (size.isSp) fontSize = size
-                else if (size.isEm && fontSize.isSp) fontSize *= size.value
-            }
-        }
-        var largestTextSize = 0f
-        val recordChildTextSize: (TextUnit) -> Unit = if (isReadingBlock) {
-            { size -> largestTextSize = maxOf(largestTextSize, size.value) }
-        } else {
-            recordTextSize
-        }
+        }.ifEmpty { null }
 
         val children = ArrayList<HtmlNode>().apply {
-            var runStart = 0
-            fun finishTextRun(wholeBlock: Boolean = false) {
-                if (multiplier != null && largestTextSize > 0f && largestTextSize != baseFontSize.value) {
-                    val lineHeight = (largestTextSize * multiplier).sp
-                    val lineStyle = ParagraphStyleStyler { ParagraphStyle(lineHeight = lineHeight) }
-                    if (wholeBlock) {
-                        stylers.add(lineStyle)
-                    } else {
-                        val run = subList(runStart, size)
-                        val group =
-                            StyleNode(stylers = mutableListOf(lineStyle), children = ArrayList(run))
-                        run.clear()
-                        add(group)
-                    }
-                }
-                largestTextSize = 0f
-            }
-
             handler?.handleChildrenNode.let { handle ->
                 if (handle != null) {
                     handle(node, cssDeclarations)
                 } else {
                     for (childNode in node.childNodes()) {
-                        val nestedBlock =
-                            isReadingBlock && childNode is Element && childNode.tag().isBlock()
-                        if (nestedBlock) finishTextRun()
                         val childHandler = tagHandles[childNode.nodeName()]
-                        val isImage = childNode is Element && childHandler is AbsImageHandler
-                        if (isImage) textFlow.consumeWhitespace()?.let { add(StringNode(it)) }
-                        handleNode(
-                            node = childNode,
-                            inheritedFontSize = fontSize,
-                            recordTextSize = recordChildTextSize,
-                        )?.also(::add)
-                        if (isImage) textFlow.markContent()
-                        if (nestedBlock) runStart = size
+                        if (childNode is Element && childHandler is AbsImageHandler) {
+                            textFlow.consumeWhitespace()?.let { add(StringNode(it)) }
+                            handleNode(childNode)?.also(::add)
+                            textFlow.markContent()
+                        } else {
+                            handleNode(childNode)?.also(::add)
+                        }
                     }
                 }
             }
-            if (isReadingBlock) finishTextRun(wholeBlock = runStart == 0)
         }
-        return StyleNode(stylers.ifEmpty { null }, children).also {
+
+        return StyleNode(stylers, children).also {
             if (isTextBoundary) {
                 textFlow.reset()
             }
         }
     }
 
-    requireNotNull(handleNode(node = body, inheritedFontSize = baseFontSize, recordTextSize = {}))
+    requireNotNull(handleNode(body))
 }
 
 private class TextFlowState {
@@ -239,7 +185,8 @@ private fun buildInternalCSSBlock(doc: Document): List<CSSRuleSet>? =
 
 private fun buildFinalCSS(
     cssMap: Map<Element, MutableList<CSSRuleSet>>?,
-    node: Node
+    node: Node,
+    handlers: Map<String, CSSHandler>,
 ): List<CSSDeclaration>? {
     val noInlineCSS = cssMap?.get(node)
     val inlineCSS = node.attr("style").ifBlank { null }?.let(::parseCssDeclarations)
@@ -247,12 +194,13 @@ private fun buildFinalCSS(
     if (inlineCSS == null && noInlineCSS == null) {
         return null
     } else if (inlineCSS != null && noInlineCSS == null) {
-        return inlineCSS
+        return inlineCSS.filter { handlers[it.property]?.accepts(it.value) != false }
     }
 
     val finalCssMap = mutableMapOf<String, CSSDeclarationWithPriority>()
 
     fun CSSDeclarationWithPriority.compareAndPutMap() {
+        if (handlers[property]?.accepts(value) == false) return
         val mapValue = finalCssMap[property]
         if (mapValue == null || this >= mapValue) {
             finalCssMap[property] = this

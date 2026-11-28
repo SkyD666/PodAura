@@ -12,6 +12,14 @@ import kotlinx.io.files.SystemFileSystem
 
 expect val Path.lastModifiedTime: Long?
 
+private val iosDataContainer = Regex(
+    "^/.*/Containers/Data/Application/[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}/"
+)
+
+// The container UUID can change when an installed app is updated.
+fun iosContainerRelativePath(path: String): String? =
+    iosDataContainer.find(path)?.let { path.substring(it.range.last + 1) }
+
 val Path.isDirectory: Boolean
     get() = SystemFileSystem.metadataOrNull(this)?.isDirectory == true
 
