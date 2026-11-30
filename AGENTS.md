@@ -1,3 +1,16 @@
+# Model Autonomy
+
+Nano's primary design rule is that the model controls the entire course of a request, from the first user message through the final reply. It decides whether to query or act, which tools to use and in what order, when to change course, when to ask the user, and when to answer. This applies to errors and follow-up choices as well as successful operations.
+
+Expose application data and operations as tools. Kotlin validates arguments against current app state, executes the requested operation, and returns what happened. When an operation cannot run, return the reason so the model can decide what to do next. Reserve mandatory user confirmation for dangerous operations such as deleting a playlist.
+
+Keep ordinary workflows open at every step. For example, when a user identifies a playlist by ID, the edit tool can check the ID directly. Requiring the model to call a lookup first imposes an unnecessary sequence. Likewise, a card can offer buttons while the model remains free to query another list, take another requested action, or reply in its own words.
+
+# Code Questions and Verification
+
+- Treat questions about what code does, why it exists, or whether it is necessary as requests for an explanation. Read the implementation and its callers, then answer. Make edits when the user asks for a change.
+- For small changes, inspect the diff, definitions, and affected call sites. Run tests for a small change only when the user asks. For large changes, run the relevant tests and independent review at final delivery. A focused Gradle test still counts as a test.
+
 # Kotlin Code Style
 
 Apply these rules when adding or modifying Kotlin code in this project:
@@ -25,3 +38,12 @@ Follow the existing Room schema conventions when adding tables and columns:
 - Define table names as `*_TABLE_NAME` constants and column names as `*_COLUMN` constants. Reference these constants in Room annotations, DAO queries, foreign keys, and indices, following nearby code.
 - Follow Room's existing default index naming pattern (`index_<TableName>_<columnName>...`); migration SQL must use the same names as the schema.
 - Preserve existing schema names and legacy exceptions. Do not rename unrelated tables or columns to enforce these conventions.
+
+# Persisted Data Compatibility
+
+Base compatibility on formats written by released versions and on explicit external contracts. For fields introduced only in unreleased work, rename the Kotlin property and serialized key together unless a contract or a user request requires retaining the development format.
+
+# Shared API Boundaries
+
+- Name public contracts in `shared-api` and their implementations in `shared` for the domain object the caller operates on. For example, `IPlaylistRepository` manages saved playlists and their contents, and `IPlayerController` operates the player and its current queue. Reserve caller-specific names such as `Assistant`, `Nano`, and `Koog` for the integration.
+- Register domain services so ordinary app callers can resolve and use them without installing Nano. Return domain data and outcomes, such as a conflict with the current sort order. Keep prompts, conversation turns, and confirmation UI in `nano`, with plugin wiring in `platform`.

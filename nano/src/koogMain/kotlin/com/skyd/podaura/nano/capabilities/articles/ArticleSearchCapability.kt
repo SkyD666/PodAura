@@ -2,7 +2,6 @@ package com.skyd.podaura.nano.capabilities.articles
 
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.structure.json.JsonStructure
-import co.touchlab.kermit.Logger
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleRecommendation
@@ -10,8 +9,8 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContext
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
-import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantAnswer
-import com.skyd.podaura.nano.capabilities.articles.model.repository.ArticleSearchResultValidator
+import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
+import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
@@ -34,21 +33,18 @@ import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 internal class ArticleSearchCapability private constructor(
-    private val source: LocalArticleSearchRepository,
     private val tool: SearchArticlesTool,
     private val historyEvidence: ArticleHistoryEvidence,
     override val lookupTool: ArticleFieldLookup?,
 ) : KoogCapability, ArticleTargetSource {
-    private val logger = Logger.withTag("ArticleSearchCapability")
     override val id = ArticleSearchContent.CAPABILITY_ID
     override val tools = listOfNotNull(tool, lookupTool)
-    override val failure get() = tool.localFailure ?: lookupTool?.failure
     override val selectionSchema = JsonStructure.create<ArticleSelection>().schema.schema
     override val instructions =
         """Use search_articles for local articles and podcast episodes. Search episode topics in content. Set withinArticleIds only when the user wants to search among specific earlier results. For additional recommendations, search the authorized scope and use excludeArticleIds for requested exclusions."""
     override val selectionInstructions =
         """Select and rank local articles already retrieved for this turn. Match the requested breadth using titles and partial snippets. A mention can satisfy a request for mentions, but cannot establish a whole article's focus.
-Return articles with current articleId and a nonblank reason of at most ${ArticleSearchLimits.REASON_CHARS} characters, explaining the evidence for the match."""
+Display a search result with {"articles":[{"articleId":"…"}]}. Each item may include a reason of up to ${ArticleSearchLimits.REASON_CHARS} characters."""
 
     override fun admit(call: MessagePart.Tool.Call) =
         if (call.tool == lookupTool?.name) lookupTool.admit(call) else tool.admit(call)
@@ -58,19 +54,19 @@ Return articles with current articleId and a nonblank reason of at most ${Articl
     override val focusedArticleId get() = historyEvidence.focusedId
 
     override fun currentArticles(): Map<String, String> =
-        tool.evidence.mapValues { it.value.hit.title }
+        tool.evidence.mapValues { it.value.title }
 
     override fun snapshot(textLimit: Int) = buildJsonObject {
-        put("successfulSearches", tool.successfulSearches)
+        put("successfulSearches", tool.records.size)
         put("queries", nanoJson.encodeToJsonElement(tool.records))
         put("knownIds", nanoJson.encodeToJsonElement(tool.knownIds.toList()))
         put("candidates", buildJsonArray {
             tool.evidence.values.forEach { evidence ->
                 add(buildJsonObject {
-                    put("hit", nanoJson.encodeToJsonElement(evidence.hit.bounded(textLimit)))
+                    put("hit", nanoJson.encodeToJsonElement(evidence.bounded(textLimit)))
                     put(
                         "queryIndex",
-                        tool.records.indexOfLast { evidence.hit.articleId in it.resultIds }
+                        tool.records.indexOfLast { evidence.articleId in it.resultIds }
                     )
                 })
             }
@@ -93,31 +89,26 @@ Return articles with current articleId and a nonblank reason of at most ${Articl
             )
         }
 
-    override suspend fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
+    override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
         val selection = nanoJson.decodeFromJsonElement<ArticleSelection>(output)
-        val answer = ArticleSearchResultValidator(source).validate(
-            AssistantAnswer(kind, "", selection.articles),
-            tool.scope,
-            tool.evidence,
-            tool.successfulSearches
-        )
-        logger.d {
-            "Article selection: searches=${tool.successfulSearches}, candidates=${tool.evidence.size}, " +
-                    "selected=${selection.articles.size}, validated=${answer.articles.size}"
+        if (kind == AssistantAnswerKind.NO_MATCH) {
+            require(tool.records.isNotEmpty())
         }
-        val content = ArticleSearchContent.recommendations(answer)
-        val reply = buildJsonObject {
-            put("successfulSearches", tool.successfulSearches)
-            put(
-                "articles",
-                nanoJson.encodeToJsonElement(answer.articles.map {
-                    it.copy(article = it.article.bounded(160))
-                })
+        val articles = selection.articles.distinctBy { it.articleId }.map { choice ->
+            require(choice.reason.length <= ArticleSearchLimits.REASON_CHARS)
+            RecommendedArticle(
+                article = tool.evidence.getValue(choice.articleId),
+                reason = choice.reason
             )
-            put("hadCandidates", answer.hadCandidates)
-            put("resultsChanged", answer.resultsChanged)
         }
-        return CapabilityResult(content, reply, answer.articles.size)
+        val answer = ValidatedAssistantAnswer(
+            kind = kind, text = "", articles = articles, hadCandidates = tool.evidence.isNotEmpty(),
+        )
+        val content = ArticleSearchContent.recommendations(answer)
+        return CapabilityResult(
+            content = content,
+            itemCount = answer.articles.size,
+        )
     }
 
     companion object {
@@ -134,7 +125,6 @@ Return articles with current articleId and a nonblank reason of at most ${Articl
             val knownIds = history.flatMap { it.articles }.map { it.article.articleId }.toSet()
             val references = latestArticleReferences(request)
             return ArticleSearchCapability(
-                source = source,
                 tool = SearchArticlesTool(
                     source = source,
                     scope = scope,

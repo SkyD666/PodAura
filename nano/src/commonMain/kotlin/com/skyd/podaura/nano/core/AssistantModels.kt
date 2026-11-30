@@ -1,6 +1,7 @@
 package com.skyd.podaura.nano.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 /** Capability-owned context must freeze mutable selections before it enters a conversation. */
 interface AssistantContext {
@@ -24,6 +25,11 @@ interface AssistantContent {
     fun promptHistorySnapshot(): AssistantHistorySnapshot? = historySnapshot()
 }
 
+/** Cards with large local results can supply a smaller card when the model reads a batch of turns. */
+internal interface CompactHistoryContent : AssistantContent {
+    val modelHistoryPreview: AssistantContent?
+}
+
 /** In-memory capability history. Disk records must preserve full capability
  * cards/navigation/context with versioned payloads and readable fallback text. Unknown search
  * contexts must require explicit replacement; interrupted runs restore as stopped, never resend.
@@ -45,8 +51,13 @@ data class AssistantHistoryTurn(
 /** Capability-owned local facts supplied by the application for this turn. */
 interface AssistantRequestEvidence
 
-/** A validated capability result for application-owned work. */
-interface AssistantHandoff
+/** A tool-free completion. The caller supplies trusted instructions and a separate data message. */
+data class AssistantCompletionRequest(
+    val instructions: String,
+    val question: String,
+    val history: List<AssistantHistoryTurn>,
+    val data: JsonObject,
+)
 
 data class AssistantTurnRequest(
     val question: String,
@@ -83,7 +94,6 @@ class AssistantException(val error: AssistantFailure) : Exception(error.toString
 sealed interface AssistantRunEvent {
     data class Progress(val progress: AssistantProgress) : AssistantRunEvent
     data class ContentReady(val content: AssistantContent) : AssistantRunEvent
-    data class Handoff(val handoff: AssistantHandoff) : AssistantRunEvent
     data class ReplyDelta(val text: String) : AssistantRunEvent
     data object Completed : AssistantRunEvent
     data class Failed(val error: AssistantFailure, val content: AssistantContent? = null) :
@@ -101,9 +111,8 @@ object AssistantLimits {
     // Tokens are not characters; provider truncation must still fail protocol validation.
     const val OUTPUT_TOKENS = 16_384
     const val HISTORY_TURNS = 6
-    const val TOOL_CALLS = 3
     const val RESULT_ITEMS = 20
-    const val MODEL_CALLS = 7
+    const val MODEL_CALLS = 20
     const val TURN_TIMEOUT_MILLIS = 90_000L
     const val PROMPT_BYTES = 64 * 1024
     const val GENERATIONS = 3

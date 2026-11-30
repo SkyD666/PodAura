@@ -9,6 +9,7 @@ import kotlin.uuid.Uuid
 
 sealed interface PlayerOpenRequest {
     val showPlayer: Boolean get() = true
+
     data class Media(
         val mode: PlayDataMode,
         val requestId: String = Uuid.random().toString(),
@@ -31,7 +32,14 @@ abstract class PlayerEntry(
     fun open(request: PlayerOpenRequest) {
         if (hasAcceptedTerms?.invoke() ?: dataStore.getOrDefault(AcceptTermsPreference)) {
             openAccepted(request)
-        } else showTerms()
+        } else {
+            val playlist = (request as? PlayerOpenRequest.Media)?.mode as? PlayDataMode.Playlist
+            PlaybackStartRequests.finishWaiting(
+                request = playlist?.playbackRequestId,
+                result = null
+            )
+            showTerms()
+        }
     }
 
     protected abstract fun openAccepted(request: PlayerOpenRequest)

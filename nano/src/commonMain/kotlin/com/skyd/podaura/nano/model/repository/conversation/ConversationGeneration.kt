@@ -3,7 +3,6 @@ package com.skyd.podaura.nano.model.repository.conversation
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantError
-import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantPhase
@@ -12,6 +11,7 @@ import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.withSavedResults
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 
@@ -20,16 +20,17 @@ internal class ConversationGeneration {
     var job: Job? = null
     var turn: AssistantSessionTurn? = null
     var valid = true
-    var handoffAccepted = false
+    val checkpoints = linkedMapOf<String, AssistantContent>()
+    private var selectedContent: AssistantContent? = null
 
     fun update(event: AssistantRunEvent): AssistantSessionTurn? {
         val turn = turn?.takeIf { it.status == AssistantTurnStatus.RUNNING } ?: return null
         val next = when (event) {
-            is AssistantRunEvent.Handoff -> return null
             is AssistantRunEvent.Progress -> turn.copy(progress = event.progress)
             is AssistantRunEvent.ContentReady -> {
-                checkContent(event.content)
-                turn.copy(content = event.content)
+                event.content.requireStoredSize()
+                selectedContent = event.content
+                return null
             }
 
             is AssistantRunEvent.ReplyDelta -> {
@@ -46,11 +47,12 @@ internal class ConversationGeneration {
 
             AssistantRunEvent.Completed -> turn.copy(
                 status = AssistantTurnStatus.COMPLETED,
-                progress = null
+                progress = null,
+                content = selectedContent?.withSavedResults(checkpoints.values) ?: turn.content,
             )
 
             is AssistantRunEvent.Failed -> {
-                event.content?.let(::checkContent)
+                event.content?.requireStoredSize()
                 turn.copy(
                     status = AssistantTurnStatus.FAILED,
                     progress = null,
@@ -107,11 +109,5 @@ internal class ConversationGeneration {
             latestLocalSnapshot = latestContent?.historySnapshot(),
             evidence = evidence,
         )
-    }
-
-    private fun checkContent(content: AssistantContent) {
-        if (content.retainedBytes !in 0..AssistantLimits.CONTENT_BYTES) {
-            throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
-        }
     }
 }

@@ -6,7 +6,6 @@ import com.skyd.podaura.model.db.dao.playlist.PlaylistMediaDao
 import com.skyd.podaura.model.repository.BaseRepository
 import com.skyd.podaura.model.repository.BatchProgress
 import com.skyd.podaura.model.repository.processBatch
-import kotlin.time.Clock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlin.time.Clock
 
 class AddToPlaylistRepository(
     private val playlistDao: PlaylistDao,
@@ -32,14 +32,27 @@ class AddToPlaylistRepository(
         }.flowOn(Dispatchers.IO)
     }
 
+    internal suspend fun append(
+        playlistId: String,
+        media: MediaUrlWithArticleIdBean,
+        addedAt: Long
+    ) = playlistMediaDao.appendPlaylistMedia(
+        playlistId = playlistId,
+        url = media.url,
+        articleId = media.articleId,
+        createTime = addedAt,
+    ) != -1L
+
     fun insertSelectedPlaylistMedias(
         playlistId: String,
         medias: List<MediaUrlWithArticleIdBean>,
     ): Flow<BatchProgress> = processBatch(medias.distinctBy { it.url }) {
         // Foreign keys reject deleted playlists; IGNORE reports existing media as skipped.
-        playlistMediaDao.appendPlaylistMedia(
-            playlistId, it.url, it.articleId, Clock.System.now().toEpochMilliseconds(),
-        ) != -1L
+        append(
+            playlistId = playlistId,
+            media = it,
+            addedAt = Clock.System.now().toEpochMilliseconds()
+        )
     }.flowOn(Dispatchers.IO)
 
     override fun insertPlaylistMedia(
@@ -52,9 +65,11 @@ class AddToPlaylistRepository(
             return@flow
         }
         emit(
-            playlistMediaDao.appendPlaylistMedia(
-                playlistId, url, articleId, Clock.System.now().toEpochMilliseconds(),
-            ) != -1L
+            append(
+                playlistId = playlistId,
+                media = MediaUrlWithArticleIdBean(url, articleId),
+                addedAt = Clock.System.now().toEpochMilliseconds(),
+            )
         )
     }.flowOn(Dispatchers.IO)
 

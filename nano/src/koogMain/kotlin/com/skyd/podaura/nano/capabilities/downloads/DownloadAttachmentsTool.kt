@@ -21,7 +21,7 @@ internal class DownloadAttachmentsTool(
     argsType = typeToken<AttachmentPage>(),
     resultType = typeToken<String>(),
     name = "list_download_attachments",
-    description = "List actual files for a verified articleId. Use nextOffset for more files.",
+    description = "List actual files for an articleId. Use nextOffset for more files.",
 ) {
     private data class Entry(val id: String, val file: AssistantDownloadAttachment)
 
@@ -51,7 +51,7 @@ internal class DownloadAttachmentsTool(
                     val id = listed[target]?.id ?: "file-${nextId++}"
                     val entry = Entry(id = id, file = file)
                     listed[target] = entry
-                    add(entry.describe(row.articleId, 150))
+                    add(entry.describe(articleId = row.articleId, labelLimit = 150))
                 }
             })
             if (args.offset < files.size - page.size) put("nextOffset", args.offset + page.size)
@@ -66,10 +66,7 @@ internal class DownloadAttachmentsTool(
                 put("files", buildJsonArray {
                     listed.forEach { (target, entry) ->
                         if (target.articleId == articleId) add(
-                            entry.describe(
-                                articleId,
-                                labelLimit
-                            )
+                            entry.describe(articleId = target.articleId, labelLimit = labelLimit)
                         )
                     }
                 })

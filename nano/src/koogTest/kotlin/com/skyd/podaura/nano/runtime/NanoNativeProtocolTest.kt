@@ -20,9 +20,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.toList
-import com.skyd.podaura.nano.core.AssistantLimits
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantConnection
@@ -72,11 +69,11 @@ class NanoNativeProtocolTest {
         val scripts = listOf(
             NativeScript(
                 protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
-                replies = listOf(HttpReply(claudeText("Need detail")), HttpReply(claudeText(clarification))),
+                replies = listOf(HttpReply(claudeText("What topic?"))),
             ),
             NativeScript(
                 protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
-                replies = listOf(HttpReply(geminiText("Need detail")), HttpReply(geminiText(clarification))),
+                replies = listOf(HttpReply(geminiText(clarification))),
             ),
         )
         coroutineScope {
@@ -89,20 +86,12 @@ class NanoNativeProtocolTest {
                 val events = runtime.run(request = AssistantTurnRequest("Find something"), connection = script.connection).toList()
                 assertEquals(AssistantRunEvent.Completed, events.last())
                 assertEquals(listOf(AssistantRunEvent.ReplyDelta("What topic?")), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
-                assertEquals(2, script.requests.size)
+                assertEquals(1, script.requests.size)
                 val expected = script.connection.timeouts
                 for (timeout in script.timeouts) {
                     assertEquals(expected.connectMillis, timeout.connectTimeoutMillis)
                     assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
                     assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
-                }
-                script.requests.drop(1).forEach { request ->
-                    val tokens = if (script.protocol == AssistantProtocol.ANTHROPIC_MESSAGES) {
-                        request["max_tokens"]
-                    } else {
-                        request["generationConfig"]?.jsonObject?.get("maxOutputTokens")
-                    }
-                    assertEquals(AssistantLimits.OUTPUT_TOKENS, tokens?.jsonPrimitive?.int)
                 }
             } }.awaitAll()
         }

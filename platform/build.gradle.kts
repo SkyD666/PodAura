@@ -85,12 +85,16 @@ kotlin {
             kotlin.srcDir("jvm/src/test/kotlin")
             resources.srcDir("jvm/src/test/resources")
             dependencies {
+                implementation(libs.androidx.room3.runtime)
+                implementation(libs.androidx.sqlite.bundled)
+                implementation(libs.androidx.datastore.preferences)
+                implementation(libs.jetbrains.lifecycle.viewmodel)
                 implementation(libs.jetbrains.compose.ui.test.junit4)
                 implementation(projects.sharedApi)
                 implementation(libs.kotlinx.serialization.json)
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.test)
-                implementation(libs.androidx.datastore.preferences)
+                implementation(libs.skyd666.mvi)
             }
         }
     }

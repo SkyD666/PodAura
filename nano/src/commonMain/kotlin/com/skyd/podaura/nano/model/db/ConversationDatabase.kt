@@ -5,6 +5,7 @@ import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.RoomDatabaseConstructor
 
+internal const val CONVERSATION_DATABASE_VERSION = 1
 const val CONVERSATION_DATABASE_FILE_NAME = "nanoConversation.db"
 
 @Suppress("KotlinNoActualForExpect")
@@ -14,7 +15,7 @@ expect object ConversationDatabaseConstructor : RoomDatabaseConstructor<Conversa
 
 @Database(
     entities = [ConversationRecord::class, ConversationTurnRecord::class, ConversationWorkspaceRecord::class],
-    version = 1,
+    version = CONVERSATION_DATABASE_VERSION,
     exportSchema = true,
 )
 @ConstructedBy(ConversationDatabaseConstructor::class)

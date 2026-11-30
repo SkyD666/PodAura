@@ -29,11 +29,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,6 +67,8 @@ import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.ui.LocalCapabilityUis
+import com.skyd.podaura.nano.ui.LocalNanoCardViewport
+import com.skyd.podaura.nano.ui.NanoCardViewport
 import com.skyd.podaura.nano.ui.NanoMarkdown
 import com.skyd.podaura.nano.ui.NanoReplyText
 import com.skyd.podaura.nano.ui.NanoWelcome
@@ -75,6 +79,7 @@ import com.skyd.podaura.nano.ui.nanoFailureText
 import com.skyd.podaura.nano.ui.nanoProgressText
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
+import kotlin.uuid.Uuid
 
 @Composable
 internal fun NanoMessageList(
@@ -137,6 +142,21 @@ internal fun NanoMessageList(
     val currentState by rememberUpdatedState(state)
     val currentFollow by rememberUpdatedState(followLatest)
     val currentOnFollowLatest by rememberUpdatedState(onFollowLatest)
+    val currentKeys by rememberUpdatedState(keys)
+    val viewport = remember(state.id, listState) {
+        val pages = mutableStateMapOf<String, Int>()
+        pages.putAll(state.position.cardPages)
+        NanoCardViewport(
+            pages = pages,
+            showPage = { key, page ->
+                jumpToEnd = false
+                currentOnFollowLatest(false)
+                if (page == 0) pages.remove(key) else pages[key] = page
+                val index = currentKeys.indexOf(key)
+                if (index >= 0) listState.requestScrollToItem(index)
+            },
+        )
+    }
     val userScroll = remember(state.id) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -174,27 +194,33 @@ internal fun NanoMessageList(
     LaunchedEffect(listState, restored) {
         if (!restored) return@LaunchedEffect
         snapshotFlow {
-            Triple(
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-                listState.isScrollInProgress
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val key = visible.firstOrNull {
+                it.index == listState.firstVisibleItemIndex
+            }?.key as? String
+            val position = ConversationPosition(
+                turnId = key?.substringBefore('-')?.toLongOrNull()
+                    ?: currentState.turns.lastOrNull()?.id,
+                itemKey = key,
+                offset = listState.firstVisibleItemScrollOffset,
+                followLatest = currentFollow,
+                cardPages = buildMap {
+                    for (item in visible) {
+                        val cardKey = item.key as? String ?: continue
+                        viewport.pages[cardKey]?.let { put(cardKey, it) }
+                    }
+                },
             )
-        }.collect { (_, offset, scrolling) ->
-            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
-                ?: return@collect
-            val turnId = key.substringBefore('-').toLongOrNull()
-                ?: currentState.turns.lastOrNull()?.id
+            position to listState.isScrollInProgress
+        }.collect { (position, scrolling) ->
+            if (position.itemKey == null) return@collect
+            val turnId = position.turnId
             val end = !listState.canScrollForward && !currentState.hasAfter
             if (scrolling && end) onFollowLatest(true)
             dispatch(
                 NanoIntent.UpdatePosition(
                     conversationId = currentState.id,
-                    position = ConversationPosition(
-                        turnId = turnId,
-                        itemKey = key,
-                        offset = offset,
-                        followLatest = currentFollow
-                    ),
+                    position = position
                 )
             )
             if (scrolling && turnId != null) {
@@ -262,7 +288,7 @@ internal fun NanoMessageList(
                 }
             },
     ) {
-        key(state.id) {
+        WithCardViewport(id = state.id, viewport = viewport) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -400,6 +426,15 @@ internal fun NanoMessageList(
             }
         }
     }
+}
+
+@Composable
+private fun WithCardViewport(
+    id: Uuid,
+    viewport: NanoCardViewport,
+    content: @Composable () -> Unit
+) {
+    key(id) { CompositionLocalProvider(LocalNanoCardViewport provides viewport, content = content) }
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.skyd.podaura.nano.di
 
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
 import com.skyd.podaura.nano.model.repository.conversation.AssistantConversationRepository
+import com.skyd.podaura.nano.model.repository.conversation.ConversationModelRequests
 import com.skyd.podaura.nano.model.repository.conversation.ConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
 import com.skyd.podaura.nano.settings.AssistantSettingsRepository
@@ -18,12 +19,12 @@ import kotlin.time.Duration.Companion.milliseconds
 val nanoModule = module {
     includes(assistantPlatformModule)
     single { AssistantSettingsRepository(get(), get()) }
+    single { ConversationModelRequests(runtime = get(), settings = get()) }
     single { ConversationRecordCodec(getAll()) }
     single<ConversationStore> { RoomConversationStore(get()) }
     single {
         AssistantConversationRepository(
-            assistant = get(),
-            settings = get(),
+            modelRequests = get(),
             capabilities = getAll(),
             store = get(),
         )

@@ -88,8 +88,6 @@ import com.skyd.compone.component.navigation.newNavBackStack
 import com.skyd.compone.local.LocalWindowController
 import com.skyd.compone.local.WindowController
 import com.skyd.fundation.credential.CredentialStore
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
 import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchAction
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
@@ -99,16 +97,7 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantArticle
 import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.ui.ArticleSearchUi
-import com.skyd.podaura.nano.capabilities.downloads.DownloadConversation
 import com.skyd.podaura.nano.capabilities.downloads.DownloadUi
-import com.skyd.podaura.nano.capabilities.downloads.OpenDownloads
-import com.skyd.podaura.nano.capabilities.downloads.TestAssistantDownloadQueue
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssueKind
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOption
-import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
 import com.skyd.podaura.nano.capabilities.feeds.model.FeedHistoryCodec
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.AssistantFeed
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchAction
@@ -129,6 +118,7 @@ import com.skyd.podaura.nano.model.bean.conversation.*
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
 import com.skyd.podaura.nano.model.repository.conversation.AssistantConversationRepository
+import com.skyd.podaura.nano.model.repository.conversation.ConversationModelRequests
 import com.skyd.podaura.nano.model.repository.conversation.ConversationCredentials
 import com.skyd.podaura.nano.model.repository.conversation.ConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.InMemoryConversationStore
@@ -137,9 +127,6 @@ import com.skyd.podaura.nano.settings.AssistantSettingsRepository
 import com.skyd.podaura.nano.ui.LocalCapabilityUis
 import com.skyd.nano.resources.*
 import com.skyd.nano.resources.Res
-import com.skyd.nano.resources.nano_download_missing_attachment
-import com.skyd.nano.resources.nano_download_open
-import com.skyd.nano.resources.nano_download_result
 import com.skyd.nano.resources.nano_latest
 import com.skyd.nano.resources.nano_new_conversation
 import com.skyd.nano.resources.nano_open_search
@@ -223,36 +210,6 @@ class NanoScreenTest {
                 assertEquals(long.right, short.right)
                 assertEquals(long.right, medium.right)
             }
-        }
-    }
-
-    @Test
-    fun chatDownloadShowsReceiptAndOpensDownloads() = runDesktopComposeUiTest(width = 390, height = 844) {
-        Fixture(mode = Mode.DOWNLOAD, downloads = TestAssistantDownloadQueue()).use { fixture ->
-            setContent { fixture.Screen() }
-            waitUntil(timeoutMillis = 5_000) { fixture.viewModel.viewState.value.ready }
-            onNodeWithTag("nano_composer").performTextReplacement("Download these episodes")
-            onNodeWithTag("nano_send").performClick()
-            waitUntil(timeoutMillis = 5_000) {
-                val content = fixture.repository.state.value.selected.turns.lastOrNull()?.content as? DownloadContent
-                content?.submissions?.singleOrNull()?.receipt?.added == 1
-            }
-            onNodeWithTag("nano_messages").performScrollToNode(hasText(fixture.downloadReceiptLabel))
-            onNodeWithText(fixture.downloadReceiptLabel).assertIsDisplayed()
-            onNodeWithText(fixture.downloadMissingLabel).assertIsDisplayed()
-            onNodeWithText("1. MP3 · 64 kbps").performClick()
-            waitUntil(timeoutMillis = 5_000) {
-                val content = fixture.repository.state.value.selected.turns.lastOrNull()?.content as? DownloadContent
-                content?.submissions?.count { it.receipt?.added == 1 } == 2
-            }
-            onNodeWithTag("nano_messages").performScrollToNode(hasText(fixture.openDownloadsLabel))
-            onNodeWithText(fixture.openDownloadsLabel).performClick()
-            waitUntil(timeoutMillis = 5_000) { fixture.openedDownloads != null }
-            val turnId = fixture.repository.state.value.selected.turns.single().id
-            assertEquals(
-                OpenDownloads(originTurnId = turnId, submissionIds = listOf("turn:$turnId", "option:version:1")),
-                fixture.openedDownloads,
-            )
         }
     }
 
@@ -1350,7 +1307,7 @@ class NanoScreenTest {
     private data object TestRoute : NavKey
 
     private data class Layout(val name: String, val width: Int, val height: Int, val dark: Boolean = false, val fontScale: Float = 1f)
-    private enum class Mode { FEEDS, RESULTS, WAITING, FAIL_FIRST, LONG_REPLY, OTHER_CAPABILITY, BACKGROUND_REPLY, DOWNLOAD }
+    private enum class Mode { FEEDS, RESULTS, WAITING, FAIL_FIRST, LONG_REPLY, OTHER_CAPABILITY, BACKGROUND_REPLY }
 
     private data class SampleContent(val label: String) : AssistantContent {
         override val retainedBytes = label.encodeToByteArray().size
@@ -1363,7 +1320,6 @@ class NanoScreenTest {
         configured: Boolean = true,
         mode: Mode = Mode.RESULTS,
         conversationStore: ConversationStore = InMemoryConversationStore(),
-        downloads: IAssistantDownloadRepository? = null,
     ) : AutoCloseable {
         val assistant = FakeAssistant(mode)
         private val preferences = object : DataStore<Preferences> {
@@ -1379,9 +1335,8 @@ class NanoScreenTest {
             }
         }
         val repository = AssistantConversationRepository(
-            assistant = assistant,
-            settings = settings,
-            capabilities = listOfNotNull(downloads?.let { DownloadConversation(it) }),
+            modelRequests = ConversationModelRequests(runtime = assistant, settings = settings),
+            capabilities = emptyList(),
             store = conversationStore,
         )
         var viewModel = NanoViewModel(repository, settings)
@@ -1399,10 +1354,6 @@ class NanoScreenTest {
         }
         var settingsOpened = 0
         var searchOpened = 0
-        var openedDownloads: OpenDownloads? = null
-        var openDownloadsLabel = ""
-        var downloadReceiptLabel = ""
-        var downloadMissingLabel = ""
         var openedArticle: String? = null
         var openedFeed: String? = null
         var formattedDate: Long? = null
@@ -1458,9 +1409,6 @@ class NanoScreenTest {
                     deleteStopLabel = stringResource(Res.string.nano_delete_stop)
                     saveLabel = stringResource(Res.string.nano_save)
                     retrySaveLabel = stringResource(Res.string.nano_retry_save)
-                    openDownloadsLabel = stringResource(Res.string.nano_download_open)
-                    downloadReceiptLabel = stringResource(Res.string.nano_download_result, 1, 0, 0)
-                    downloadMissingLabel = stringResource(Res.string.nano_download_missing_attachment, "No enclosure")
                     Surface {
                         NanoScreen(
                             viewModel = viewModel,
@@ -1470,7 +1418,6 @@ class NanoScreenTest {
                             onAction = { _, action ->
                                 if (action is ArticleSearchAction.OpenArticle) openedArticle = action.articleId
                                 if (action is FeedSearchAction.OpenFeed) openedFeed = action.feedUrl
-                                if (action is OpenDownloads) openedDownloads = action
                             },
                             onSearch = { searchOpened++ },
                             windowInsets = WindowInsets(0),
@@ -1496,29 +1443,6 @@ class NanoScreenTest {
         override fun run(request: AssistantTurnRequest, connection: com.skyd.podaura.nano.core.AssistantConnection) = flow {
             lastQuestion = request.question
             val attempt = requests.incrementAndGet()
-            if (mode == Mode.DOWNLOAD) {
-                emit(AssistantRunEvent.Handoff(ValidatedDownloadPlan(
-                    targets = listOf(AssistantDownloadTarget.DirectLink("https://example.test/episode.mp3")),
-                    choices = listOf(DownloadChoice(
-                        id = "version",
-                        title = "Two versions",
-                        options = listOf(
-                            DownloadOption(
-                                id = "1",
-                                title = "MP3 · 64 kbps",
-                                targets = listOf(AssistantDownloadTarget.Attachment(articleId = "two", url = "https://example.test/low.mp3")),
-                            ),
-                            DownloadOption(
-                                id = "2",
-                                title = "MP3 · 128 kbps",
-                                targets = listOf(AssistantDownloadTarget.Attachment(articleId = "two", url = "https://example.test/high.mp3")),
-                            ),
-                        ),
-                    )),
-                    issues = listOf(DownloadIssue(title = "No enclosure", kind = DownloadIssueKind.MISSING_ATTACHMENT)),
-                )))
-                return@flow
-            }
             if (mode == Mode.FEEDS) {
                 emit(AssistantRunEvent.ContentReady(FeedSearchContent(listOf(RecommendedFeed(
                     AssistantFeed("feed-1", "音乐与生活", "聊聊音乐、城市与创作背后的故事。", true),

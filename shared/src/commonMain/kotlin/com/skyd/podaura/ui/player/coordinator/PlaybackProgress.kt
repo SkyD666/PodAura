@@ -1,6 +1,7 @@
 package com.skyd.podaura.ui.player.coordinator
 
 import com.skyd.podaura.model.repository.player.IPlayerRepository
+import com.skyd.podaura.model.repository.player.isPlaybackFinished
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -32,7 +33,7 @@ internal class PlaybackProgress(
             repository.requestLastPlayPosition(path, fallbackPath).first()
         } ?: 0L
         val target = startPosition?.coerceAtLeast(0L) ?: (restored / 1000L).takeIf {
-            it > 0 && (duration <= 0 || duration - it > 20)
+            it > 0 && !isPlaybackFinished(durationSeconds = duration, positionSeconds = it)
         } ?: 0L
         media = Media(path, duration, articleId)
         position = when {

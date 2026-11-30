@@ -10,7 +10,6 @@ import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.CREATED_AT_CO
 import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.LAST_STATUS_COLUMN
 import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.RETAINED_COLUMN
 import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.TITLE_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.CONTENT_COLUMN
 import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.ERROR_COLUMN
 import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.STATUS_COLUMN
 import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.TURN_ID_COLUMN
@@ -47,21 +46,6 @@ abstract class ConversationDao {
 
     @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN = :turnId")
     abstract suspend fun turn(id: String, turnId: Long): ConversationTurnRecord?
-
-    @Query(
-        """
-        SELECT * FROM $CONVERSATION_TURN_TABLE_NAME
-        WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN < :beforeTurnId
-            AND substr($CONTENT_COLUMN, 1, length(:recordPrefix)) = :recordPrefix
-        ORDER BY $TURN_ID_COLUMN DESC LIMIT :limit
-    """
-    )
-    abstract suspend fun recentCapabilityTurns(
-        id: String,
-        recordPrefix: String,
-        beforeTurnId: Long,
-        limit: Int,
-    ): List<ConversationTurnRecord>
 
     @Upsert
     abstract suspend fun putMetadata(record: ConversationRecord)

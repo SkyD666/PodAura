@@ -47,8 +47,6 @@ internal class DownloadSelectionValidator(
         knownArticles: Map<String, String>,
         feeds: Map<String, DownloadFeedReference>,
         recentArticleIds: List<String> = emptyList(),
-        currentArticleIds: Set<String> = emptySet(),
-        priorArticleIds: Set<String> = knownArticles.keys - currentArticleIds,
         contextFeedUrls: Set<String> = emptySet(),
         citedMessages: Collection<String> = emptyList(),
         listedAttachments: Map<String, AssistantDownloadTarget.Attachment> = emptyMap(),
@@ -108,41 +106,25 @@ internal class DownloadSelectionValidator(
         }
         checkSelection(singles.none { id -> alternatives.any { id in it } })
         val ids = (singles + alternatives.flatten()).distinct()
-        checkSelection(ids.all(knownArticles::containsKey))
         checkSelection(ids.isNotEmpty() || selection.feeds.isNotEmpty() || selection.directLinks.isNotEmpty())
+        val wanted = ids.toSet()
+        val articles = if (wanted.isEmpty()) {
+            emptyMap()
+        } else {
+            repository.articlesByIds(ids)
+                .filter { it.articleId in wanted && authorized(it) }.associateBy { it.articleId }
+        }
+        val articleTitles = knownArticles + articles.mapValues { it.value.title }
+        checkSelection(ids.all(articleTitles::containsKey))
 
         val choices = mutableListOf<DownloadChoice>()
         val targets = mutableListOf<AssistantDownloadTarget>()
         val issues = mutableListOf<DownloadIssue>()
 
-        // A single proposed ID cannot disambiguate two verified episodes with the same title.
-        fun titleKey(id: String) = knownArticles.getValue(id).trim().lowercase()
-        val byTitle = knownArticles.keys.groupBy(::titleKey)
-        val groups = alternatives.toMutableList()
-        val direct = singles.filter { id ->
-            val named = byTitle.getValue(titleKey(id))
-            val previous = named.filter(priorArticleIds::contains)
-            val sameTitle =
-                if (id in currentArticleIds) named.filter(currentArticleIds::contains) else previous
-            if (id in positioned || singles.containsAll(sameTitle) ||
-                id in previous && singles.containsAll(previous)
-            ) {
-                true
-            } else {
-                if (groups.none { it.containsAll(sameTitle) }) groups += sameTitle
-                false
-            }
-        }
-        val wanted = (direct + groups.flatten()).toSet()
-        val articles = if (wanted.isEmpty()) {
-            emptyMap()
-        } else {
-            repository.articlesByIds(wanted.toList())
-                .filter { it.articleId in wanted && authorized(it) }.associateBy { it.articleId }
-        }
+        fun titleKey(id: String) = articleTitles.getValue(id).trim().lowercase()
         for (id in wanted - articles.keys) {
             issues += DownloadIssue(
-                title = knownArticles.getValue(id),
+                title = articleTitles.getValue(id),
                 kind = DownloadIssueKind.ARTICLE_UNAVAILABLE
             )
         }
@@ -279,14 +261,14 @@ internal class DownloadSelectionValidator(
                     missingAttachment(article)
             }
         }
-        direct.mapNotNull(articles::get).forEach { row ->
+        singles.mapNotNull(articles::get).forEach { row ->
             collect(
                 article = row,
                 attachmentFormat = format,
                 urls = pickedUrls[row.articleId].orEmpty()
             )
         }
-        for (group in groups.distinct()) {
+        for (group in alternatives.distinct()) {
             val options = group.mapNotNull(articles::get)
                 .filterNot { row -> exclusions.any { it.excludes(row) } }
                 .flatMap { row ->
@@ -308,7 +290,7 @@ internal class DownloadSelectionValidator(
                     }
                 }
             if (options.isNotEmpty()) choices += choice(group.joinToString(" / ") {
-                knownArticles.getValue(it)
+                articleTitles.getValue(it)
             }.take(360), options)
         }
         for ((filter, rows) in feedRows) {

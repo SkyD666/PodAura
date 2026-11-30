@@ -13,6 +13,7 @@ import com.skyd.podaura.api.model.bean.feed.FeedRecord
 import com.skyd.podaura.api.model.repository.IArticleRepository
 import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
+import com.skyd.podaura.nano.capabilities.ArticleTargets
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.capabilities.articles.articleSearchModule
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
@@ -24,6 +25,7 @@ import com.skyd.podaura.nano.capabilities.downloads.model.DownloadHistoryCodec
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssueKind
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadRequestEvidence
+import com.skyd.podaura.nano.capabilities.downloads.model.downloadEvidence
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadScopeClarification
 import com.skyd.podaura.nano.capabilities.downloads.model.PendingDownloadSelection
 import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadChoiceSelection
@@ -33,7 +35,6 @@ import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadLink
 import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelectionValidator
 import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
 import com.skyd.podaura.nano.capabilities.feeds.feedSearchModule
-import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
@@ -71,14 +72,21 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DownloadCapabilityTest {
+    private class RunResult(
+        private val events: List<AssistantRunEvent>,
+        private val plans: List<ValidatedDownloadPlan>,
+    ) : List<AssistantRunEvent> by events {
+        fun plan() = plans.single()
+    }
+
     @Test
     fun delegatedRequestUsesRealSearchEvidenceAndPublishesOnlyLocalPlan() = runTest {
         val question = "帮我挑 3 集适合入门的并下载"
         val repository = Downloads((1..4).map { episode(it.toString(), audio(it.toString())) })
         val script = HttpScript(
             chatToolCalls("search_articles", "search" to """{"keywords":["入门"]}"""),
-            chatCompletion("Found candidates."),
             selected(DownloadSelection(articleIds = listOf("1", "3", "4"))),
+            chatCompletion("Done"),
         )
         val events = scriptedRun(script, repository, AssistantTurnRequest(question))
         assertEquals(listOf("1", "3", "4"), events.plan().targets.map {
@@ -86,7 +94,7 @@ class DownloadCapabilityTest {
         })
         assertEquals(3, script.requests.size)
         assertEquals(AssistantRunEvent.Completed, events.last())
-        assertTrue(events.none { it is AssistantRunEvent.ContentReady || it is AssistantRunEvent.ReplyDelta })
+        assertEquals(listOf(AssistantRunEvent.ReplyDelta("Done")), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
     }
 
     @Test
@@ -100,8 +108,8 @@ class DownloadCapabilityTest {
             repository = repository,
             script = HttpScript(
                 chatToolCalls("search_articles", "search" to """{"keywords":["黑洞"]}"""),
-                chatCompletion("Ready"),
                 selected(DownloadSelection(articleIds = listOf(selectedId))),
+                chatCompletion("Done"),
             ),
         )
         assertEquals(listOf(audioTarget(selectedId)), searched.plan().targets)
@@ -128,7 +136,7 @@ class DownloadCapabilityTest {
         }
         val sources = listOf(source("A", "B"), source("C"))
         for (order in listOf(sources, sources.reversed())) {
-            val targets = DownloadArticleTargets(order)
+            val targets = ArticleTargets(order)
             assertTrue(targets.recentArticleIds.isEmpty())
             assertEquals(null, targets.focusedArticleId)
             assertEquals(setOf("A", "B", "C"), targets.rememberedArticles.keys)
@@ -148,10 +156,10 @@ class DownloadCapabilityTest {
             )),
         )
         val script = HttpScript(
-            chatCompletion("Ready to make a structured selection."),
             selected(DownloadSelection(
                 feeds = listOf(DownloadFeedSelection(feedId = "remembered-feed-1", latest = 130)),
             )),
+            chatCompletion("Done"),
         )
         assertEquals(130, scriptedRun(script, repository, request).plan().targets.size)
         assertEquals(130, repository.scopes.single().limit)
@@ -199,8 +207,8 @@ class DownloadCapabilityTest {
             val script = HttpScript(
                 chatToolCalls("search_articles", "search" to """{"keywords":["example"]}"""),
                 chatToolCalls("list_download_attachments", "list" to """{"articleId":"a"}"""),
-                chatCompletion("Ready"),
                 selectFile(id),
+                chatCompletion("Done"),
             )
             val plan = scriptedRun(script = script, repository = repository, request = request).plan()
             val expected = AssistantDownloadTarget.Attachment(articleId = "a", url = audio(name).url)
@@ -212,13 +220,11 @@ class DownloadCapabilityTest {
 
         val forged = HttpScript(
             chatToolCalls("search_articles", "search" to """{"keywords":["example"]}"""),
-            chatCompletion("Ready"),
             selectFile("file-2"),
-            selectFile("file-2"),
+            chatCompletion("Done"),
         )
         val events = scriptedRun(script = forged, repository = repository, request = request)
-        assertTrue(events.none { it is AssistantRunEvent.Handoff })
-        assertTrue(events.last() is AssistantRunEvent.Failed)
+        assertEquals(AssistantRunEvent.Completed, events.last())
     }
 
     @Test
@@ -392,11 +398,11 @@ class DownloadCapabilityTest {
         val question = "下载 [文件](https://media.test/episode(a).mp3) 和 https://media.test/watch。"
         val repository = Downloads(emptyList())
         val script = HttpScript(
-            chatCompletion("Ready"),
             selected(DownloadSelection(directLinks = listOf(
                 DownloadLink(url = "https://media.test/episode(a).mp3", before = "下载 [文件](", after = ") 和 https://media.test/watch。"),
                 DownloadLink(url = "https://media.test/watch", before = "下载 [文件](https://media.test/episode(a).mp3) 和 ", after = "。"),
             ))),
+            chatCompletion("Done"),
         )
         val plan = scriptedRun(
             script = script,
@@ -415,12 +421,11 @@ class DownloadCapabilityTest {
 
         val forged = DownloadSelection(directLinks = listOf(DownloadLink("https://assistant-created.test/file.mp3")))
         val events = scriptedRun(
-            script = HttpScript(chatCompletion("Ready"), selected(forged), selected(forged)),
+            script = HttpScript(selected(forged), chatCompletion("The URL could not be verified.")),
             repository = repository,
             request = AssistantTurnRequest(question),
         )
-        assertEquals(AssistantRunEvent.Failed(AssistantError.INVALID_OUTPUT), events.last())
-        assertTrue(events.none { it is AssistantRunEvent.Handoff })
+        assertEquals(AssistantRunEvent.Completed, events.last())
     }
 
     @Test
@@ -430,11 +435,10 @@ class DownloadCapabilityTest {
         val selection = DownloadSelection(directLinks = listOf(citation))
         val repository = Downloads(emptyList())
         val events = scriptedRun(
-            script = HttpScript(chatCompletion("Ready"), selected(selection), selected(selection)),
+            script = HttpScript(selected(selection), chatCompletion("The URL could not be verified.")),
             repository = repository,
             request = AssistantTurnRequest("Download $url?version=other"),
         )
-        assertTrue(events.none { it is AssistantRunEvent.Handoff })
         assertTrue(repository.probed.isEmpty())
     }
 
@@ -449,8 +453,8 @@ class DownloadCapabilityTest {
         val pickedLink = DownloadSelection(directLinks = listOf(DownloadLink(link)))
         val script = HttpScript(
             chatToolCalls("read_download_history", "history" to """{"turnId":1}"""),
-            chatCompletion("Ready"),
             selected(pickedLink),
+            chatCompletion("Done"),
         )
         val recovered = scriptedRun(script = script, repository = repository, request = request)
         assertTrue(link in script.requests.last().toString())
@@ -618,23 +622,18 @@ class DownloadCapabilityTest {
     }
 
     @Test
-    fun sameTitleRequiresAChoiceUnlessAnExactDisplayPositionWasSelected() = runTest {
+    fun sameTitleArticleIdsRemainIndependentSelections() = runTest {
         val fullTitle = "星".repeat(210)
         val rows = listOf("a", "b", "c").map { id -> episode(id, audio(id)).copy(title = fullTitle) }
         val validator = DownloadSelectionValidator(repository = Downloads(rows), scope = ArticleSearchScope.All, timeZone = TimeZone.UTC)
         suspend fun resolve(selection: DownloadSelection, current: Set<String> = emptySet()) = validator.validate(
             selection = selection,
             request = AssistantTurnRequest("2"),
-            currentArticleIds = current,
-            priorArticleIds = setOf("a", "b"),
             knownArticles = rows.filter { it.articleId != "c" || it.articleId in current }.associate { it.articleId to it.title.take(200) },
             feeds = emptyMap(),
             recentArticleIds = listOf("a", "b"),
         )
-        val ambiguous = resolve(DownloadSelection(articleIds = listOf("a")))
-        assertTrue(ambiguous.targets.isEmpty())
-        assertEquals(listOf(audioTarget("a"), audioTarget("b")), ambiguous.choices.single().options.flatMap { it.targets })
-        assertEquals(2, ambiguous.choices.single().options.map { it.title }.distinct().size)
+        assertEquals(listOf(audioTarget("a")), resolve(DownloadSelection(articleIds = listOf("a"))).targets)
         assertEquals(listOf(audioTarget("a"), audioTarget("b")), resolve(DownloadSelection(articleIds = listOf("a", "b"))).targets)
         assertEquals(listOf(audioTarget("a"), audioTarget("b")), resolve(
             selection = DownloadSelection(articleIds = listOf("a", "b")), current = setOf("b", "c"),
@@ -661,7 +660,7 @@ class DownloadCapabilityTest {
             repository = repository,
             request = AssistantTurnRequest("What does download mean? $url"),
         )
-        assertTrue(inquiry.none { it is AssistantRunEvent.Handoff })
+        assertEquals(AssistantRunEvent.Completed, inquiry.last())
         assertEquals(listOf(url), repository.probed)
     }
 
@@ -780,8 +779,8 @@ class DownloadCapabilityTest {
         val id = pending.first().scopeClarifications.single().id
         val script = HttpScript(
             chatToolCalls("read_download_history", "read" to """{"turnId":1}"""),
-            chatCompletion("Ready"),
             selected(DownloadSelection(scopeClarificationId = id, feeds = listOf(DownloadFeedSelection(feedId = "scope-$id", latest = 1)))),
+            chatCompletion("Done"),
         )
         val result = scriptedRun(
             script = script,
@@ -803,6 +802,16 @@ class DownloadCapabilityTest {
             override suspend fun query(query: FeedQuery) = emptyList<FeedRecord>()
         },
     ) = withContext(Dispatchers.Default) {
+        val plans = mutableListOf<ValidatedDownloadPlan>()
+        val evidence = request.downloadEvidence.copy(
+            submit = { plan ->
+                plans += plan
+                DownloadContent()
+            },
+        )
+        val prepared = request.copy(
+            evidence = request.evidence.filterNot { it is DownloadRequestEvidence } + evidence
+        )
         val articleSource = object : IArticleRepository {
             override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery) =
                 repository.articles.values.take(query.limit).map { article ->
@@ -821,7 +830,7 @@ class DownloadCapabilityTest {
                 capabilities = app.koin.get<KoogTurnCapabilities>()::create,
                 httpClient = script::client,
             )
-            runtime.run(request, testConnection()).toList()
+            RunResult(runtime.run(prepared, testConnection()).toList(), plans)
         } finally {
             app.close()
         }
@@ -882,12 +891,10 @@ class DownloadCapabilityTest {
 
         fun audioTarget(id: String) = AssistantDownloadTarget.Attachment(articleId = id, url = audio(id).url)
 
-        fun scriptOf(selection: DownloadSelection) = HttpScript(chatCompletion("Ready"), selected(selection))
+        fun scriptOf(selection: DownloadSelection) = HttpScript(selected(selection), chatCompletion("Done"))
 
         fun selected(selection: DownloadSelection): HttpReply =
-            chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"downloads":${nanoJson.encodeToString(selection)}}}""")
+            chatToolCalls("submit_download", "submit" to nanoJson.encodeToString(selection))
 
-        fun List<AssistantRunEvent>.plan() =
-            filterIsInstance<AssistantRunEvent.Handoff>().single().handoff as ValidatedDownloadPlan
     }
 }

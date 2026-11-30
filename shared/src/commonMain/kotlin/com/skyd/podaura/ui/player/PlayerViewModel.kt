@@ -87,7 +87,8 @@ class PlayerViewModel(
                         PlayerLaunchData(
                             startPath = startUrl,
                             playlist = playlist,
-                            requestId = requestId,
+                            requestId = playDataMode.playbackRequestId ?: requestId,
+                            failIfStartItemMissing = playDataMode.playbackRequestId != null,
                         )
                     }
                 }
@@ -119,6 +120,11 @@ class PlayerViewModel(
             val prepared = prepare()
             val data = if (batch == null) preparePlatformPlayback(prepared) else prepared
             preparedBatch = data.externalBatch
+            if (data.failIfStartItemMissing) {
+                check(data.playlist.any { it.playlistMediaBean.url == data.startPath }) {
+                    "Selected media is unavailable"
+                }
+            }
             check(data.playlist.isNotEmpty()) { "No playable media" }
             withContext(Dispatchers.Main.immediate) {
                 currentCoroutineContext().ensureActive()
@@ -176,6 +182,7 @@ data class PlayerLaunchData(
     val startPositionSeconds: Long? = null,
     val requestId: String,
     val externalBatch: ExternalMediaBatch? = null,
+    val failIfStartItemMissing: Boolean = false,
 ) {
     fun toLoadCommand() = PlayerCommand.LoadList(
         playlist = playlist,

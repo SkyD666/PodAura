@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface PlaylistDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM $PLAYLIST_TABLE_NAME WHERE ${PlaylistBean.NAME_COLUMN} = :name)")
+    suspend fun hasName(name: String): Boolean
+
     @Query("SELECT * FROM Playlist WHERE playlistId = :playlistId")
     suspend fun getPlaylist(playlistId: String): PlaylistBean?
 
@@ -39,8 +42,8 @@ interface PlaylistDao {
     fun observePlaylistView(playlistId: String): Flow<PlaylistViewBean>
 
     @Transaction
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun createPlaylist(playlistBean: PlaylistBean)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun createPlaylist(playlistBean: PlaylistBean): Long
 
     @Transaction
     @Query("DELETE FROM $PLAYLIST_TABLE_NAME WHERE ${PlaylistBean.PLAYLIST_ID_COLUMN} = :playlistId")
@@ -96,39 +99,47 @@ interface PlaylistDao {
     @Transaction
     @Query(
         "SELECT * FROM $PLAYLIST_TABLE_NAME " +
-                "ORDER BY ${PlaylistBean.ORDER_POSITION_COLUMN} " +
+                "ORDER BY ${PlaylistBean.ORDER_POSITION_COLUMN}, ${PlaylistBean.PLAYLIST_ID_COLUMN} " +
                 "LIMIT 1 OFFSET :index"
     )
     suspend fun getNth(index: Int): PlaylistBean?
 
     @Transaction
     @Query("SELECT * FROM $PLAYLIST_VIEW_NAME WHERE ${PlaylistBean.PLAYLIST_ID_COLUMN} = :playlistId")
-    suspend fun getPlaylistView(playlistId: String): PlaylistViewBean
+    suspend fun getPlaylistView(playlistId: String): PlaylistViewBean?
 
     @Transaction
     @RawQuery(observedEntities = [PlaylistViewBean::class])
     fun getPlaylistList(sql: RoomRawQuery): PagingSource<Int, PlaylistViewBean>
 
+    @RawQuery
+    suspend fun readPlaylists(sql: RoomRawQuery): List<PlaylistViewBean>
+
     fun getPlaylistList(
         orderByColumnName: String = PlaylistBean.ORDER_POSITION_COLUMN,
         asc: Boolean = true,
-    ): PagingSource<Int, PlaylistViewBean> = getPlaylistList(
+    ): PagingSource<Int, PlaylistViewBean> =
+        getPlaylistList(playlistListQuery(orderByColumnName, asc))
+
+    fun playlistListQuery(orderByColumnName: String, asc: Boolean) =
         RoomRawQuery(
             "SELECT * FROM $PLAYLIST_VIEW_NAME " +
-                    "ORDER BY `$orderByColumnName` ${if (asc) "ASC" else "DESC"}"
+                    "ORDER BY `$orderByColumnName` ${if (asc) "ASC" else "DESC"}, ${PlaylistBean.PLAYLIST_ID_COLUMN}"
         )
-    )
 
     @Transaction
     @Query(
         "SELECT ${PlaylistBean.PLAYLIST_ID_COLUMN} FROM $PLAYLIST_TABLE_NAME " +
-                "ORDER BY ${PlaylistBean.ORDER_POSITION_COLUMN}"
+                "ORDER BY ${PlaylistBean.ORDER_POSITION_COLUMN}, ${PlaylistBean.PLAYLIST_ID_COLUMN}"
     )
     suspend fun getPlaylistIdList(): List<String>
 
     @Transaction
-    suspend fun reindexOrders() {
-        getPlaylistIdList().forEachIndexed { index, item ->
+    suspend fun reindexOrders() = saveOrder(getPlaylistIdList())
+
+    @Transaction
+    suspend fun saveOrder(ids: List<String>) {
+        ids.forEachIndexed { index, item ->
             reorderPlaylist(
                 playlistId = item,
                 orderPosition = (index * ORDER_DELTA) + ORDER_DELTA,

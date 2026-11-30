@@ -21,6 +21,12 @@ import com.skyd.podaura.nano.core.UnreadableContent
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import org.jetbrains.compose.resources.stringResource
 
+internal class NanoCardViewport(
+    val pages: Map<String, Int>,
+    val showPage: (String, Int) -> Unit,
+)
+
+internal val LocalNanoCardViewport = staticCompositionLocalOf<NanoCardViewport?> { null }
 internal val LocalCapabilityUis = staticCompositionLocalOf { emptyList<AssistantCapabilityUi>() }
 
 @Composable

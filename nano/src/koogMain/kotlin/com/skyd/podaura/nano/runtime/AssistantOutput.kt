@@ -1,13 +1,12 @@
 package com.skyd.podaura.nano.runtime
 
-import ai.koog.prompt.params.LLMParams
-import ai.koog.prompt.structure.json.JsonStructure
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
+import com.skyd.podaura.nano.model.bean.parts
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -35,20 +34,31 @@ internal data class AssistantOutput(
     }
 }
 
-internal fun parseDirectExplanation(text: String): ValidatedAssistantReply? = try {
-    nanoJson.decodeFromString<AssistantOutput>(text).explanationOrNull()
-} catch (_: SerializationException) {
-    null
+internal fun modelReply(raw: String, active: List<KoogCapability>): ValidatedAssistantReply {
+    val selection = try {
+        nanoJson.decodeFromString<AssistantOutput>(raw)
+    } catch (_: SerializationException) {
+        null
+    }
+    if (selection != null) return validateOutput(selection, active)
+    if (raw.isBlank() || raw.length > AssistantLimits.REPLY_CHARS) throw AssistantException(
+        AssistantError.INVALID_OUTPUT
+    )
+    return ValidatedAssistantReply(
+        kind = AssistantAnswerKind.RESULTS,
+        text = raw,
+        results = emptyMap()
+    )
 }
 
-internal class ValidatedAssistantReply(
+internal data class ValidatedAssistantReply(
     val kind: AssistantAnswerKind,
     val text: String,
     val results: Map<String, CapabilityResult>,
     val reference: AssistantContent? = null,
 ) {
     fun content(): AssistantContent {
-        val parts = results.values.mapNotNull { it.content }
+        val parts = results.values.flatMap { it.content.parts() }
         return parts.singleOrNull() ?: AssistantReplyContent(
             parts = parts, kind = kind, text = text, reference = reference,
         )
@@ -56,20 +66,20 @@ internal class ValidatedAssistantReply(
 }
 
 /** Combine the registered schemas; the runtime never needs to know their domain fields. */
-internal fun outputStructure(capabilities: List<KoogCapability>): JsonStructure<AssistantOutput> {
+internal fun outputSchema(capabilities: List<KoogCapability>): JsonObject {
     val definitions = buildMap {
         capabilities.forEach { capability ->
-            capability.selectionSchema["\$defs"]?.jsonObject?.forEach { (name, schema) ->
+            capability.selectionSchema[$$"$defs"]?.jsonObject?.forEach { (name, schema) ->
                 require(name !in this || this[name] == schema) { "Conflicting capability schema: $name" }
                 put(name, schema)
             }
         }
     }
-    val schema = buildJsonObject {
+    return buildJsonObject {
         put("type", "object")
         put("additionalProperties", false)
-        put("\$defs", JsonObject(definitions))
-        put("required", JsonArray(listOf("kind", "text", "outputs").map(::JsonPrimitive)))
+        put($$"$defs", JsonObject(definitions))
+        put("required", JsonArray(listOf("kind", "text").map(::JsonPrimitive)))
         put("properties", buildJsonObject {
             put("kind", buildJsonObject {
                 put("type", "string")
@@ -78,29 +88,21 @@ internal fun outputStructure(capabilities: List<KoogCapability>): JsonStructure<
             put(
                 "text",
                 buildJsonObject {
-                    put("type", "string"); put(
-                    "maxLength",
-                    AssistantLimits.REPLY_CHARS
-                )
+                    put("type", "string")
+                    put("maxLength", AssistantLimits.REPLY_CHARS)
                 })
             put("outputs", buildJsonObject {
-                put("type", "object"); put("additionalProperties", false)
+                put("type", "object")
+                put("additionalProperties", false)
                 put("properties", JsonObject(capabilities.associate { capability ->
                     capability.id to JsonObject(capability.selectionSchema.filterKeys { it != "\$defs" && it != "\$id" })
                 }))
             })
         })
     }
-    return JsonStructure(
-        id = "assistant_reply",
-        schema = LLMParams.Schema.JSON.Standard("assistant_reply", schema),
-        examples = emptyList(),
-        serializer = AssistantOutput.serializer(),
-        json = nanoJson,
-    )
 }
 
-internal suspend fun validateOutput(
+internal fun validateOutput(
     selection: AssistantOutput,
     capabilities: List<KoogCapability>,
 ): ValidatedAssistantReply {
@@ -108,8 +110,10 @@ internal suspend fun validateOutput(
         return selection.explanationOrNull()
             ?: throw AssistantException(AssistantError.INVALID_OUTPUT)
     }
+    val textOnly =
+        selection.kind == AssistantAnswerKind.RESULTS && selection.outputs.isEmpty() && selection.text.isNotBlank()
     val invalid = selection.text.length > AssistantLimits.REPLY_CHARS ||
-            selection.outputs.isEmpty() ||
+            (selection.outputs.isEmpty() && !textOnly) ||
             selection.outputs.keys.any { id -> capabilities.none { it.id == id } }
     if (invalid) throw AssistantException(AssistantError.INVALID_OUTPUT)
 
@@ -127,10 +131,10 @@ internal suspend fun validateOutput(
     val count = results.values.sumOf { it.itemCount }
     val invalidCount =
         results.values.any { it.itemCount !in 0..AssistantLimits.RESULT_ITEMS } || count > AssistantLimits.RESULT_ITEMS ||
-                (selection.kind == AssistantAnswerKind.RESULTS && count == 0) ||
+                (selection.kind == AssistantAnswerKind.RESULTS && count == 0 && !textOnly) ||
                 (selection.kind == AssistantAnswerKind.NO_MATCH && count != 0)
-    if (invalidCount || results.size != 1 && results.values.any { it.handoff != null }) {
+    if (invalidCount) {
         throw AssistantException(AssistantError.INVALID_OUTPUT)
     }
-    return ValidatedAssistantReply(kind = selection.kind, text = "", results = results)
+    return ValidatedAssistantReply(kind = selection.kind, text = selection.text, results = results)
 }

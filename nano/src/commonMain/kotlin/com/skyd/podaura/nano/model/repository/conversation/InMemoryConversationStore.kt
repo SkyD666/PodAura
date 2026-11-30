@@ -1,5 +1,6 @@
 package com.skyd.podaura.nano.model.repository.conversation
 
+import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
@@ -46,6 +47,7 @@ class InMemoryConversationStore : ConversationStore {
 
     override suspend fun tail(id: Uuid, limit: Int, throughTurnId: Long) = mutex.withLock {
         records[id]?.turns.orEmpty().takeWhile { it.id <= throughTurnId }.takeLast(limit)
+            .map(AssistantSessionTurn::forModelHistory)
     }
 
     override suspend fun turn(id: Uuid, turnId: Long) = mutex.withLock {
@@ -59,8 +61,10 @@ class InMemoryConversationStore : ConversationStore {
         limit: Int
     ) = mutex.withLock {
         records[id]?.turns.orEmpty().filter {
-            it.id < beforeTurnId && it.content?.historySnapshot()?.capabilityId == capabilityId
-        }.takeLast(limit)
+            it.id < beforeTurnId && it.content.allParts().any { part ->
+                part.historySnapshot()?.capabilityId == capabilityId
+            }
+        }.takeLast(limit).map(AssistantSessionTurn::forModelHistory)
     }
 
     override suspend fun window(id: Uuid, anchor: Long?, limit: Int): ConversationWindow =

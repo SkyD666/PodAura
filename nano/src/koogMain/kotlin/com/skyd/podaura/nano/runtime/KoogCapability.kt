@@ -4,18 +4,15 @@ import ai.koog.agents.core.tools.Tool
 import ai.koog.prompt.message.MessagePart
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContent
-import com.skyd.podaura.nano.core.AssistantFailure
-import com.skyd.podaura.nano.core.AssistantHandoff
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 /**
  * One capability instance per turn. It owns its tools, evidence and output schema.
- * Tools may read data or prepare an action. Model calls and validate() must never commit a
- * user-facing change. Such changes belong to the conversation repository.
+ * Tools that change app state execute through the conversation that owns the turn.
+ * validate() only checks the model's final output.
  */
 internal interface KoogCapability {
     val id: String
@@ -23,7 +20,6 @@ internal interface KoogCapability {
     val instructions: String
     val selectionInstructions: String
     val selectionSchema: JsonObject
-    val failure: AssistantFailure?
 
     val lookupTool: ReplyLookupTool? get() = null
     suspend fun prepare() = Unit
@@ -35,8 +31,11 @@ internal interface KoogCapability {
     fun history(snapshot: AssistantHistorySnapshot, textLimit: Int): JsonElement?
 
     /** Check model output against this turn's evidence; produce trusted UI data and reply facts. */
-    suspend fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult
+    fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult
 }
+
+/** Retain this tool's receipt when the provider repeats a call ID in the same turn. */
+internal interface AppActionTool
 
 /** A standalone lookup can publish its locally checked result immediately. */
 internal interface ReplyLookupTool {
@@ -46,18 +45,10 @@ internal interface ReplyLookupTool {
     suspend fun prepare() = Unit
 }
 
-internal class CapabilityResult private constructor(
-    val content: AssistantContent?,
-    val replyData: JsonElement,
+internal data class CapabilityResult(
+    val content: AssistantContent? = null,
     val itemCount: Int,
-    val handoff: AssistantHandoff?,
-) {
-    constructor(content: AssistantContent, replyData: JsonElement, itemCount: Int) :
-            this(content = content, replyData = replyData, itemCount = itemCount, handoff = null)
-
-    constructor(handoff: AssistantHandoff) :
-            this(content = null, replyData = JsonNull, itemCount = 1, handoff = handoff)
-}
+)
 
 internal fun interface KoogCapabilityFactory {
     fun create(request: AssistantTurnRequest): KoogCapability?

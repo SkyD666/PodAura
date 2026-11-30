@@ -133,6 +133,47 @@ class ConversationSavingTest {
         assertEquals("unsaved draft", memory.metadata(repo.state.value.selected.id)!!.draft)
         assertEquals("unsaved partial", memory.tail(id = repo.state.value.selected.id, limit = 1).single().reply)
     }
+
+    @Test
+    fun capabilityActionsWaitForStorageRecovery() = runTest {
+        val memory = InMemoryConversationStore()
+        var fail = false
+        val store = object : ConversationStore by memory {
+            override suspend fun commit(
+                metadata: AssistantSessionState?, turn: AssistantSessionTurn?, workspace: ConversationWorkspace?,
+            ) {
+                check(!fail)
+                memory.commit(metadata = metadata, turn = turn, workspace = workspace)
+            }
+        }
+        val edit = object : AssistantAction {}
+        val performed = mutableListOf<AssistantAction>()
+        val capability = object : ConversationCapability {
+            override fun handles(action: AssistantAction) = action == edit
+            override suspend fun perform(conversation: ConversationAccess, action: AssistantAction) {
+                performed += action
+            }
+        }
+        val repo = AssistantConversationRepository(
+            modelRequests = ConversationModelRequests(runtime = Runtime(), settings = conversationSettings()),
+            capabilities = listOf(capability),
+            store = store,
+            scope = backgroundScope,
+        )
+        runCurrent()
+        val id = repo.state.value.selected.id
+        repo.editDraft("unsaved draft")
+        fail = true
+        repo.flushPending()
+        assertEquals(ConversationStorageState.SAVE_FAILED, repo.state.value.storage)
+        repo.performAction(id = id, action = edit)
+        assertTrue(performed.isEmpty())
+        fail = false
+        repo.retrySave()
+        repo.performAction(id = id, action = edit)
+        assertEquals(listOf<AssistantAction>(edit), performed)
+    }
+
     @Test
     fun anOlderStreamWriteCannotClearNewerDeltasOrTerminalState() = runTest {
         val memory = InMemoryConversationStore()

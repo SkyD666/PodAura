@@ -13,29 +13,26 @@ import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOutcome
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadRequestEvidence
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmission
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmissionState
+import com.skyd.podaura.nano.capabilities.downloads.model.DownloadTargetLabel
 import com.skyd.podaura.nano.capabilities.downloads.model.PendingDownloadSelection
+import com.skyd.podaura.nano.capabilities.downloads.model.merge
 import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
+import com.skyd.podaura.nano.capabilities.downloads.selection.downloadLinkLabel
 import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
-import com.skyd.podaura.nano.core.AssistantHandoff
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
+import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.replacePart
 import com.skyd.podaura.nano.model.repository.conversation.ConversationAccess
-import com.skyd.podaura.nano.model.repository.conversation.ConversationAdmission
 import com.skyd.podaura.nano.model.repository.conversation.ConversationCapability
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
+import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.uuid.Uuid
 
 data class OpenDownloads(
@@ -48,27 +45,25 @@ data class OpenDownloads(
 private fun downloadBatchId(conversationId: Uuid, originTurnId: Long): String =
     "$conversationId:$originTurnId"
 
-internal data class SelectDownloadOption(
-    val turnId: Long,
-    val choiceId: String,
-    val optionId: String
-) : AssistantAction
-
-internal data class RefreshDownloadStatus(val turnId: Long) : AssistantAction
-
 /** Owns download choices, batch submissions and the receipt projection into conversation history. */
 internal class DownloadConversation(
     private val downloads: IAssistantDownloadRepository,
 ) : ConversationCapability {
-    private val jobs = mutableMapOf<Pair<String, String>, Job>()
-
     override suspend fun evidence(
         conversation: ConversationHistory,
         history: List<AssistantSessionTurn>,
         currentTurnId: Long,
+        tools: ConversationToolTurn,
     ): DownloadRequestEvidence {
         val previous = history.lastOrNull { it.id != currentTurnId }
-        val pending = pendingSelections(conversation, currentTurnId)
+        val pending = pendingSelections(conversation, currentTurnId).toMutableList()
+        val resumed = tools.resumed.allParts().filterIsInstance<DownloadContent>()
+        val batches = resumed.associateBy { it.originTurnId ?: currentTurnId }.toMutableMap()
+        fun refresh(origin: Long, cards: List<DownloadContent>) {
+            pending.removeAll { it.originTurnId == origin }
+            cards.pendingSelection(origin)?.let(pending::add)
+        }
+        refresh(currentTurnId, resumed)
         val recent = conversation.recentTurns(
             limit = HISTORY_PAGE_SIZE,
             throughTurnId = currentTurnId - 1
@@ -79,18 +74,38 @@ internal class DownloadConversation(
             currentTurnId = currentTurnId,
             userMessage = { id -> if (id in 1 until currentTurnId) conversation.turn(id)?.question else null },
             localFeeds = recent.flatMap { feedEvidence(it.content) }.distinctBy { it.feedUrl },
+            resumed = resumed,
+            submit = { plan ->
+                val card = submitTool(
+                    plan = plan,
+                    history = conversation,
+                    messageId = currentTurnId,
+                    tools = tools,
+                    batches = batches,
+                )
+                val origin = plan.originTurnId ?: currentTurnId
+                val choices = if (origin == currentTurnId) {
+                    listOfNotNull(batches[origin])
+                } else {
+                    conversation.turn(origin)?.content.allParts()
+                        .filterIsInstance<DownloadContent>()
+                }
+                refresh(origin, choices)
+                card
+            },
         )
     }
 
     private fun feedEvidence(content: AssistantContent?): List<DownloadFeedReference> =
         when (content) {
             is SubscriptionHistory -> content.subscriptions()
-            is AssistantReplyContent -> content.parts.flatMap(::feedEvidence)
+            is AssistantReplyContent -> content.allParts().flatMap(::feedEvidence)
             else -> emptyList()
         }
 
     private fun AssistantSessionTurn.downloadOriginId(): Long? =
-        (content as? DownloadContent)?.let { it.originTurnId ?: id }
+        content.allParts().filterIsInstance<DownloadContent>().lastOrNull()
+            ?.let { it.originTurnId ?: id }
 
     private suspend fun pendingSelections(
         conversation: ConversationHistory,
@@ -105,43 +120,44 @@ internal class DownloadConversation(
                 limit = HISTORY_PAGE_SIZE,
             )
             for (message in page.asReversed()) {
-                val content = message.content as? DownloadContent ?: continue
-                val choices = content.availableChoices
-                val scopes = content.availableScopeClarifications
-                if (choices.isNotEmpty() || scopes.isNotEmpty()) {
-                    pending += PendingDownloadSelection(
-                        originTurnId = message.id,
-                        choices = choices,
-                        scopeClarifications = scopes,
-                    )
-                }
+                val cards = message.content.allParts().filterIsInstance<DownloadContent>()
+                cards.pendingSelection(message.id)?.let(pending::add)
             }
             before = page.firstOrNull()?.id ?: break
         } while (page.size == HISTORY_PAGE_SIZE)
-        return pending.asReversed()
+        return pending.sortedBy { it.originTurnId }
     }
 
-    override suspend fun accept(
-        handoff: AssistantHandoff,
-        admission: ConversationAdmission
-    ): Boolean {
-        if (handoff !is ValidatedDownloadPlan) return false
-        acceptPlan(plan = handoff, admission = admission)
-        return true
+    private fun List<DownloadContent>.pendingSelection(origin: Long): PendingDownloadSelection? {
+        val choices = flatMap { it.availableChoices }
+        val scopes = flatMap { it.availableScopeClarifications }
+        if (choices.isEmpty() && scopes.isEmpty()) return null
+        return PendingDownloadSelection(
+            originTurnId = origin,
+            choices = choices,
+            scopeClarifications = scopes
+        )
     }
 
-    private suspend fun acceptPlan(plan: ValidatedDownloadPlan, admission: ConversationAdmission) {
-        val conversation = admission.conversation
-        val messageId = admission.turn.id
-        val originTurn = plan.originTurnId?.let { conversation.turn(it) }
-        val originContent = originTurn?.content as? DownloadContent
+    private fun List<DownloadContent>.matching(plan: ValidatedDownloadPlan) = filter { card ->
+        plan.resolvedChoiceIds.isEmpty() || card.availablePendingIds.any { it in plan.resolvedChoiceIds }
+    }
+
+    private fun prepare(
+        plan: ValidatedDownloadPlan,
+        origins: List<DownloadContent>,
+        messageId: Long,
+        submissionId: String,
+    ): Pair<DownloadContent, DownloadContent?> {
+        val originContent = origins.reduceOrNull { left, right -> left.merge(right) }
         val stale = plan.originTurnId != null && originContent?.availablePendingIds
             ?.containsAll(plan.resolvedChoiceIds) != true
         val targets = if (stale) emptyList() else plan.targets
         val attempt = if (targets.isEmpty()) null else DownloadSubmission(
-            id = "turn:$messageId",
+            id = submissionId,
             messageId = messageId,
             requestedCount = targets.distinctBy { it.key }.size,
+            labelsByKey = targets.labelsByKey(),
             choiceIds = plan.resolvedChoiceIds,
         )
         val visibleIssues = if (stale || originContent != null) {
@@ -152,7 +168,9 @@ internal class DownloadConversation(
             choices = if (stale || originContent != null) emptyList() else plan.choices,
             issues = if (stale && visibleIssues.none { it.kind == DownloadIssueKind.STALE_CHOICE }) {
                 visibleIssues + DownloadIssue(title = "", kind = DownloadIssueKind.STALE_CHOICE)
-            } else visibleIssues,
+            } else {
+                visibleIssues
+            },
             submissions = listOfNotNull(attempt),
             choicesAddedToOrigin = !stale && originContent != null && plan.choices.isNotEmpty(),
         )
@@ -167,157 +185,140 @@ internal class DownloadConversation(
                     } else originContent.resolvedLocally,
                 )
                 checkContent(updated)
-                originTurn.copy(content = updated)
+                updated
             } else null
         checkContent(content)
-        withContext(NonCancellable) {
-            if (attempt != null && !admission.checkpoint(DownloadContent(preparing = true))) {
-                return@withContext
-            }
-            if (!admission.commit(content = content, updatedTurns = listOfNotNull(updatedOrigin))) {
-                return@withContext
-            }
-            if (attempt != null) {
-                launchSubmission(
-                    conversation = conversation,
-                    originId = content.originTurnId ?: messageId,
-                    attempt = attempt,
-                    targets = targets,
-                )
-            }
-        }
+        return content to updatedOrigin
     }
 
-    override fun handles(action: AssistantAction) =
-        action is SelectDownloadOption || action is RefreshDownloadStatus
-
-    override suspend fun perform(conversation: ConversationAccess, action: AssistantAction) {
-        when (action) {
-            is SelectDownloadOption -> selectOption(conversation, action)
-            is RefreshDownloadStatus -> conversation.turn(action.turnId)
-                ?.let { conversation.refresh(it) }
-        }
-    }
-
-    private suspend fun selectOption(
-        conversation: ConversationAccess,
-        action: SelectDownloadOption
-    ) {
-        if (!conversation.scope.isActive) return
-        val turn = conversation.turn(action.turnId) ?: return
-        val content = turn.content as? DownloadContent ?: return
-        if (content.originTurnId != null) return
-        val attemptId = "option:${action.choiceId}:${action.optionId}"
-        if (content.submissions.any { it.id == attemptId }) {
-            conversation.refresh(turn)
-            return
-        }
-        val choice = content.availableChoices.firstOrNull { it.id == action.choiceId } ?: return
-        val option = choice.options.firstOrNull { it.id == action.optionId } ?: return
-        if (option.targets.isEmpty()) return
-        val attempt = DownloadSubmission(
-            id = attemptId,
-            messageId = turn.id,
-            requestedCount = option.targets.distinctBy { it.key }.size,
-            choiceIds = setOf(choice.id),
+    private suspend fun submitTool(
+        plan: ValidatedDownloadPlan,
+        history: ConversationHistory,
+        messageId: Long,
+        tools: ConversationToolTurn,
+        batches: MutableMap<Long, DownloadContent>,
+    ): DownloadContent {
+        val batchId = plan.originTurnId ?: messageId
+        val local = batches[batchId]
+        val sameTurnChoice = plan.originTurnId == messageId
+        val origin =
+            if (!sameTurnChoice && plan.originTurnId != null) history.turn(batchId) else null
+        val origins = (if (sameTurnChoice) listOfNotNull(local) else {
+            origin?.content.allParts().filterIsInstance<DownloadContent>().orEmpty()
+        }).matching(plan)
+        val submissionId = Uuid.random().toString()
+        val (part, updatedOrigin) = prepare(
+            plan = plan, origins = origins, messageId = messageId, submissionId = submissionId,
         )
-        val nextContent = content.copy(submissions = content.submissions + attempt)
-        checkContent(nextContent)
-        val changes = listOf(turn.copy(content = nextContent))
-        withContext(NonCancellable) {
-            if (conversation.updateTurns(changes)) {
-                launchSubmission(
-                    conversation = conversation,
-                    originId = turn.id,
-                    attempt = attempt,
-                    targets = option.targets
+        var card = when {
+            sameTurnChoice && updatedOrigin != null -> updatedOrigin
+            local == null -> part
+            else -> local.merge(part)
+        }
+        val slot = card.toolSlot
+        checkContent(card)
+        val earlier = origin?.id?.takeIf { updatedOrigin != null }
+        tools.save(slot, card, earlier) { current ->
+            val currentOrigins =
+                current.content.allParts().filterIsInstance<DownloadContent>().matching(plan)
+            val updated = prepare(
+                plan = plan,
+                origins = currentOrigins,
+                messageId = messageId,
+                submissionId = submissionId,
+            ).second ?: throw AssistantException(AssistantError.STALE_INPUT)
+            val turn = current.replacePart(currentOrigins.first(), updated)
+            val reply = turn.content as? AssistantReplyContent
+            if (currentOrigins.size == 1 || reply == null) turn else {
+                turn.copy(
+                    content = reply.copy(
+                        parts = reply.parts.filterNot { it in currentOrigins.drop(1) },
+                        savedResults = reply.savedResults.filterNot { it in currentOrigins.drop(1) },
+                    )
                 )
-            } else {
-                conversation.reject(AssistantError.CONVERSATION_STORAGE)
             }
         }
+        batches[batchId] = card
+        val attempt = part.submissions.singleOrNull() ?: return part
+        val result = submit(
+            batch = downloadBatchId(tools.conversationId, batchId),
+            attempt = attempt,
+            targets = plan.targets,
+        )
+        card = card.withReceipt(result)
+        tools.save(slot, card, earlier) { current -> current.withReceipt(result) }
+        batches[batchId] = card
+        return part.copy(submissions = listOf(result))
     }
 
-    private fun launchSubmission(
-        conversation: ConversationAccess,
-        originId: Long,
-        attempt: DownloadSubmission,
-        targets: List<AssistantDownloadTarget>,
-    ) {
-        val batch = downloadBatchId(conversation.id, originId)
-        val key = batch to attempt.id
-        val previous = jobs.filterKeys { it.first == batch }.values.toList()
-        val job = conversation.scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                previous.joinAll()
-                val result = try {
-                    attempt.completed(
-                        downloads.submit(
-                            batchId = batch,
-                            submissionId = attempt.id,
-                            targets = targets
-                        )
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    readReceipt(batch, attempt, missingState = DownloadSubmissionState.FAILED)
-                }
-                conversation.write {
-                    val changed =
-                        listOf(originId, attempt.messageId).distinct().mapNotNull { turnId ->
-                            val turn = conversation.turn(turnId = turnId, allowCached = true)
-                                ?: return@mapNotNull null
-                            val content = turn.content as? DownloadContent ?: return@mapNotNull null
-                            val submissions =
-                                content.submissions.map { if (it.id == attempt.id) result else it }
-                            turn.copy(content = content.copy(submissions = submissions))
-                        }
-                    if (changed.isNotEmpty()) {
-                        conversation.updateTurns(turns = changed, showOnSaveFailure = true)
-                    }
-                }
-            } finally {
-                withContext(NonCancellable) { conversation.write { jobs.remove(key) } }
-            }
-        }
-        jobs[key] = job
-        job.start()
+    private fun DownloadContent.withReceipt(result: DownloadSubmission) =
+        copy(submissions = submissions.map { if (it.id == result.id) result else it })
+
+    private fun AssistantSessionTurn.withReceipt(result: DownloadSubmission): AssistantSessionTurn {
+        val card = content.allParts().filterIsInstance<DownloadContent>()
+            .singleOrNull { it.submissions.any { attempt -> attempt.id == result.id } }
+            ?: return this
+        return replacePart(card, card.withReceipt(result))
     }
 
     override suspend fun restore(
         conversation: ConversationAccess,
         turn: AssistantSessionTurn
     ): AssistantSessionTurn {
-        val content = turn.content as? DownloadContent ?: return turn
-        if (content.preparing) return turn.copy(
-            content = null,
-            status = AssistantTurnStatus.STOPPED,
-            progress = null,
-            error = null,
-            rawError = null,
-        )
-        val batch = downloadBatchId(conversation.id, content.originTurnId ?: turn.id)
-        val submissions = content.submissions.map { attempt ->
-            if (attempt.receipt != null || (batch to attempt.id) in jobs) {
-                attempt
-            } else {
-                val missing = if (attempt.state == DownloadSubmissionState.FAILED) {
-                    DownloadSubmissionState.FAILED
-                } else DownloadSubmissionState.INTERRUPTED
-                readReceipt(batch = batch, attempt = attempt, missingState = missing)
+        if (turn.status == AssistantTurnStatus.RUNNING) return turn
+        var restored = turn
+        for (content in turn.content.allParts().filterIsInstance<DownloadContent>()) {
+            if (content.preparing) {
+                // A legacy final selection was interrupted before its durable submission record.
+                val value = restored.content
+                val remaining = if (value is AssistantReplyContent) {
+                    value.copy(
+                        parts = value.parts.filterNot { it === content },
+                        savedResults = value.savedResults.filterNot { it === content },
+                    )
+                } else {
+                    null
+                }
+                restored = restored.copy(
+                    content = remaining,
+                    status = AssistantTurnStatus.STOPPED,
+                    progress = null,
+                    error = null,
+                    rawError = null,
+                )
+                continue
             }
+            val batch = downloadBatchId(conversation.id, content.originTurnId ?: turn.id)
+            val submissions = content.submissions.map { attempt ->
+                if (attempt.receipt != null) {
+                    attempt
+                } else {
+                    val missing = if (attempt.state == DownloadSubmissionState.FAILED) {
+                        DownloadSubmissionState.FAILED
+                    } else {
+                        DownloadSubmissionState.INTERRUPTED
+                    }
+                    readReceipt(batch = batch, attempt = attempt, missingState = missing)
+                }
+            }
+            if (submissions != content.submissions) restored =
+                restored.replacePart(content, content.copy(submissions = submissions))
         }
-        if (submissions == content.submissions) return turn
-        return turn.copy(content = content.copy(submissions = submissions))
+        return restored
     }
 
-    override suspend fun retry(
-        conversation: ConversationAccess,
-        turn: AssistantSessionTurn
-    ): Boolean {
-        val content = turn.content as? DownloadContent ?: return false
-        return !content.preparing && content.submissions.isNotEmpty()
+    private suspend fun submit(
+        batch: String,
+        attempt: DownloadSubmission,
+        targets: List<AssistantDownloadTarget>,
+    ): DownloadSubmission = try {
+        val receipt =
+            downloads.submit(batchId = batch, submissionId = attempt.id, targets = targets)
+        attempt.completed(receipt)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        readReceipt(batch = batch, attempt = attempt, missingState = DownloadSubmissionState.FAILED)
     }
 
     private suspend fun readReceipt(
@@ -333,10 +334,20 @@ internal class DownloadConversation(
         attempt.copy(state = DownloadSubmissionState.INTERRUPTED)
     }
 
-    private fun DownloadSubmission.completed(receipt: AssistantDownloadReceipt) = copy(
-        receipt = DownloadOutcome(receipt),
+    private fun DownloadSubmission.completed(
+        receipt: AssistantDownloadReceipt,
+    ) = copy(
+        receipt = DownloadOutcome(receipt = receipt, labelsByKey = labelsByKey),
+        labelsByKey = emptyMap(),
         state = DownloadSubmissionState.FINISHED,
     )
+
+    private fun List<AssistantDownloadTarget>.labelsByKey() = associate { target ->
+        target.key to DownloadTargetLabel(
+            articleId = (target as? AssistantDownloadTarget.Attachment)?.articleId,
+            fileName = downloadLinkLabel(target.url, maxLength = AssistantLimits.TITLE_CHARS),
+        )
+    }
 
     private fun checkContent(content: DownloadContent) {
         // Leave space for receipts written after the submission marker.

@@ -33,7 +33,6 @@ internal fun assistantRunEvents(
             }
             execute { event ->
                 if (event is AssistantRunEvent.ContentReady ||
-                    event is AssistantRunEvent.Handoff ||
                     event is AssistantRunEvent.ReplyDelta && event.text.isNotEmpty()
                 ) {
                     published = true

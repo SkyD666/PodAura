@@ -47,5 +47,6 @@ sealed interface PlayDataMode {
     data class Playlist(
         val playlistId: String,
         val mediaUrl: String?,
+        val playbackRequestId: String? = null,
     ) : PlayDataMode
 }

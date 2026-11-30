@@ -3,8 +3,8 @@
     <string name="nano_name" translatable="false">Nano</string>
     <string name="nano_new_conversation">New conversation</string>
     <string name="nano_welcome">What would you like to find?</string>
-    <string name="nano_description">Describe a topic and conditions. Nano searches local articles and saved subscriptions for you.</string>
-    <string name="nano_memory_notice">This conversation stays in memory until the app closes. Questions, relevant article snippets and subscription descriptions go to your configured service.</string>
+    <string name="nano_description">Ask about your library, or describe a playlist or queue edit.</string>
+    <string name="nano_memory_notice">Conversations are saved on this device. Your configured service receives your question and relevant library details, including episode titles, playlist entries and subscription descriptions.</string>
     <string name="nano_unranked">Local candidates — not yet ranked by the model</string>
     <string name="nano_no_matching_articles">No articles matched the search conditions.</string>
     <string name="nano_no_suitable_recommendations">Candidates were found, but none were selected for recommendation.</string>
@@ -150,10 +150,28 @@
     <string name="nano_download_missing_attachment">No attachments for %1$s.</string>
     <string name="nano_download_no_match">No local articles match this download request.</string>
     <string name="nano_download_open">View downloads</string>
-    <string name="nano_download_refresh">Check submission status</string>
     <string name="nano_download_result">Added %1$d · Already in downloads %2$d · Failed %3$d</string>
     <string name="nano_download_stale_choice">The available downloads changed. Choose from the current options or ask again.</string>
     <string name="nano_download_submitting">Adding to downloads…</string>
     <string name="nano_download_unavailable_article">Could not verify the article %1$s.</string>
     <string name="nano_download_unconfirmed">No download receipt is available for this submission.</string>
+    <string name="nano_playlist_view">View playlist</string>
+    <string name="nano_playlist_candidate">%1$s · %2$d items · %3$s</string>
+    <string name="nano_playlist_visible_range">Items %1$d–%2$d of %3$d are available here</string>
+    <string name="nano_playlist_empty_queue">The current playback queue is empty.</string>
+    <string name="nano_playlist_changed">The current playback queue has changed.</string>
+    <string name="nano_playlist_read_failed">Couldn’t read the requested playlist or queue. Try again.</string>
+    <string name="nano_playlist_result_saved">The operation record was saved. Retry to see its summary.</string>
+    <string name="nano_playlist_target_changed">The playlist or queue changed during the lookup. Try again.</string>
+    <string name="nano_playlist_confirm_delete">Delete playlist “%1$s” (%2$d items)</string>
+    <string name="nano_playlist_confirm_clear">Clear %1$s (%2$d items)</string>
+    <string name="nano_playlist_current_queue">current queue</string>
+    <string name="nano_playlist_applied">Playlist change completed.</string>
+    <string name="nano_playlist_cancelled">Playlist change cancelled.</string>
+    <string name="nano_playlist_missing">The playlist no longer exists.</string>
+    <string name="nano_playlist_empty_playlist">This playlist has no playable items.</string>
+    <string name="nano_playlist_playback_started">Playback started.</string>
+    <string name="nano_playlist_playback_ended">Playback ended before it started.</string>
+    <string name="nano_playlist_playback_unknown">Playback status is unavailable.</string>
+    <string name="nano_playlist_not_completed">Couldn’t complete the playlist request.</string>
 </resources>

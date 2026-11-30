@@ -7,6 +7,9 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import co.touchlab.kermit.Logger
 import com.skyd.fundation.di.inject
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEditResult
+import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
+import com.skyd.podaura.api.model.repository.PlaylistPlayResult
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean.Companion.articleId
@@ -15,11 +18,13 @@ import com.skyd.podaura.model.playlist.PlaylistPlayback
 import com.skyd.podaura.model.preference.dataStore
 import com.skyd.podaura.model.preference.player.PlayerLoopModePreference
 import com.skyd.podaura.model.repository.player.IPlayerRepository
+import com.skyd.podaura.model.repository.playlist.QueueRows
 import com.skyd.podaura.ui.PlatformSurfaceHolder
 import com.skyd.podaura.ui.player.LoopMode
 import com.skyd.podaura.ui.player.PlaybackEnd
 import com.skyd.podaura.ui.player.PlaybackEndReason
 import com.skyd.podaura.ui.player.PlaybackFailure
+import com.skyd.podaura.ui.player.PlaybackStartRequests
 import com.skyd.podaura.ui.player.PlayerCommand
 import com.skyd.podaura.ui.player.PlayerEvent
 import com.skyd.podaura.ui.player.PlayerLaunchData
@@ -27,6 +32,7 @@ import com.skyd.podaura.ui.player.PlayerOpenRequest
 import com.skyd.podaura.ui.player.PlayerViewModel
 import com.skyd.podaura.ui.player.SleepTimerOption
 import com.skyd.podaura.ui.player.externalPlaybackError
+import com.skyd.podaura.ui.player.jumper.PlayDataMode
 import com.skyd.podaura.ui.player.mpv.EventListener
 import com.skyd.podaura.ui.player.mpv.MPV
 import com.skyd.podaura.ui.player.mpv.MPVEvent
@@ -95,7 +101,17 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
     private var retryPreparation: (() -> Unit)? = null
 
     fun open(request: PlayerOpenRequest, viewModel: PlayerViewModel) {
-        if (request == PlayerOpenRequest.Resume || destroyed.load()) return
+        if (request == PlayerOpenRequest.Resume) return
+        val requestId =
+            ((request as? PlayerOpenRequest.Media)?.mode as? PlayDataMode.Playlist)?.playbackRequestId
+        if (destroyed.load()) {
+            PlaybackStartRequests.finishWaiting(
+                request = requestId,
+                result = PlaylistPlayResult.ENDED_BEFORE_START
+            )
+            return
+        }
+        trackStart(requestId)
         retryPreparation = { open(request, viewModel) }
         _preparationState.value = PlaybackPreparation.Loading
         val onPrepared: (PlayerLaunchData) -> Unit = { data ->
@@ -105,6 +121,10 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             }
         }
         val onFailure: (Throwable) -> Unit = { error ->
+            PlaybackStartRequests.finishWaiting(
+                request = requestId,
+                result = PlaylistPlayResult.ENDED_BEFORE_START
+            )
             logger.e(throwable = error) { "Failed to prepare playback" }
             if (!destroyed.load()) _preparationState.value = PlaybackPreparation.Failed
         }
@@ -160,6 +180,9 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
     private var playlistId = ""
     private var queueId = ""
     private val cachedPlaylistMap = linkedMapOf<String, PlaylistMediaWithArticleBean>()
+    private var repeatedPaths = emptySet<String>()
+    private var unboundRows = emptyList<PlaylistMediaWithArticleBean>()
+    private val rowsByEntry = mutableMapOf<Long, PlaylistMediaWithArticleBean>()
     private var pendingStartPosition: PendingStartPosition? = null
     private var lastLoadRequestId: String? = null
     private var currentPath: String? = null
@@ -204,6 +227,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
                     }
                     actorLoop()
                 } finally {
+                    finishCurrentStart(null)
                     activeGeneration.store(null)
                     volumePolling?.cancel()
                     withContext(NonCancellable) {
@@ -240,6 +264,133 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
     fun removeObserver(observer: Observer) = observers.update { it - observer }
     fun removeAllObserver() = observers.store(emptySet())
 
+    internal val sessionId = Uuid.random().toString()
+    private val openingRequest = AtomicReference<String?>(null)
+    private var startReceipt: CompletableDeferred<PlaylistPlayResult?>? = null
+    private var endedStartGeneration: Long? = null
+    private var requestedStartPath: String? = null
+    private var generationBeforeLoad = 0L
+    private var requestedGeneration: Long? = null
+    private var requestedEntryId: Long? = null
+    private var startedMediaGeneration: Long? = null
+
+    private fun finishCurrentStart(result: PlaylistPlayResult?) {
+        startReceipt?.complete(result)
+        startReceipt = null
+        requestedStartPath = null
+        endedStartGeneration = null
+    }
+
+    private fun settleIdleStart() {
+        val ended = endedStartGeneration ?: return
+        if (ended == nativeMediaGeneration.load() && latestLoad.load() == null && !player.mpv.hasPendingCommands &&
+            player.isIdling && (player.playlistPos < 0 || player.path == null)
+        ) {
+            finishCurrentStart(PlaylistPlayResult.ENDED_BEFORE_START)
+        }
+    }
+
+    private fun trackStart(requestId: String?) {
+        val previous = openingRequest.exchange(requestId)
+        if (previous != requestId) PlaybackStartRequests.finishWaiting(
+            request = previous,
+            result = null
+        )
+    }
+
+    private suspend fun <T> onQueue(closed: T, action: suspend () -> T): T {
+        if (destroyed.load()) return closed
+        when (_engineState.value) {
+            PlayerEngineState.AwaitingMedia, PlayerEngineState.LoadingMedia, PlayerEngineState.Ready -> Unit
+            else -> return closed
+        }
+        val result = CompletableDeferred<T>()
+        val completion = engineJob.invokeOnCompletion { result.complete(closed) }
+        try {
+            commands.send(ActorMessage.OnQueue {
+                if (result.isCompleted) return@OnQueue
+                try {
+                    result.complete(action())
+                } catch (error: Throwable) {
+                    result.completeExceptionally(error)
+                    if (error is CancellationException) throw error
+                }
+            })
+            return result.await()
+        } finally {
+            completion.dispose()
+            result.cancel()
+        }
+    }
+
+    private fun nativeEntryId(index: Int) =
+        player.mpv.getPropertyString("playlist/$index/id")?.toLongOrNull()
+
+    private fun bindRepeatedEntries(paths: List<String>) {
+        if (unboundRows.isEmpty() || player.mpv.hasPendingCommands || paths != unboundRows.map { it.playlistMediaBean.url }) return
+        val bound = mutableMapOf<Long, PlaylistMediaWithArticleBean>()
+        unboundRows.forEachIndexed { index, row ->
+            if (paths[index] in repeatedPaths) {
+                val id = nativeEntryId(index) ?: return
+                bound[id] = row
+            }
+        }
+        rowsByEntry.putAll(bound)
+        unboundRows = emptyList()
+    }
+
+    private fun queueRows(paths: List<String>, current: String?, shuffled: Boolean): QueueRows {
+        bindRepeatedEntries(paths)
+        val rows = paths.mapIndexed { index, path ->
+            val row = if (path in repeatedPaths) {
+                nativeEntryId(index)?.let(rowsByEntry::get)
+                    ?.takeIf { it.playlistMediaBean.url == path }
+            } else cachedPlaylistMap[path]
+            row ?: PlaylistMediaWithArticleBean.fromUrl(
+                playlistId = playlistId,
+                url = path,
+                orderPosition = index.toDouble()
+            )
+        }
+        return QueueRows(
+            identity = QueueIdentity(id = queueId, sessionId = sessionId),
+            sourcePlaylistId = playlistId.ifEmpty { null },
+            rows = rows,
+            currentUrl = current?.toStableMediaUrl(),
+            shuffled = shuffled,
+        )
+    }
+
+    internal suspend fun readQueue(): QueueRows? = onQueue(null) {
+        player.loadPlaylist().takeIf { it.isNotEmpty() }
+            ?.let { queueRows(paths = it, current = player.path, shuffled = player.shuffle) }
+    }
+
+    internal suspend fun editQueue(
+        identity: QueueIdentity,
+        checkCurrentItem: Boolean,
+        isActive: () -> Boolean,
+        edit: suspend (QueueRows, () -> Boolean, suspend (List<PlaylistMediaWithArticleBean>) -> Boolean) -> PlaylistEditResult,
+    ): PlaylistEditResult = onQueue(PlaylistEditResult.EmptyQueue) {
+        val paths = player.loadPlaylist()
+        if (paths.isEmpty()) return@onQueue PlaylistEditResult.EmptyQueue
+        val current = player.path
+        val shuffled = player.shuffle
+        val live = queueRows(paths = paths, current = current, shuffled = shuffled)
+        fun sameAnchor() = !checkCurrentItem || current == player.path
+        fun stillCurrent() =
+            isActive() && !destroyed.load() && latestLoad.load() == null && !player.mpv.hasPendingCommands &&
+                    player.shuffle == shuffled && paths == player.loadPlaylist() && sameAnchor()
+        if (live.identity != identity || !stillCurrent()) return@onQueue PlaylistEditResult.Changed
+        edit(live, ::stillCurrent) { order ->
+            applyPlaylist(
+                source = order,
+                forceOrder = true,
+                canApply = ::stillCurrent
+            ) && sameAnchor()
+        }
+    }
+
     override suspend fun withQueueOrder(
         playlistId: String,
         expectedOrder: List<String>?,
@@ -251,9 +402,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             result.completeExceptionally(CancellationException("Player closed"))
         }
         try {
-            commands.send(
-                ActorMessage.UpdateQueueOrder(playlistId, expectedOrder, update, result)
-            )
+            commands.send(ActorMessage.UpdateQueueOrder(playlistId, expectedOrder, update, result))
             return result.await()
         } finally {
             completion.dispose()
@@ -332,6 +481,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             is PlayerCommand.LoadList -> {
                 if (!destroyed.load()) {
                     if (command.externalBatch?.retain() == false) return
+                    trackStart(command.requestId)
                     latestLoad.exchange(PendingLoad(command, submittedTimerPauseGeneration))
                         ?.command?.externalBatch?.release()
                     if (destroyed.load()) latestLoad.exchange(null)?.command?.externalBatch?.release()
@@ -420,6 +570,10 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                PlaybackStartRequests.finishWaiting(
+                    request = openingRequest.load(),
+                    result = PlaylistPlayResult.ENDED_BEFORE_START
+                )
                 logger.e(throwable = error) { "Failed to initialize mpv" }
                 _engineState.value = PlayerEngineState.Failed(
                     error.message ?: "Player initialization failed"
@@ -431,6 +585,10 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
 
     private fun destroy() {
         if (!destroyed.compareAndSet(expectedValue = false, newValue = true)) return
+        PlaybackStartRequests.finishWaiting(
+            request = openingRequest.exchange(null),
+            result = PlaylistPlayResult.ENDED_BEFORE_START,
+        )
         onDetachAll(this)
         sleepTimerController.cancelJob()
         engineJob.cancel()
@@ -464,6 +622,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
 
     private suspend fun handleMessage(message: ActorMessage): Boolean {
         when (message) {
+            is ActorMessage.OnQueue -> message.run()
             is ActorMessage.UpdateQueueOrder -> updateQueueOrder(message)
             is ActorMessage.SynchronizePlaylist -> synchronizePlaylist(message)
             is ActorMessage.Command -> executeCommand(
@@ -475,6 +634,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
                 reason = message.reason,
                 mpvError = message.mpvError,
                 playlistEntryId = message.playlistEntryId,
+                mediaGeneration = message.mediaGeneration,
             )
 
             is ActorMessage.NativeEvent -> return handleNativeEvent(message)
@@ -521,6 +681,8 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             PlayerCommand.PlayOrPause -> setPaused(playbackIntent != true)
 
             PlayerCommand.PreviousMedia -> {
+                finishCurrentStart(null)
+                trackStart(null)
                 if (player.playlistCount > 1 && (player.playlistPos > 0 || player.isIdling ||
                             playerState.value.loop == LoopMode.LoopPlaylist)
                 ) {
@@ -534,6 +696,8 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             }
 
             PlayerCommand.NextMedia -> {
+                finishCurrentStart(null)
+                trackStart(null)
                 if (player.playlistCount > 1 && (player.playlistPos < player.playlistCount - 1 ||
                             playerState.value.loop == LoopMode.LoopPlaylist)
                 ) {
@@ -558,7 +722,12 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             is PlayerCommand.Screenshot -> player.screenshot(command.onSaveScreenshot)
             is PlayerCommand.AddSubtitle -> player.addSubtitle(command.filePath)
             is PlayerCommand.AddAudio -> player.addAudio(command.filePath)
-            is PlayerCommand.Shuffle -> player.shuffle(command.shuffle)
+            is PlayerCommand.Shuffle -> {
+                if (unboundRows.isNotEmpty()) bindRepeatedEntries(player.loadPlaylist())
+                unboundRows = emptyList()
+                player.shuffle(command.shuffle)
+            }
+
             is PlayerCommand.SetLoopMode -> setLoopMode(command.mode)
             PlayerCommand.CycleLoop -> {
                 val entries = LoopMode.entries
@@ -567,6 +736,8 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
 
             is PlayerCommand.PlayFileInPlaylist -> {
                 if (command.path != player.path && command.path in player.loadPlaylist()) {
+                    finishCurrentStart(null)
+                    trackStart(null)
                     sleepTimerController.mediaChanging()
                 }
                 progress.save()
@@ -638,46 +809,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             return
         }
         try {
-            val source = request.readPlaylist()
-            val original = player.loadPlaylist()
-            val existing = original.mapNotNull(cachedPlaylistMap::get)
-                .associateBy { it.playlistMediaBean.stableUrl }
-            val additions = source.filterNot { it.playlistMediaBean.stableUrl in existing }
-            val prepared = preparePlatformPlayback(
-                PlayerLaunchData(null, additions, requestId = Uuid.random().toString())
-            )
-            prepared.externalBatch?.let { batch ->
-                if (externalPlayback == null) externalPlayback = ExternalPlaybackSession(batch)
-                else externalPlayback?.add(batch)
-                batch.failures.takeIf { it.isNotEmpty() }?.let { failures ->
-                    emitEvent(
-                        PlayerEvent.PlaybackFailed(
-                            PlaybackFailure(
-                                details = failures.joinToString("\n") { "${it.source}: ${it.reason}" },
-                            )
-                        )
-                    )
-                }
-            }
-            val added = prepared.playlist.associateBy { it.playlistMediaBean.stableUrl }
-            val desired = source.mapNotNull { item ->
-                // Retain the native path (e.g. an iOS provider URL) and its existing access lease.
-                existing[item.playlistMediaBean.stableUrl]?.copy(article = item.article)
-                    ?: added[item.playlistMediaBean.stableUrl]
-            }
-            val paths = desired.map { it.playlistMediaBean.url }
-            if (player.path in original && player.path !in paths) {
-                sleepTimerController.mediaChanging()
-                progress.save()
-            }
-            cachedPlaylistMap.putAll(desired.map { it.playlistMediaBean.url to it })
-            player.mpv.configurePlaylistHeaders(desired)
-            player.synchronizePlaylist(paths)
-            cachedPlaylistMap.keys.retainAll(paths.toSet())
-            externalPlayback?.retainPaths(paths.toSet())
-            if (sleepTimerController.paused) player.paused = true
-            emitPlaylist()
-            emitEvent(PlayerEvent.PlaylistPosition(player.playlistPos))
+            applyPlaylist(request.readPlaylist(), forceOrder = false)
             request.result.complete(Unit)
         } catch (error: Throwable) {
             // The source is already committed. Report failure and retain access to any entries
@@ -693,6 +825,62 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             request.result.completeExceptionally(error)
             if (error is CancellationException) throw error
         }
+    }
+
+    private suspend fun applyPlaylist(
+        source: List<PlaylistMediaWithArticleBean>,
+        forceOrder: Boolean,
+        canApply: () -> Boolean = { true },
+    ): Boolean {
+        val original = player.loadPlaylist()
+        val existing = original.mapNotNull(cachedPlaylistMap::get)
+            .associateBy { it.playlistMediaBean.stableUrl }
+        val additions = source.filterNot { it.playlistMediaBean.stableUrl in existing }
+        val prepared = preparePlatformPlayback(
+            PlayerLaunchData(null, additions, requestId = Uuid.random().toString())
+        )
+        if (!canApply()) {
+            prepared.externalBatch?.release()
+            return false
+        }
+        prepared.externalBatch?.let { batch ->
+            if (externalPlayback == null) externalPlayback = ExternalPlaybackSession(batch)
+            else externalPlayback?.add(batch)
+            batch.failures.takeIf { it.isNotEmpty() }?.let { failures ->
+                emitEvent(
+                    PlayerEvent.PlaybackFailed(
+                        PlaybackFailure(
+                            details = failures.joinToString("\n") { "${it.source}: ${it.reason}" },
+                        )
+                    )
+                )
+            }
+        }
+        val added = prepared.playlist.associateBy { it.playlistMediaBean.stableUrl }
+        val desired = source.mapNotNull { item ->
+            // Retain the native path (e.g. an iOS provider URL) and its existing access lease.
+            existing[item.playlistMediaBean.stableUrl]?.copy(article = item.article)
+                ?: added[item.playlistMediaBean.stableUrl]
+        }
+        val paths = desired.map { it.playlistMediaBean.url }
+        if (player.path in original && player.path !in paths) {
+            sleepTimerController.mediaChanging()
+            progress.save()
+        }
+        if (!canApply()) {
+            externalPlayback?.retainPaths(original.toSet())
+            return false
+        }
+        cachedPlaylistMap.putAll(desired.map { it.playlistMediaBean.url to it })
+        player.mpv.configurePlaylistHeaders(desired)
+        player.synchronizePlaylist(paths)
+        if (forceOrder && player.shuffle) player.reorderPlaylist(paths)
+        cachedPlaylistMap.keys.retainAll(paths.toSet())
+        externalPlayback?.retainPaths(paths.toSet())
+        if (sleepTimerController.paused) player.paused = true
+        emitPlaylist()
+        emitEvent(PlayerEvent.PlaylistPosition(player.playlistPos))
+        return paths.size == source.size
     }
 
     private suspend fun updateQueueOrder(request: ActorMessage.UpdateQueueOrder) {
@@ -753,7 +941,13 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             // Let the playlist owner reconcile it after this load and resource adoption finish.
             _playlistLoads.tryEmit(Unit)
         } finally {
-            if (!adopted) command.externalBatch?.release()
+            if (!adopted) {
+                PlaybackStartRequests.finishWaiting(
+                    request = command.requestId,
+                    result = PlaylistPlayResult.ENDED_BEFORE_START
+                )
+                command.externalBatch?.release()
+            }
         }
     }
 
@@ -762,7 +956,16 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
         val targetPath = command.startPath?.takeIf { it in files } ?: files.firstOrNull()
         if (targetPath != player.path) sleepTimerController.mediaChanging()
         if (!hasMediaReady) _engineState.value = PlayerEngineState.LoadingMedia
+        val sameNativeItem = targetPath == player.path && files == player.loadPlaylist()
         val isNewRequest = shouldConsumeLoadRequest(command.requestId, lastLoadRequestId)
+        if (isNewRequest) {
+            finishCurrentStart(null)
+            startReceipt = PlaybackStartRequests.takeStart(command.requestId)
+            generationBeforeLoad = nativeMediaGeneration.load()
+            requestedGeneration = generationBeforeLoad.takeIf { sameNativeItem }
+            requestedEntryId = if (sameNativeItem) nativeEntryId(player.playlistPos) else null
+            requestedStartPath = targetPath.takeIf { startReceipt != null }
+        }
         val startPositionSeconds = command.startPositionSeconds?.takeIf { isNewRequest }
         if (isNewRequest && command.requestId != null) {
             lastLoadRequestId = command.requestId
@@ -783,13 +986,13 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
         }
         progress.save()
         val newPlaylistId = command.playlist.firstOrNull()?.playlistMediaBean?.playlistId.orEmpty()
-        // Saved sources identify their own queue. Temporary sources need an identity that changes
-        // only on replacement, not on reordering, removing an item or advancing playback.
-        if (newPlaylistId.isNotEmpty()) queueId = newPlaylistId
-        else if (playlistId.isNotEmpty() || files.toSet() != cachedPlaylistMap.keys) {
-            queueId = Uuid.random().toString()
-        }
+        // A fresh explicit load owns a new queue, including a replacement using identical URLs.
+        // Incremental source synchronization and re-delivery of the same request retain its identity.
+        if (isNewRequest || newPlaylistId != playlistId) queueId = Uuid.random().toString()
         playlistId = newPlaylistId
+        repeatedPaths = files.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        unboundRows = if (repeatedPaths.isEmpty()) emptyList() else command.playlist
+        rowsByEntry.clear()
         cachedPlaylistMap.clear()
         cachedPlaylistMap.putAll(command.playlist.map { it.playlistMediaBean.url to it })
         // External multi-file opens must advance normally, even on desktop's keep-open=always.
@@ -805,7 +1008,20 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
         }
         if (sleepTimerController.paused) player.paused = true
         startPositionSeconds?.takeIf { seekCurrentMedia }?.let { seekAndPlay(it) }
-        if (isNewRequest) setPaused(false)
+        if (isNewRequest) {
+            setPaused(false)
+            if (sameNativeItem) publishStartedRequest()
+        }
+    }
+
+    private fun publishStartedRequest() {
+        val expected = requestedStartPath ?: return
+        if (startedMediaGeneration == currentMediaGeneration && nativeMediaGeneration.load() == currentMediaGeneration &&
+            currentMediaGeneration == requestedGeneration && currentPath == expected && player.path == expected &&
+            !player.paused && !player.isIdling
+        ) {
+            finishCurrentStart(PlaylistPlayResult.STARTED)
+        }
     }
 
     private suspend fun setPaused(paused: Boolean) {
@@ -868,7 +1084,14 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
 
         override fun onEndFile(reason: Int, mpvError: Int, playlistEntryId: Long) {
             if (isCurrent()) {
-                commands.trySend(ActorMessage.EndFile(reason, mpvError, playlistEntryId))
+                commands.trySend(
+                    ActorMessage.EndFile(
+                        reason = reason,
+                        mpvError = mpvError,
+                        playlistEntryId = playlistEntryId,
+                        mediaGeneration = nativeMediaGeneration.load(),
+                    )
+                )
             }
         }
 
@@ -880,6 +1103,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
                     event = event,
                     mediaGeneration = nativeMediaGeneration.load(),
                     path = if (event == MPVEvent.START_FILE) player.path else null,
+                    entryId = if (event == MPVEvent.START_FILE) nativeEntryId(player.playlistPos) else null,
                     position = if (event == MPVEvent.PLAYBACK_RESTART) player.timePos.toLong() else 0L,
                     duration = if (event == MPVEvent.FILE_LOADED) player.duration.toLong() else 0L,
                     seekable = event == MPVEvent.FILE_LOADED && player.mpv.getPropertyBoolean("seekable"),
@@ -901,6 +1125,18 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
                 progress.finish()
                 currentPath = message.path
                 currentMediaGeneration = message.mediaGeneration
+                if (message.mediaGeneration > generationBeforeLoad && requestedStartPath != null) {
+                    val sameEntry = message.path == requestedStartPath &&
+                            (requestedEntryId == null || requestedEntryId == message.entryId)
+                    if (sameEntry) {
+                        // Loading a list and selecting its first entry can start the same entry twice.
+                        requestedGeneration = message.mediaGeneration
+                        endedStartGeneration = null
+                        requestedEntryId = message.entryId
+                    } else if (requestedGeneration != null) {
+                        finishCurrentStart(null)
+                    }
+                }
                 if (!hasMediaReady) _engineState.value = PlayerEngineState.LoadingMedia
                 emitEvent(PlayerEvent.StartFile(currentPath))
                 emitEvent(PlayerEvent.Loading(true))
@@ -911,6 +1147,7 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
                     reason = UNKNOWN_END_REASON,
                     mpvError = 0,
                     playlistEntryId = UNKNOWN_PLAYLIST_ENTRY_ID,
+                    mediaGeneration = message.mediaGeneration,
                 )
             }
 
@@ -918,6 +1155,10 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             MPVEvent.PLAYBACK_RESTART -> {
                 if (!player.eofReached) sleepTimerController.restoreEndOfMediaOptions()
                 progress.restarted(message.position)
+                if (message.mediaGeneration == currentMediaGeneration && !player.isIdling && !player.eofReached) {
+                    startedMediaGeneration = currentMediaGeneration
+                    publishStartedRequest()
+                }
                 emitEvent(PlayerEvent.PlaybackRestart)
                 emitEvent(PlayerEvent.Paused(player.paused))
             }
@@ -931,12 +1172,26 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
         reason: Int,
         mpvError: Int,
         playlistEntryId: Long,
+        mediaGeneration: Long,
     ) {
         val mappedReason = PlaybackEndReason.fromMpv(reason)
         // The engine may already have advanced by the time the actor consumes this event.
         val endedPath = if (externalPlayback != null && playlistEntryId >= 0) {
             player.playlistEntryPath(playlistEntryId) ?: return
         } else currentPath
+        if (requestedStartPath != null && mediaGeneration == currentMediaGeneration &&
+            (requestedGeneration == mediaGeneration || requestedGeneration == null && mediaGeneration > generationBeforeLoad)
+        ) {
+            val terminal =
+                mappedReason == PlaybackEndReason.Error || mappedReason == PlaybackEndReason.Eof
+            if (terminal && requestedGeneration == mediaGeneration && nativeMediaGeneration.load() == mediaGeneration) {
+                finishCurrentStart(PlaylistPlayResult.ENDED_BEFORE_START)
+            } else if (mappedReason == PlaybackEndReason.Unknown || terminal) {
+                // Android supplies no native end reason. Only a settled idle engine ends this attempt.
+                endedStartGeneration = mediaGeneration
+                settleIdleStart()
+            }
+        }
         val end = PlaybackEnd(
             reason = mappedReason,
             errorCode = mpvError.takeIf { mappedReason == PlaybackEndReason.Error },
@@ -1049,7 +1304,11 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
 
                 "seekable" -> booleanValue?.let { emitEvent(PlayerEvent.Seekable(it)) }
                 "shuffle" -> booleanValue?.let { emitEvent(PlayerEvent.Shuffle(it)) }
-                "idle-active" -> booleanValue?.let { emitEvent(PlayerEvent.Idling(it)) }
+                "idle-active" -> booleanValue?.let {
+                    if (it) settleIdleStart()
+                    emitEvent(PlayerEvent.Idling(it))
+                }
+
                 "media-title" -> stringValue?.let { emitEvent(PlayerEvent.MediaTitle(it)) }
                 "speed" -> doubleValue?.let { emitEvent(PlayerEvent.Speed(it.toFloat())) }
                 "audio-delay" -> doubleValue?.let {
@@ -1101,8 +1360,11 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
     }
 
     private fun emitPlaylist() {
+        // TODO: PlayerEvent.Playlist uses paths as map keys, so repeated paths collapse in the UI.
         val playlistMap = LinkedHashMap<String, PlaylistMediaWithArticleBean>()
-        player.loadPlaylist().forEachIndexed { index, url ->
+        val paths = player.loadPlaylist()
+        bindRepeatedEntries(paths)
+        paths.forEachIndexed { index, url ->
             playlistMap[url] = cachedPlaylistMap[url]
                 ?: PlaylistMediaWithArticleBean.fromUrl(
                     playlistId = playlistId,
@@ -1231,6 +1493,8 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
         cachedPlaylistMap[this]?.playlistMediaBean?.historyUrl ?: toStableMediaUrl()
 
     private sealed interface ActorMessage {
+        class OnQueue(val run: suspend () -> Unit) : ActorMessage
+
         data class SynchronizePlaylist(
             val playlistId: String,
             val readPlaylist: suspend () -> List<PlaylistMediaWithArticleBean>,
@@ -1255,11 +1519,13 @@ class PlayerCoordinator : LifecycleOwner, PlaylistPlayback {
             val reason: Int,
             val mpvError: Int,
             val playlistEntryId: Long,
+            val mediaGeneration: Long,
         ) : ActorMessage
 
         data class NativeEvent(
             val event: Int,
             val mediaGeneration: Long,
+            val entryId: Long?,
             val path: String?,
             val position: Long,
             val duration: Long,

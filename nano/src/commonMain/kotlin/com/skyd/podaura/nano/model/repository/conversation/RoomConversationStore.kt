@@ -8,9 +8,12 @@ import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageExceptio
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
+import com.skyd.podaura.nano.model.bean.allParts
+import com.skyd.podaura.nano.model.db.CONVERSATION_DATABASE_VERSION
 import com.skyd.podaura.nano.model.db.ConversationDatabase
 import com.skyd.podaura.nano.model.db.ConversationDatabaseLock
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
+import com.skyd.podaura.nano.model.db.ConversationTurnRecord
 import com.skyd.podaura.nano.model.db.ConversationWorkspaceRecord
 import com.skyd.podaura.nano.model.db.builder
 import com.skyd.podaura.nano.model.db.conversationDatabasePath
@@ -51,7 +54,7 @@ class RoomConversationStore(
             // Room reports an unsupported downgrade before any destructive action. Never fall back.
             val newer = generateSequence(failure) { it.cause }.any {
                 it.message?.contains("migration from", ignoreCase = true) == true &&
-                        it.message?.contains("to 1") == true ||
+                        it.message?.contains("to $CONVERSATION_DATABASE_VERSION") == true ||
                         it.message?.contains("downgrade", ignoreCase = true) == true
             }
             throw ConversationStorageException(
@@ -90,22 +93,41 @@ class RoomConversationStore(
     override suspend fun tail(id: Uuid, limit: Int, throughTurnId: Long) =
         dao.before(id = id.toString(), anchor = throughTurnId, limit = limit)
             .asReversed()
-            .map(codec::decode)
+            .historyTurns()
 
-    override suspend fun turn(id: Uuid, turnId: Long) =
+    override suspend fun turn(id: Uuid, turnId: Long) = withContext(Dispatchers.IO) {
         dao.turn(id = id.toString(), turnId = turnId)?.let(codec::decode)
+    }
 
     override suspend fun recentCapabilityTurns(
         id: Uuid,
         capabilityId: String,
         beforeTurnId: Long,
         limit: Int
-    ) = dao.recentCapabilityTurns(
-        id = id.toString(),
-        recordPrefix = codec.contentPrefix(capabilityId),
-        beforeTurnId = beforeTurnId,
-        limit = limit,
-    ).asReversed().map(codec::decode)
+    ): List<AssistantSessionTurn> {
+        if (limit <= 0) return emptyList()
+        val matches = ArrayList<AssistantSessionTurn>(limit)
+        val pageSize = 50
+        var before = beforeTurnId
+        while (matches.size < limit && before > Long.MIN_VALUE) {
+            val page = dao.before(id = id.toString(), anchor = before - 1, limit = pageSize)
+            if (page.isEmpty()) {
+                break
+            }
+            val turns = withContext(Dispatchers.Default) { page.map(codec::decode) }
+            for (turn in turns) {
+                if (turn.content.allParts()
+                        .any { it.historySnapshot()?.capabilityId == capabilityId }
+                ) {
+                    matches.add(turn.forModelHistory())
+                }
+                if (matches.size == limit) break
+            }
+            before = page.last().turnId
+            if (page.size < pageSize) break
+        }
+        return matches.asReversed()
+    }
 
     override suspend fun window(id: Uuid, anchor: Long?, limit: Int): ConversationWindow {
         require(limit in 2..100)
@@ -122,11 +144,16 @@ class RoomConversationStore(
         )
         val right = after.take(limit - left.size)
         return ConversationWindow(
-            turns = (left + right).map(codec::decode),
+            turns = withContext(Dispatchers.Default) { (left + right).map(codec::decode) },
             hasBefore = before.size > left.size,
             hasAfter = after.size > right.size,
         )
     }
+
+    private suspend fun List<ConversationTurnRecord>.historyTurns() =
+        withContext(Dispatchers.Default) {
+            map { codec.decode(it).forModelHistory() }
+        }
 
     override suspend fun commit(
         metadata: AssistantSessionState?,
@@ -155,11 +182,13 @@ class RoomConversationStore(
         id: Uuid,
         turns: List<AssistantSessionTurn>,
         metadata: AssistantSessionState?,
-    ) = dao.commit(
-        metadata = metadata?.let(codec::encode),
-        turns = turns.map { codec.encode(id = id, value = it) },
-        workspace = null,
-    )
+    ) = withContext(Dispatchers.IO) {
+        dao.commit(
+            metadata = metadata?.let(codec::encode),
+            turns = turns.map { codec.encode(id = id, value = it) },
+            workspace = null,
+        )
+    }
 
     override suspend fun close() = withContext(Dispatchers.IO) {
         try {

@@ -2,8 +2,8 @@
 <resources>
     <string name="nano_new_conversation">新对话</string>
     <string name="nano_welcome">想找到什么？</string>
-    <string name="nano_description">说出主题和条件，Nano 会帮你检索本地文章和已添加的订阅。</string>
-    <string name="nano_memory_notice">对话仅在本次应用运行期间保留于内存；问题、相关文章片段和订阅描述会发送至你配置的服务。</string>
+    <string name="nano_description">可以询问节目库内容，也可以说明想怎样编辑播放列表或队列。</string>
+    <string name="nano_memory_notice">对话保存在本机。你的问题和相关节目库信息（包括单集标题、列表条目和订阅描述）会发送至你配置的服务。</string>
     <string name="nano_unranked">本地候选文章（尚未经模型筛选排序）</string>
     <string name="nano_no_matching_articles">没有检索到符合条件的文章。</string>
     <string name="nano_no_suitable_recommendations">检索到候选，但未筛选出合适推荐。</string>
@@ -149,10 +149,28 @@
     <string name="nano_download_missing_attachment">「%1$s」没有附件。</string>
     <string name="nano_download_no_match">没有符合本次下载条件的本地文章。</string>
     <string name="nano_download_open">查看下载</string>
-    <string name="nano_download_refresh">查看提交状态</string>
     <string name="nano_download_result">新增 %1$d 项 · 已有 %2$d 项 · 入队失败 %3$d 项</string>
     <string name="nano_download_stale_choice">可选的下载已变更，请选择当前选项或重新提出下载请求。</string>
     <string name="nano_download_submitting">正在加入下载队列…</string>
     <string name="nano_download_unavailable_article">无法核验文章「%1$s」。</string>
     <string name="nano_download_unconfirmed">暂未查询到本次提交的下载回执。</string>
+    <string name="nano_playlist_view">查看列表</string>
+    <string name="nano_playlist_candidate">%1$s · %2$d 项 · %3$s</string>
+    <string name="nano_playlist_visible_range">可查看第 %1$d 至 %2$d 项，共 %3$d 项</string>
+    <string name="nano_playlist_empty_queue">当前播放队列为空</string>
+    <string name="nano_playlist_changed">当前播放队列已更换。</string>
+    <string name="nano_playlist_read_failed">读取播放列表或队列失败，请重试。</string>
+    <string name="nano_playlist_result_saved">操作记录已保存，重试可查看说明。</string>
+    <string name="nano_playlist_target_changed">查询期间播放列表或队列已变化，请重试。</string>
+    <string name="nano_playlist_confirm_delete">删除播放列表「%1$s」（%2$d 项）</string>
+    <string name="nano_playlist_confirm_clear">清空「%1$s」（%2$d 项）</string>
+    <string name="nano_playlist_current_queue">当前播放队列</string>
+    <string name="nano_playlist_applied">播放列表操作已完成。</string>
+    <string name="nano_playlist_cancelled">已取消播放列表操作。</string>
+    <string name="nano_playlist_missing">播放列表不存在。</string>
+    <string name="nano_playlist_empty_playlist">这个播放列表没有可播放的项目。</string>
+    <string name="nano_playlist_playback_started">已开始播放。</string>
+    <string name="nano_playlist_playback_ended">播放尚未开始就已结束。</string>
+    <string name="nano_playlist_playback_unknown">无法确认播放状态。</string>
+    <string name="nano_playlist_not_completed">未能完成播放列表操作。</string>
 </resources>

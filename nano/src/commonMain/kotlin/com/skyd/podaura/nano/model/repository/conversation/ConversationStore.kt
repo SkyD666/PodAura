@@ -1,11 +1,36 @@
 package com.skyd.podaura.nano.model.repository.conversation
 
+import com.skyd.podaura.nano.core.AssistantContent
+import com.skyd.podaura.nano.core.AssistantError
+import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantLimits
+import com.skyd.podaura.nano.core.CompactHistoryContent
+import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
 import kotlin.uuid.Uuid
+
+internal fun AssistantContent.forModelHistory(): AssistantContent = when (this) {
+    is CompactHistoryContent -> modelHistoryPreview ?: this
+    is AssistantReplyContent -> copy(
+        parts = parts.map { it.forModelHistory() },
+        reference = reference?.forModelHistory(),
+        savedResults = savedResults.map { it.forModelHistory() },
+    )
+
+    else -> this
+}
+
+internal fun AssistantSessionTurn.forModelHistory() = copy(content = content?.forModelHistory())
+
+internal fun AssistantContent.requireStoredSize() {
+    if (retainedBytes !in 0..AssistantLimits.CONTENT_BYTES) {
+        throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
+    }
+}
 
 /** Data access only. Metadata never includes turns; every message read is explicitly bounded. */
 interface ConversationStore {
@@ -23,7 +48,7 @@ interface ConversationStore {
 
     suspend fun turn(id: Uuid, turnId: Long): AssistantSessionTurn?
 
-    /** Returns a page of recent turns for a top-level capability, in conversation order. */
+    /** Returns a page of recent turns for a capability, including its cards in combined replies, in conversation order. */
     suspend fun recentCapabilityTurns(
         id: Uuid,
         capabilityId: String,

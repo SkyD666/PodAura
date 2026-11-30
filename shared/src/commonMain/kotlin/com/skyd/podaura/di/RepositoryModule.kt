@@ -1,5 +1,7 @@
 package com.skyd.podaura.di
 
+import com.skyd.podaura.api.model.repository.IPlayerController
+import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.model.playlist.PlaylistController
 import com.skyd.podaura.model.repository.DataRepository
 import com.skyd.podaura.model.repository.FilePickerRepository
@@ -38,7 +40,7 @@ import com.skyd.podaura.model.repository.player.PlayerRepository
 import com.skyd.podaura.model.repository.playlist.AddToPlaylistRepository
 import com.skyd.podaura.model.repository.playlist.IAddToPlaylistRepository
 import com.skyd.podaura.model.repository.playlist.IPlaylistMediaRepository
-import com.skyd.podaura.model.repository.playlist.IPlaylistRepository
+import com.skyd.podaura.model.repository.playlist.PlaylistContentsEditor
 import com.skyd.podaura.model.repository.playlist.PlaylistMediaRepository
 import com.skyd.podaura.model.repository.playlist.PlaylistRepository
 import com.skyd.podaura.model.repository.translation.DeepLTranslationProvider
@@ -48,6 +50,7 @@ import com.skyd.podaura.model.repository.translation.TranslationDocumentBuilder
 import com.skyd.podaura.model.repository.translation.TranslationHtmlValidator
 import com.skyd.podaura.model.repository.translation.TranslationProfileRepository
 import com.skyd.podaura.model.repository.translation.TranslationRepository
+import com.skyd.podaura.ui.player.AppPlayerController
 import com.skyd.podaura.util.favicon.FaviconExtractor
 import com.skyd.podaura.util.favicon.extractor.BaseUrlIconTagExtractor
 import com.skyd.podaura.util.favicon.extractor.HardCodedExtractor
@@ -120,8 +123,12 @@ val repositoryModule = module {
 
     factory { PlaylistController(get()) }
 
+    factory { PlaylistContentsEditor(get(), get(), get(), get()) }
+
+    single { AppPlayerController(get()) } binds arrayOf(IPlayerController::class)
+
     factory {
-        PlaylistRepository(get(), get(), get())
+        PlaylistRepository(get(), get(), get(), get())
     } binds arrayOf(IPlaylistRepository::class)
 
     factory {

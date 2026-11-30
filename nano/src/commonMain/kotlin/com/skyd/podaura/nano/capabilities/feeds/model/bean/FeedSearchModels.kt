@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.capabilities.feeds.model.bean
 
 import com.skyd.podaura.api.model.bean.KeywordMatch
-import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantFailure
 import kotlinx.serialization.Serializable
@@ -25,7 +24,7 @@ data class AssistantFeed(
 )
 
 @Serializable
-data class FeedRecommendation(val feedId: String, val reason: String)
+data class FeedRecommendation(val feedId: String, val reason: String = "")
 
 /** Keep the real URL on the device, for opening the subscription's article list. */
 @Serializable
@@ -35,7 +34,7 @@ data class RecommendedFeed(
     @Transient val feedUrl: String = "",
 )
 
-data class FeedSearchEvidence(val feed: AssistantFeed, val feedUrl: String, val query: FeedQuery)
+data class FeedSearchEvidence(val feed: AssistantFeed, val feedUrl: String)
 
 enum class FeedSearchError : AssistantFailure { LOCAL_SEARCH, RESULTS_CHANGED }
 

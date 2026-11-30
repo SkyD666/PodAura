@@ -7,7 +7,7 @@ import com.skyd.mvi.AbstractMviViewModel
 import com.skyd.podaura.ext.catchMap
 import com.skyd.podaura.ext.startWith
 import com.skyd.podaura.model.repository.playlist.AddToPlaylistRepository
-import com.skyd.podaura.model.repository.playlist.IPlaylistRepository
+import com.skyd.podaura.model.repository.playlist.PlaylistRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.scan
 
 class AddToPlaylistViewModel(
-    private val playlistRepo: IPlaylistRepository,
+    private val playlistRepo: PlaylistRepository,
     private val addToPlaylistRepo: AddToPlaylistRepository,
 ) : AbstractMviViewModel<AddToPlaylistIntent, AddToPlaylistState, AddToPlaylistEvent>() {
 

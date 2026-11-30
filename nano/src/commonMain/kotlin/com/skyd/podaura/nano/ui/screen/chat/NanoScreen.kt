@@ -137,8 +137,7 @@ fun NanoScreen(
                 conversationId = state.id,
                 editorId = editorId,
                 revision = inputRevision,
-
-                )
+            )
         )
     }
 

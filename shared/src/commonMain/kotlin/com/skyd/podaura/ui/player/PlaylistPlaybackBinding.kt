@@ -26,4 +26,7 @@ fun PlayerCoordinator.followPlaylistChanges(
         // source/shuffle are unchanged. Leaving shuffle restores the saved order as before.
         if (id.isNotEmpty()) controller.followPlaylist(id, this@followPlaylistChanges)
     }
+}.also { job ->
+    AppPlayerController.active.value = this
+    job.invokeOnCompletion { AppPlayerController.active.compareAndSet(this, null) }
 }

@@ -149,7 +149,6 @@
     <string name="nano_download_missing_attachment">「%1$s」沒有附件。</string>
     <string name="nano_download_no_match">沒有符合本次下載條件的本機文章。</string>
     <string name="nano_download_open">查看下載</string>
-    <string name="nano_download_refresh">查看提交狀態</string>
     <string name="nano_download_result">新增 %1$d 項 · 已有 %2$d 項 · 加入失敗 %3$d 項</string>
     <string name="nano_download_stale_choice">可下載的選項已變更，請選擇目前的選項或重新提出下載要求。</string>
     <string name="nano_download_submitting">正在加入下載佇列…</string>

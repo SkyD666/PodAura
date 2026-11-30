@@ -21,39 +21,6 @@ class ConversationTransactionRegressionTest {
     }
 
     @Test
-    fun aCapabilityCanEditEarlierRepliesWhenCompletingAHandoff() = runTest {
-        val editReplies = object : AssistantHandoff {}
-        val reply = AssistantReplyContent(parts = emptyList(), kind = AssistantAnswerKind.RESULTS, text = "Updated")
-        val capability = object : ConversationCapability {
-            override suspend fun accept(handoff: AssistantHandoff, admission: ConversationAdmission): Boolean {
-                if (handoff !== editReplies) return false
-                val earlier = admission.conversation.recentTurns(limit = 2, throughTurnId = admission.turn.id - 1)
-                return admission.commit(content = reply, updatedTurns = earlier.map { it.copy(reply = "Updated") })
-            }
-        }
-        val runtime = Runtime()
-        val store = InMemoryConversationStore()
-        val repo = AssistantConversationRepository(
-            assistant = runtime,
-            settings = conversationSettings(),
-            capabilities = listOf(capability),
-            store = store,
-            scope = backgroundScope,
-        )
-        val events = listOf(AssistantRunEvent.Completed, AssistantRunEvent.Completed, AssistantRunEvent.Handoff(editReplies))
-        for ((index, event) in events.withIndex()) {
-            runtime.events.send(event)
-            repo.editDraft("Turn ${index + 1}")
-            assertTrue(repo.sendDraft())
-            runCurrent()
-        }
-        val selected = repo.state.value.selected
-        assertEquals(listOf("Updated", "Updated"), selected.turns.dropLast(1).map { it.reply })
-        assertEquals(reply, selected.turns.last().content)
-        assertEquals(selected.turns, store.tail(id = selected.id, limit = 3))
-    }
-
-    @Test
     fun closeWaitsForWorkStartedByACustomRetry() = runTest {
         val release = CompletableDeferred<Unit>()
         val memory = InMemoryConversationStore()
@@ -79,8 +46,7 @@ class ConversationTransactionRegressionTest {
         }
         val runtime = Runtime()
         val repo = AssistantConversationRepository(
-            assistant = runtime,
-            settings = conversationSettings(),
+            modelRequests = ConversationModelRequests(runtime = runtime, settings = conversationSettings()),
             capabilities = listOf(capability),
             store = store,
             scope = backgroundScope,
@@ -101,6 +67,64 @@ class ConversationTransactionRegressionTest {
         closing.join()
         assertTrue(storeClosed)
         assertEquals("Retried locally", memory.tail(id = repo.state.value.selected.id, limit = 1).single().reply)
+    }
+
+    @Test
+    fun stoppingDuringAContendedCheckpointPreservesTheObservedToolResult() = runTest {
+        val holdWrite = object : AssistantAction {}
+        val releaseWrite = CompletableDeferred<Unit>()
+        val playerStarted = CompletableDeferred<Unit>()
+        lateinit var record: suspend (AssistantContent) -> Unit
+        val capability = object : ConversationCapability {
+            override suspend fun evidence(
+                conversation: ConversationHistory,
+                history: List<AssistantSessionTurn>,
+                currentTurnId: Long,
+                tools: ConversationToolTurn,
+            ): AssistantRequestEvidence? {
+                record = { tools.checkpoint("test", it) }
+                return null
+            }
+
+            override fun handles(action: AssistantAction) = action === holdWrite
+
+            override suspend fun perform(conversation: ConversationAccess, action: AssistantAction) {
+                releaseWrite.await()
+            }
+        }
+        val opening = AssistantReplyContent(parts = emptyList(), kind = AssistantAnswerKind.RESULTS, text = "Opening")
+        val started = AssistantReplyContent(parts = emptyList(), kind = AssistantAnswerKind.RESULTS, text = "Started")
+        val runtime = object : AssistantRuntime by Runtime() {
+            override fun run(request: AssistantTurnRequest, connection: AssistantConnection) = flow {
+                record(opening)
+                playerStarted.await()
+                record(started)
+                emit(AssistantRunEvent.Completed)
+            }
+        }
+        val store = InMemoryConversationStore()
+        val repo = AssistantConversationRepository(
+            modelRequests = ConversationModelRequests(runtime = runtime, settings = conversationSettings()),
+            capabilities = listOf(capability),
+            store = store,
+            scope = backgroundScope,
+        )
+        repo.editDraft("Play")
+        assertTrue(repo.sendDraft())
+        runCurrent()
+        val session = repo.state.value.selected
+        backgroundScope.launch { repo.performAction(id = session.id, action = holdWrite) }
+        runCurrent()
+        playerStarted.complete(Unit)
+        runCurrent()
+        assertEquals(opening, store.turn(session.id, session.lastTurnId)?.content)
+        val stopping = launch { repo.stop(session.id) }
+        runCurrent()
+        releaseWrite.complete(Unit)
+        stopping.join()
+        val stopped = assertNotNull(store.turn(session.id, session.lastTurnId))
+        assertEquals(AssistantTurnStatus.STOPPED, stopped.status)
+        assertEquals(started, stopped.content)
     }
 
     @Test

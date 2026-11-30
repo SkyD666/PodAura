@@ -21,7 +21,9 @@ sealed interface NanoIntent : MviIntent {
         val conversationId: Uuid,
         val editorId: String,
         val revision: Long,
-    ) : NanoIntent
+    ) : NanoIntent {
+        override fun toString() = "Send($conversationId)"
+    }
 
     data class Retry(
         val conversationId: Uuid,

@@ -2,7 +2,6 @@ package com.skyd.podaura.nano.capabilities.downloads
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,7 +19,6 @@ import com.skyd.nano.resources.nano_download_link_check_failed
 import com.skyd.nano.resources.nano_download_missing_attachment
 import com.skyd.nano.resources.nano_download_no_match
 import com.skyd.nano.resources.nano_download_open
-import com.skyd.nano.resources.nano_download_refresh
 import com.skyd.nano.resources.nano_download_result
 import com.skyd.nano.resources.nano_download_stale_choice
 import com.skyd.nano.resources.nano_download_submitting
@@ -46,7 +44,7 @@ internal object DownloadUi : AssistantCapabilityUi {
     ): List<String> {
         if (content !is DownloadContent) return emptyList()
         return buildList {
-            add("$turnId-download")
+            if (content.submissions.isNotEmpty() || content.choicesAddedToOrigin) add("$turnId-download")
             content.visibleIssues.indices.forEach { add("$turnId-download-issue-$it") }
             content.availableChoices.forEach { add("$turnId-download-choice-${it.id}") }
         }
@@ -61,34 +59,31 @@ internal object DownloadUi : AssistantCapabilityUi {
     ) {
         if (content !is DownloadContent) return
         val messageId = turnId.substringBefore('-').toLong()
-        item(key = "$turnId-download") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                content.submissions.forEach { submission ->
-                    Text(
-                        text = submissionText(submission),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (content.choicesAddedToOrigin) {
-                    Text(
-                        text = stringResource(Res.string.nano_download_choices_on_origin),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        onAction(
-                            OpenDownloads(
-                                originTurnId = content.originTurnId ?: messageId,
-                                submissionIds = content.submissions.map { it.id },
-                            )
+        if (content.submissions.isNotEmpty() || content.choicesAddedToOrigin) {
+            item(key = "$turnId-download") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    content.submissions.forEach { submission ->
+                        Text(
+                            text = submissionText(submission),
+                            style = MaterialTheme.typography.bodyMedium,
                         )
-                    }) {
-                        Text(stringResource(Res.string.nano_download_open))
                     }
-                    if (content.submissions.any { it.receipt == null }) {
-                        TextButton(onClick = { onAction(RefreshDownloadStatus(messageId)) }) {
-                            Text(stringResource(Res.string.nano_download_refresh))
+                    if (content.choicesAddedToOrigin) {
+                        Text(
+                            text = stringResource(Res.string.nano_download_choices_on_origin),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (content.submissions.isNotEmpty()) {
+                        TextButton(onClick = {
+                            onAction(
+                                OpenDownloads(
+                                    originTurnId = content.originTurnId ?: messageId,
+                                    submissionIds = content.submissions.map { it.id },
+                                )
+                            )
+                        }) {
+                            Text(stringResource(Res.string.nano_download_open))
                         }
                     }
                 }
@@ -107,17 +102,7 @@ internal object DownloadUi : AssistantCapabilityUi {
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     choice.options.forEach { option ->
-                        TextButton(onClick = {
-                            onAction(
-                                SelectDownloadOption(
-                                    turnId = messageId,
-                                    choiceId = choice.id,
-                                    optionId = option.id
-                                )
-                            )
-                        }) {
-                            Text("${option.id}. ${option.title}")
-                        }
+                        Text("${option.id}. ${option.title}")
                     }
                 }
             }

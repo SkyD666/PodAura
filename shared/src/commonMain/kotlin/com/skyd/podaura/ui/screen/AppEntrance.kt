@@ -30,7 +30,7 @@ import com.skyd.podaura.ui.component.navigation.PodAuraSerializersModule
 import com.skyd.podaura.ui.component.navigation.deeplink.DeepLinkPattern
 import com.skyd.podaura.ui.component.navigation.initialNavKey
 import com.skyd.podaura.ui.local.LocalWindowSizeClass
-import com.skyd.podaura.ui.player.mini.MiniPlayerNavDisplay
+import com.skyd.podaura.ui.player.PlayerNavDisplay
 import com.skyd.podaura.ui.player.mini.miniPlayerEntry
 import com.skyd.podaura.ui.screen.about.AboutRoute
 import com.skyd.podaura.ui.screen.about.AboutScreen
@@ -198,7 +198,7 @@ fun SettingsProvider(content: @Composable () -> Unit) {
 internal fun MainNavHost() {
     val navBackStack = LocalNavBackStack.current
 
-    MiniPlayerNavDisplay(
+    PlayerNavDisplay(
         backStack = navBackStack,
         entryProvider = entryProvider {
             nanoEntries()

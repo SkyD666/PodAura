@@ -4,7 +4,6 @@ import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadExclusion
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
-import com.skyd.podaura.nano.core.AssistantHandoff
 import io.ktor.http.Url
 import kotlinx.serialization.Serializable
 
@@ -14,7 +13,7 @@ data class ValidatedDownloadPlan(
     val issues: List<DownloadIssue>,
     val resolvedChoiceIds: Set<String> = emptySet(),
     val originTurnId: Long? = null,
-) : AssistantHandoff
+)
 
 internal fun downloadLinkLabel(input: String, maxLength: Int = 180): String {
     val parsed = runCatching { Url(input) }.getOrNull()

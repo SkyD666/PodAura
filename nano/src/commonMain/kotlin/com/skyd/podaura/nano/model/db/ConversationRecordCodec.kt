@@ -22,16 +22,13 @@ import kotlin.uuid.Uuid
 class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCodec>) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    // CapabilityRecord starts with its serialized ID; the prefix works with Android's platform SQLite.
-    internal fun contentPrefix(capabilityId: String): String =
-        "{\"capabilityId\":${json.encodeToString(capabilityId)},"
-
     @Serializable
     private data class Aggregate(
         val kind: AssistantAnswerKind,
         val text: String,
         val parts: List<String>,
         val reference: String? = null,
+        val savedResults: List<String> = emptyList(),
     )
 
     fun content(value: AssistantContent?): String? = when (value) {
@@ -47,6 +44,7 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
                         text = value.text,
                         parts = value.parts.mapNotNull { content(it) },
                         reference = content(value.reference),
+                        savedResults = value.savedResults.mapNotNull { content(it) },
                     )
                 ),
                 fallback = value.text,
@@ -69,6 +67,7 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
                     kind = aggregate.kind,
                     text = aggregate.text,
                     reference = content(aggregate.reference),
+                    savedResults = aggregate.savedResults.mapNotNull { content(it) },
                 )
             } else {
                 capabilities.first { it.capabilityId == record.capabilityId }.decodeContent(record)

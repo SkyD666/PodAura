@@ -6,8 +6,8 @@ import androidx.paging.PagingData
 import androidx.paging.map
 import androidx.room3.withWriteTransaction
 import com.skyd.podaura.ext.flowOf
-import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
 import com.skyd.podaura.model.bean.playlist.MediaUrlWithArticleIdBean
+import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.model.bean.playlist.mergePlaylistOrder
 import com.skyd.podaura.model.bean.playlist.movePlaylistItem
@@ -58,14 +58,17 @@ class PlaylistMediaRepository(
         check(playlistDao.setMediaSort(playlistId, sortBy, ascending) == 1)
     }
 
-    fun observePlaylistMediaList(playlistId: String): Flow<List<PlaylistMediaWithArticleBean>> = flow {
-        initializeSort()
-        emitAll(playlistMediaDao.observePlaylistMediaList(playlistId).distinctUntilChanged())
-    }.flowOn(Dispatchers.IO)
+    fun observePlaylistMediaList(playlistId: String): Flow<List<PlaylistMediaWithArticleBean>> =
+        flow {
+            initializeSort()
+            emitAll(playlistMediaDao.observePlaylistMediaList(playlistId).distinctUntilChanged())
+        }.flowOn(Dispatchers.IO)
 
     suspend fun removeMedia(playlistId: String, urls: List<String>) {
         require(playlistId.isNotEmpty())
-        playlistMediaDao.deletePlaylistMedia(playlistId, urls.map { MediaUrlWithArticleIdBean(it, null) })
+        playlistMediaDao.deletePlaylistMedia(
+            playlistId,
+            urls.map { MediaUrlWithArticleIdBean(it, null) })
     }
 
     private suspend fun PlaylistMediaWithArticleBean.updateMediaMetadata(): PlaylistMediaWithArticleBean {
@@ -104,20 +107,20 @@ class PlaylistMediaRepository(
             initializeSort()
             emitAll(
                 playlistDao.observePlaylist(playlistId)
-                .map { it?.let { it.mediaSortBy to it.mediaSortAsc } ?: (MANUAL to true) }
-                .distinctUntilChanged()
-                .flatMapLatest { (sortBy, sortAsc) ->
-                    Pager(pagingConfig) {
-                        playlistMediaDao.getPlaylistMediaListPaging(
-                            playlistId = playlistId,
-                            orderByColumnName = if (sortBy == CREATE_TIME) PlaylistMediaBean.CREATE_TIME_COLUMN
-                            else PlaylistMediaBean.ORDER_POSITION_COLUMN,
-                            asc = sortBy != CREATE_TIME || sortAsc,
-                        )
-                    }.flow.map { data ->
-                        data.map { withContext(Dispatchers.IO) { it.updateMediaMetadata() } }
-                    }
-                })
+                    .map { it?.let { it.mediaSortBy to it.mediaSortAsc } ?: (MANUAL to true) }
+                    .distinctUntilChanged()
+                    .flatMapLatest { (sortBy, sortAsc) ->
+                        Pager(pagingConfig) {
+                            playlistMediaDao.getPlaylistMediaListPaging(
+                                playlistId = playlistId,
+                                orderByColumnName = if (sortBy == CREATE_TIME) PlaylistMediaBean.CREATE_TIME_COLUMN
+                                else PlaylistMediaBean.ORDER_POSITION_COLUMN,
+                                asc = sortBy != CREATE_TIME || sortAsc,
+                            )
+                        }.flow.map { data ->
+                            data.map { withContext(Dispatchers.IO) { it.updateMediaMetadata() } }
+                        }
+                    })
         }.flowOn(Dispatchers.IO)
 
     override fun requestPlaylistMediaList(
@@ -163,11 +166,19 @@ class PlaylistMediaRepository(
             // Paged snapshots contain loaded rows only. Other rows keep their slots, including
             // anything added while dragging. Queue-only rows never get inserted into the source.
             val saved = mergePlaylistOrder(existing, moved)
-            saved.forEachIndexed { index, url ->
-                playlistMediaDao.reorderPlaylistMedia(playlistId, url, (index + 1) * ORDER_DELTA)
-            }
+            saveOrder(playlistId, saved)
             playlistDao.setMediaSort(playlistId, MANUAL, settings.mediaSortAsc)
             applyOrder(if (fromQueue) moved else saved)
+        }
+    }
+
+    internal suspend fun saveOrder(playlistId: String, urls: List<String>) {
+        urls.forEachIndexed { index, url ->
+            playlistMediaDao.reorderPlaylistMedia(
+                playlistId = playlistId,
+                url = url,
+                orderPosition = (index + 1) * ORDER_DELTA,
+            )
         }
     }
 }

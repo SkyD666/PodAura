@@ -1,6 +1,7 @@
 package com.skyd.podaura.nano.capabilities.articles
 
 import ai.koog.agents.core.tools.Tool
+import ai.koog.agents.core.tools.fail
 import ai.koog.prompt.message.MessagePart
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
@@ -52,9 +53,6 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
 
     override var reply: ValidatedAssistantReply? = null
         private set
-    var failure: AssistantFailure? = null
-        private set
-
     private val items =
         references.items.take(ArticleSearchLimits.RECOMMENDATIONS).withIndex().toList()
     private val restricted = scope as? ArticleSearchScope.Restricted
@@ -122,6 +120,7 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
     }
 
     override suspend fun execute(args: ArticleFieldRequest): String {
+        reply = null
         try {
             reply = resolve(
                 selected = authorized.singleOrNull { it.value.id == args.articleId }?.value,
@@ -129,7 +128,7 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
                 choices = choicesFrom(authorized),
             )
         } catch (e: AssistantException) {
-            failure = e.error
+            fail(e.error.toString())
         }
         return reply?.text.orEmpty()
     }

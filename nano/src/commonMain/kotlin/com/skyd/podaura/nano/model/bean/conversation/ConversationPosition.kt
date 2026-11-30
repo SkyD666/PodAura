@@ -9,6 +9,7 @@ data class ConversationPosition(
     val itemKey: String? = null,
     val offset: Int = 0,
     val followLatest: Boolean = true,
+    val cardPages: Map<String, Int> = emptyMap(),
 )
 
 data class ConversationWorkspace(

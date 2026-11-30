@@ -32,18 +32,18 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class FeedSearchRuntimeTest {
     @Test
-    fun findsRechecksAndStreamsFeedsWithoutSendingTheirUrls() = runTest { withContext(Dispatchers.Default) {
+    fun displaysTheSearchSnapshotWithoutSendingSubscriptionUrls() = runTest { withContext(Dispatchers.Default) {
         val catalog = Feeds()
         val articles = RecordingCatalog()
-        val script = HttpScript(feedCall(), chatCompletion("done"), selection(), chatSse())
+        val script = HttpScript(feedCall(), chatCompletion(""), selection())
         val events = runtime(script, catalog, articles).run(AssistantTurnRequest("找一下我添加的音乐订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertTrue(articles.queries.isEmpty())
-        assertEquals(2, catalog.queries.size)
-        assertEquals(listOf(URL), catalog.queries.last().withinFeedUrls)
-        assertTrue(catalog.queries.last().keywords.isEmpty())
+        assertEquals(1, catalog.queries.size)
+        assertEquals(null, catalog.queries.single().withinFeedUrls)
+        assertEquals(listOf("music"), catalog.queries.single().keywords)
         val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as FeedSearchContent
-        assertEquals("Fresh music feed", content.feeds.single().feed.title)
+        assertEquals("Music feed", content.feeds.single().feed.title)
         assertEquals(URL, content.feeds.single().feedUrl)
         assertEquals(400, content.feeds.single().feed.description.length)
         assertFalse(script.requests.toString().contains(URL))
@@ -54,12 +54,12 @@ class FeedSearchRuntimeTest {
             it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
         }.toSet())
 
-        val followup = HttpScript(feedCall(), chatCompletion("done"), selection(), chatSse())
+        val followup = HttpScript(feedCall(), chatCompletion(""), selection())
         val next = runtime(followup, catalog).run(AssistantTurnRequest("再看看刚才的订阅", history = listOf(
             AssistantHistoryTurn("音乐订阅", "RESULTS", content.historySnapshot())
         )), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, next.last())
-        assertTrue(followup.requests.first().toString().contains("Fresh music feed"))
+        assertTrue(followup.requests.first().toString().contains("Music feed"))
         assertFalse(followup.requests.toString().contains(URL))
     } }
 
@@ -71,12 +71,11 @@ class FeedSearchRuntimeTest {
             chatToolCalls("search_articles", "a" to "{}"),
             chatToolCalls("search_feeds", "f" to "{}", "f2" to "{}", "excess" to "{}"),
             chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matches"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}}}"""),
-            chatSse(),
         )
         val events = runtime(script, feeds, articles).run(AssistantTurnRequest("查找文章和订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
-        assertEquals(2, articles.queries.size)
-        assertEquals(3, feeds.queries.size) // Two admitted searches plus one final recheck.
+        assertEquals(1, articles.queries.size)
+        assertEquals(2, feeds.queries.size)
         val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as AssistantReplyContent
         assertEquals(2, content.parts.size)
         assertFalse(content.historySnapshot().payload.contains(URL))
@@ -84,7 +83,7 @@ class FeedSearchRuntimeTest {
 
     @Test
     fun forgedIdsGetOneRepairAndNeverBecomeCards() = runTest { withContext(Dispatchers.Default) {
-        val script = HttpScript(feedCall(), chatCompletion("done"), selection("not-found"), selection("also-invalid"))
+        val script = HttpScript(feedCall(), chatCompletion(""), selection("not-found"), selection("also-invalid"))
         val events = runtime(script, Feeds()).run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Failed(AssistantError.INVALID_OUTPUT), events.last())
         assertEquals(4, script.requests.size)
@@ -92,9 +91,9 @@ class FeedSearchRuntimeTest {
     } }
 
     @Test
-    fun emptySearchesAreNoMatchButDatabaseFailuresAndDeletedFeedsAreNot() = runTest { withContext(Dispatchers.Default) {
+    fun emptySearchesAreNoMatchAndDatabaseFailuresRemainErrors() = runTest { withContext(Dispatchers.Default) {
         val emptyScript = HttpScript(chatToolCalls("search_feeds", "1" to "{}", "2" to "{}", "3" to "{}"),
-            chatCompletion("""{"kind":"NO_MATCH","text":"","outputs":{"feeds":{"feeds":[]}}}"""), chatSse())
+            chatCompletion("""{"kind":"NO_MATCH","text":"","outputs":{"feeds":{"feeds":[]}}}"""))
         val events = runtime(emptyScript, Feeds(empty = true)).run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         val empty = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as FeedSearchContent
@@ -105,10 +104,6 @@ class FeedSearchRuntimeTest {
             .run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Failed(FeedSearchError.LOCAL_SEARCH), failed.last())
 
-        val deleted = runtime(HttpScript(feedCall(), chatCompletion("done"), selection()), Feeds(removeOnRecheck = true))
-            .run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantRunEvent.Failed(FeedSearchError.RESULTS_CHANGED), deleted.last())
-        assertFalse(deleted.any { it is AssistantRunEvent.ContentReady })
     } }
 
     @Test
@@ -136,9 +131,8 @@ class FeedSearchRuntimeTest {
     fun feedToolAlsoWorksThroughResponsesEndpoint() = runTest { withContext(Dispatchers.Default) {
         val script = HttpScript(
             responsesReply(responsesCall("f", name = "search_feeds")),
-            responsesReply(responsesMessage("done")),
+            responsesReply(responsesMessage("")),
             responsesReply(responsesMessage("""{"kind":"RESULTS","text":"","outputs":{"feeds":{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}}}""")),
-            responsesStream(),
         )
         val runtime = KoogAssistantRuntime(testCapabilities(LocalArticleSearchRepository(RecordingCatalog()),
             LocalFeedSearchRepository(Feeds())), script::client)
@@ -157,13 +151,13 @@ class FeedSearchRuntimeTest {
         """{"kind":"RESULTS","text":"","outputs":{"feeds":{"feeds":[{"feedId":"$id","reason":"Music discussions"}]}}}"""
     )
 
-    private class Feeds(val empty: Boolean = false, val fail: Boolean = false, val removeOnRecheck: Boolean = false) : IFeedRepository {
+    private class Feeds(val empty: Boolean = false, val fail: Boolean = false) : IFeedRepository {
         val queries = mutableListOf<FeedQuery>()
         override suspend fun query(query: FeedQuery): List<FeedRecord> {
             queries += query
             if (fail) error("private database failure")
-            if (empty || removeOnRecheck && query.withinFeedUrls != null) return emptyList()
-            return listOf(FeedRecord(URL, if (query.withinFeedUrls == null) "Music feed" else "Fresh music feed",
+            if (empty) return emptyList()
+            return listOf(FeedRecord(URL, "Music feed",
                 null, "<p>" + "Music description. ".repeat(100) + "</p>", null, query.muted ?: false))
         }
     }

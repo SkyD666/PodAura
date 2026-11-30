@@ -7,6 +7,18 @@ import androidx.paging.PagingConfig
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.podaura.api.model.bean.playlist.MediaFilter
+import com.skyd.podaura.api.model.bean.playlist.MediaFormat
+import com.skyd.podaura.api.model.bean.playlist.MediaPosition
+import com.skyd.podaura.api.model.bean.playlist.Placement
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEdit
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEditOptions
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEditResult
+import com.skyd.podaura.api.model.repository.PlaylistPlayResult
+import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
+import com.skyd.podaura.model.bean.article.ArticleBean
+import com.skyd.podaura.model.bean.article.EnclosureBean
+import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.playlist.MediaUrlWithArticleIdBean
 import com.skyd.podaura.model.bean.playlist.PlaylistBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
@@ -14,30 +26,39 @@ import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.model.bean.playlist.movePlaylistItem
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.instance
+import com.skyd.podaura.model.preference.behavior.playlist.BasePlaylistSortByPreference.Companion.CREATE_TIME
 import com.skyd.podaura.model.preference.player.MpvCacheDirPreference
 import com.skyd.podaura.model.preference.player.MpvConfigDirPreference
 import com.skyd.podaura.model.repository.player.IPlayerRepository
+import com.skyd.podaura.model.repository.playlist.AddToPlaylistRepository
 import com.skyd.podaura.model.repository.playlist.IAddToPlaylistRepository
+import com.skyd.podaura.model.repository.playlist.PlaylistContentsEditor
 import com.skyd.podaura.model.repository.playlist.PlaylistMediaRepository
 import com.skyd.podaura.ui.player.PlayerCommand
 import com.skyd.podaura.ui.player.PlayerEvent
-import com.skyd.podaura.ui.player.followPlaylistChanges
-import com.skyd.podaura.model.preference.behavior.playlist.BasePlaylistSortByPreference.Companion.CREATE_TIME
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.Job
+import com.skyd.podaura.ui.player.AppPlayerController
+import com.skyd.podaura.ui.player.PlaybackStartRequests
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
 import com.skyd.podaura.ui.player.coordinator.PlayerEngineState
 import com.skyd.podaura.ui.player.coordinator.isReady
+import com.skyd.podaura.ui.player.followPlaylistChanges
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -64,6 +85,9 @@ class PlaylistOrderPlaybackTest {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
                 transform(data.value).also { data.value = it }
         }
+        val historyEntered = CompletableDeferred<Unit>()
+        val resumeHistory = CompletableDeferred<Unit>()
+        val blockedSave = AtomicReference<CompletableDeferred<Unit>?>(null)
         val database = AppDatabase.instance(Room.databaseBuilder<AppDatabase>(directory.resolve("test.db").path)
             .setDriver(BundledSQLiteDriver()))
         val repository = PlaylistMediaRepository(database.articleDao(), database.enclosureDao(), database, PagingConfig(20))
@@ -73,8 +97,19 @@ class PlaylistOrderPlaybackTest {
             single<DataStore<Preferences>> { preferences }
             single<IPlayerRepository> { object : IPlayerRepository {
                 override fun requestLastPlayPosition(path: String, fallbackPath: String?) = flowOf(0L)
-                override fun insertPlayHistory(path: String, duration: Long, articleId: String?) = flowOf(Unit)
-                override fun updateLastPlayPosition(path: String, lastPlayPosition: Long, duration: Long, articleId: String?) = flowOf(Unit)
+                override fun insertPlayHistory(path: String, duration: Long, articleId: String?) = flow {
+                    historyEntered.complete(Unit)
+                    resumeHistory.await()
+                    emit(Unit)
+                }
+                override fun updateLastPlayPosition(path: String, lastPlayPosition: Long, duration: Long, articleId: String?) = flow {
+                    val gate = blockedSave.get()
+                    if (gate != null && database.playlistItemDao().getPlaylistMediaIdList("saved-source").isEmpty() && blockedSave.compareAndSet(gate, null)) {
+                        gate.complete(Unit)
+                        awaitCancellation()
+                    }
+                    emit(Unit)
+                }
             } }
             single<IAddToPlaylistRepository> { object : IAddToPlaylistRepository {
                 override fun getCommonPlaylists(medias: List<MediaUrlWithArticleIdBean>) = flowOf(emptyList<String>())
@@ -103,8 +138,7 @@ class PlaylistOrderPlaybackTest {
             }
             val ids = items.map { it.playlistMediaBean.stableUrl }
             for (id in ids) database.playlistItemDao().appendPlaylistMedia("saved-source", id, null, 0)
-            player.onCommand(PlayerCommand.LoadList(items, startPath = items[2].playlistMediaBean.url))
-            await { player.engineState.value.isReady && player.playerState.value.mediaStarted && player.playerState.value.playlist.size == 5 }
+            verifyQueuedStart(player = player, items = items, historyEntered = historyEntered, resumeHistory = resumeHistory)
             player.onCommand(PlayerCommand.Paused(true))
             await { player.playerState.value.paused }
             val path = player.renderPlayer.getPropertyString("path")
@@ -195,10 +229,12 @@ class PlaylistOrderPlaybackTest {
             }
             player.addObserver(loadObserver)
             try {
+                val previousQueue = checkNotNull(player.readQueue()).identity
                 player.onCommand(PlayerCommand.LoadList(oldLoad, startPath = path))
                 withContext(Dispatchers.IO) { withTimeout(10_000) { oldLoadApplied.await() } }
                 await { queue() == fromPage + addedPath }
                 assertEquals(saved(), queue())
+                assertNotEquals(previousQueue, checkNotNull(player.readQueue()).identity)
             } finally {
                 player.removeObserver(loadObserver)
             }
@@ -278,6 +314,15 @@ class PlaylistOrderPlaybackTest {
             database.playlistItemDao().appendPlaylistMedia("saved-source", extraPath, null, 200)
             await { queue().size == randomOrder.size + 1 }
             assertEquals(randomOrder, queue().filterNot { it == extraPath })
+            val editor = PlaylistContentsEditor(
+                database = database, preferences = preferences, members = repository,
+                additions = AddToPlaylistRepository(database.playlistDao(), database.playlistItemDao()),
+            )
+            val bridge = AppPlayerController(editor)
+            val identity = verifyShuffleInsertions(
+                player = player, editor = editor, bridge = bridge, database = database, existing = extraPath,
+                incoming = directory.resolve("incoming.m4a").apply { writeBytes(bytes) }.path, saved = ::saved,
+            )
             repository.setSort("saved-source", CREATE_TIME, false)
             player.onCommand(PlayerCommand.Shuffle(false))
             val unshuffled = saved()
@@ -319,7 +364,19 @@ class PlaylistOrderPlaybackTest {
             player.onCommand(PlayerCommand.LoadList(temporary.drop(1), startPath = path))
             await { player.playerState.value.queueId != temporaryQueueId }
             assertEquals("", player.playerState.value.playlistId)
-
+            val active = checkNotNull(bridge.currentQueue())
+            val remove = PlaylistEdit.Remove(active.media.map { it.url }, MediaFilter())
+            assertEquals(PlaylistEditResult.Changed, bridge.editQueue(
+                queue = identity, edit = remove, editOptions = PlaylistEditOptions(),
+            ))
+            assertIs<PlaylistEditResult.Applied>(bridge.editQueue(
+                queue = checkNotNull(active.queue), edit = remove, editOptions = PlaylistEditOptions(),
+            ))
+            await { player.playerState.value.playlist.isEmpty() }
+            assertEquals(listOf(addedPath), saved())
+            assertEquals(null, bridge.currentQueue())
+            verifyRepeatedQueue(player = player, bridge = bridge, temporary = temporary)
+            verifyCommittedRemovalOnClose(player = player, bridge = bridge, path = addedPath, blockedSave = blockedSave)
         } finally {
             coordinator?.onCommand(PlayerCommand.Destroy)
             coordinator?.awaitDestroyed()
@@ -330,6 +387,141 @@ class PlaylistOrderPlaybackTest {
             database.close()
             directory.deleteRecursively()
         }
+    }
+
+    private suspend fun verifyQueuedStart(
+        player: PlayerCoordinator, items: List<PlaylistMediaWithArticleBean>,
+        historyEntered: CompletableDeferred<Unit>, resumeHistory: CompletableDeferred<Unit>,
+    ) {
+        val path = items[2].playlistMediaBean.url
+        val first = CompletableDeferred<PlaylistPlayResult?>()
+        val second = CompletableDeferred<PlaylistPlayResult?>()
+        PlaybackStartRequests.observeStart(request = "verified-start", receipt = first)
+        try {
+            player.onCommand(PlayerCommand.LoadList(playlist = items, startPath = path, requestId = "verified-start"))
+            // Native playback is advancing while the actor is still awaiting the FILE_LOADED history write.
+            await { historyEntered.isCompleted && player.renderPlayer.getPropertyString("path") == path &&
+                    player.renderPlayer.getPropertyDouble("time-pos") > 0.05 }
+            PlaybackStartRequests.observeStart(request = "later", receipt = second)
+            resumeHistory.complete(Unit)
+            await { first.isCompleted && player.engineState.value.isReady && player.playerState.value.playlist.size == items.size }
+            assertEquals(PlaylistPlayResult.STARTED, first.await())
+            assertTrue(!second.isCompleted)
+        } finally {
+            resumeHistory.complete(Unit)
+            PlaybackStartRequests.finishWaiting(request = "later", result = null)
+        }
+    }
+
+    private suspend fun verifyShuffleInsertions(
+        player: PlayerCoordinator, editor: PlaylistContentsEditor, bridge: AppPlayerController, database: AppDatabase,
+        existing: String, incoming: String, saved: suspend () -> List<String>,
+    ): QueueIdentity {
+        val path = player.renderPlayer.getPropertyString("path")
+        fun queue() = player.playerState.value.playlist.map { it.playlistMediaBean.stableUrl }
+        val snapshot = checkNotNull(bridge.currentQueue())
+        val current = checkNotNull(snapshot.currentUrl)
+        val beforeInsert = snapshot.media.map { it.url }
+        val beforeSave = saved()
+        val beforePosition = player.renderPlayer.getPropertyDouble("time-pos")
+        assertIs<PlaylistEditResult.Applied>(bridge.editQueue(
+            queue = checkNotNull(snapshot.queue),
+            edit = PlaylistEdit.Move(
+                urls = listOf(existing),
+                position = MediaPosition(placement = Placement.NEXT, relativeToMediaUrl = current),
+            ),
+            editOptions = PlaylistEditOptions(expectedName = "Source", expectedShuffleEnabled = true),
+        ))
+        fun expectedNext(order: List<String>) = (order - existing).toMutableList().apply {
+            add(indexOf(current) + 1, existing)
+        }
+        assertEquals(expectedNext(beforeInsert), queue())
+        assertEquals(expectedNext(beforeSave), saved())
+        assertEquals(path, player.renderPlayer.getPropertyString("path"))
+        assertEquals(beforePosition, player.renderPlayer.getPropertyDouble("time-pos"), 0.02)
+        assertTrue(player.playerState.value.paused)
+        val feed = "https://example.test/queue"
+        database.feedDao().setFeed(FeedBean(url = feed))
+        database.articleDao().innerUpsertArticle(ArticleBean(articleId = "incoming", feedUrl = feed, title = "Incoming"))
+        database.enclosureDao().innerUpdateEnclosure(EnclosureBean(
+            articleId = "incoming", url = incoming, length = 1810L, type = "audio/mp4",
+        ))
+        val episodes = editor.findEpisodeMedia(listOf("incoming"), MediaFormat.AUDIO)
+        val randomBefore = queue()
+        val sourceBefore = saved()
+        val nextPosition = MediaPosition(placement = Placement.NEXT, relativeToMediaUrl = current)
+        assertIs<PlaylistEditResult.Applied>(bridge.editQueue(
+            queue = checkNotNull(snapshot.queue),
+            edit = PlaylistEdit.Add(episodes = episodes, position = nextPosition),
+            editOptions = PlaylistEditOptions(expectedShuffleEnabled = true),
+        ))
+        fun inserted(order: List<String>) = order.toMutableList().apply { add(indexOf(current) + 1, incoming) }
+        await { queue() == inserted(randomBefore) }
+        assertEquals(inserted(sourceBefore), saved())
+        assertEquals(path, player.renderPlayer.getPropertyString("path"))
+        assertEquals(beforePosition, player.renderPlayer.getPropertyDouble("time-pos"), 0.02)
+        assertTrue(player.playerState.value.paused)
+        return checkNotNull(snapshot.queue)
+    }
+
+    private suspend fun verifyCommittedRemovalOnClose(
+        player: PlayerCoordinator, bridge: AppPlayerController, path: String, blockedSave: AtomicReference<CompletableDeferred<Unit>?>,
+    ) = coroutineScope {
+        val row = PlaylistMediaWithArticleBean.fromUrl(playlistId = "saved-source", url = path, orderPosition = 0.0)
+        val started = CompletableDeferred<PlaylistPlayResult?>()
+        PlaybackStartRequests.observeStart(request = "remove-current", receipt = started)
+        player.onCommand(PlayerCommand.LoadList(playlist = listOf(row), startPath = path, requestId = "remove-current"))
+        await { started.isCompleted && player.playerState.value.playlistId == "saved-source" }
+        assertEquals(PlaylistPlayResult.STARTED, started.await())
+        val current = checkNotNull(bridge.currentQueue()?.queue)
+        val gate = CompletableDeferred<Unit>()
+        blockedSave.set(gate)
+        val removal = async(Dispatchers.IO) {
+            bridge.editQueue(queue = current, edit = PlaylistEdit.Remove(listOf(path)), editOptions = PlaylistEditOptions())
+        }
+        try {
+            await { gate.isCompleted }
+        } finally {
+            player.onCommand(PlayerCommand.Destroy)
+        }
+        assertEquals(listOf(path), assertIs<PlaylistEditResult.SourceApplied>(removal.await()).changes.removed)
+    }
+
+    private suspend fun verifyRepeatedQueue(
+        player: PlayerCoordinator, bridge: AppPlayerController, temporary: List<PlaylistMediaWithArticleBean>,
+    ) {
+        val urls = temporary.map { it.playlistMediaBean.url }
+        val first = temporary[0].copy(playlistMediaBean = temporary[0].playlistMediaBean.copy(articleId = "first").apply { title = "First" })
+        val second = temporary[0].copy(playlistMediaBean = temporary[0].playlistMediaBean.copy(articleId = "second").apply { title = "Second" })
+        val repeated = listOf(first, second, temporary[1])
+        player.onCommand(PlayerCommand.LoadList(playlist = repeated, startPath = urls[0], requestId = "repeated"))
+        await { player.renderPlayer.getPropertyInt("playlist-count") == 3 && player.playerState.value.playlist.isNotEmpty() }
+        val repeatedQueue = checkNotNull(bridge.currentQueue())
+        val repeatedIdentity = checkNotNull(repeatedQueue.queue)
+        assertEquals(listOf(urls[0], urls[0], urls[1]), repeatedQueue.media.map { it.url })
+        assertEquals(listOf("first", "second"), repeatedQueue.media.take(2).map { it.articleId })
+        assertEquals(listOf("First", "Second"), repeatedQueue.media.take(2).map { it.title })
+        assertEquals(PlaylistEditResult.AmbiguousQueue, bridge.editQueue(
+            queue = repeatedIdentity, edit = PlaylistEdit.Remove(listOf(urls[0])), editOptions = PlaylistEditOptions(),
+        ))
+        // The confirmation saw A and B. Another copy of A now makes that confirmation stale.
+        val staleClear = PlaylistEdit.Remove(urls = listOf(urls[0], urls[1]), filter = MediaFilter())
+        assertEquals(PlaylistEditResult.Changed, bridge.editQueue(
+            queue = repeatedIdentity, edit = staleClear, editOptions = PlaylistEditOptions(),
+        ))
+        assertEquals(repeatedQueue.media.map { it.url }, bridge.currentQueue()!!.media.map { it.url })
+        player.onCommand(PlayerCommand.LoadList(playlist = repeated.reversed(), startPath = urls[1], requestId = "replaced"))
+        await { player.playerState.value.queueId != repeatedIdentity.id }
+        val clear = PlaylistEdit.Remove(urls = repeatedQueue.media.map { it.url }, filter = MediaFilter())
+        assertEquals(PlaylistEditResult.Changed, bridge.editQueue(
+            queue = repeatedIdentity, edit = clear, editOptions = PlaylistEditOptions(),
+        ))
+        val cleared = bridge.editQueue(
+            queue = checkNotNull(bridge.currentQueue()!!.queue),
+            edit = clear,
+            editOptions = PlaylistEditOptions(),
+        )
+        assertEquals(3, assertIs<PlaylistEditResult.Applied>(cleared).changes.removed.size)
     }
 
     private suspend fun await(condition: () -> Boolean) = withContext(Dispatchers.IO) {

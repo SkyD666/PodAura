@@ -20,7 +20,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,11 +33,45 @@ import kotlin.test.assertTrue
 /** A third capability with scalar output proves the host is not tied to either search domain. */
 class CapabilityExtensionTest {
     @Test
+    fun anActionWithoutAnIdRunsAndCanBeDescribedAfterATruncatedReply() = runTest {
+        withContext(Dispatchers.Default) {
+            var writes = 0
+            val action = object : Tool<VolumeSelection, VolumeSelection>(
+                argsType = typeToken<VolumeSelection>(),
+                resultType = typeToken<VolumeSelection>(),
+                name = "apply_volume",
+                description = "Set the volume.",
+            ), AppActionTool {
+                override suspend fun execute(args: VolumeSelection): VolumeSelection {
+                    writes++
+                    return args
+                }
+            }
+            val capability = object : KoogCapability by VolumeProposalCapability() {
+                override val tools = listOf(action)
+            }
+            val args = """{"level":40}"""
+            val truncated = chatCompletion("unfinished").body.replace("\"finish_reason\":\"stop\"", "\"finish_reason\":\"length\"")
+            val script = HttpScript(
+                chatToolCalls("apply_volume", "" to args),
+                chatToolCalls("apply_volume", "valid" to args),
+                HttpReply(truncated),
+                chatCompletion("Done"),
+            )
+            val runtime = KoogAssistantRuntime(capabilities = { listOf(capability) }, httpClient = script::client)
+            val events = runtime.run(request = AssistantTurnRequest("Set the volume"), connection = testConnection()).toList()
+            assertEquals(2, writes)
+            assertTrue("apply_volume" in script.requests.last().toString())
+            assertEquals(AssistantRunEvent.Completed, events.last())
+        }
+    }
+
+    @Test
     fun addingAnActionProposalNeedsNoSearchFieldsOrRuntimeBranches() = runTest { withContext(Dispatchers.Default) {
         val capability = VolumeProposalCapability()
         val script = HttpScript(
-            chatToolCalls("prepare_volume", "v" to "{\"level\":40}"), chatCompletion("Prepared"),
-            chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"volume":{"level":40}}}"""), chatSse(),
+            chatToolCalls("prepare_volume", "v" to "{\"level\":40}"), chatCompletion(""),
+            chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"volume":{"level":40}}}"""),
         )
         val runtime = KoogAssistantRuntime({ listOf(capability) }, script::client)
         val events = runtime.run(AssistantTurnRequest("Set volume to 40"), com.skyd.podaura.nano.runtime.testConnection()).toList()
@@ -50,7 +83,7 @@ class CapabilityExtensionTest {
         assertTrue(script.requests[2].toString().contains("level"))
         assertFalse(script.requests.toString().contains("search_articles"))
         assertFalse(script.requests.toString().contains("search_feeds"))
-        assertTrue(script.requests.last().toString().contains("AWAITING_CONFIRMATION"))
+        assertEquals(3, script.requests.size)
         val tool = script.requests.first().getValue("tools").jsonArray.single().jsonObject
         assertEquals("prepare_volume", tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content)
     } }
@@ -84,7 +117,6 @@ class CapabilityExtensionTest {
         override val instructions = "Prepare the requested volume; do not change playback."
         override val selectionInstructions = "Return the prepared level. This is a proposal, not an executed operation."
         override val selectionSchema = JsonStructure.create<VolumeSelection>().schema.schema
-        override val failure = null
         override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? {
             val args = runCatching { nanoJson.decodeFromString<VolumeSelection>(call.args) }.getOrNull()
             return if (args != null && args.level in 0..100) null else
@@ -92,12 +124,10 @@ class CapabilityExtensionTest {
         }
         override fun snapshot(textLimit: Int) = buildJsonObject { prepared?.let { put("preparedLevel", it) } }
         override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) = null
-        override suspend fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
+        override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
             val result = nanoJson.decodeFromJsonElement<VolumeSelection>(output)
             if (kind != AssistantAnswerKind.RESULTS || result.level != prepared) throw AssistantException(AssistantError.INVALID_OUTPUT)
-            return CapabilityResult(VolumeProposal(ConfirmVolume(result.level)), buildJsonObject {
-                put("status", "AWAITING_CONFIRMATION"); put("level", result.level)
-            }, itemCount = 1)
+            return CapabilityResult(content = VolumeProposal(ConfirmVolume(result.level)), itemCount = 1)
         }
     }
 

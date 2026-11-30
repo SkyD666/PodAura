@@ -8,8 +8,8 @@ import com.skyd.podaura.ext.startWith
 import com.skyd.podaura.model.playlist.PlaylistController
 import com.skyd.podaura.model.playlist.PlaylistPlayback
 import com.skyd.podaura.model.repository.playlist.IAddToPlaylistRepository
-import com.skyd.podaura.model.repository.playlist.IPlaylistRepository
 import com.skyd.podaura.model.repository.playlist.PlaylistMediaRepository
+import com.skyd.podaura.model.repository.playlist.PlaylistRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.scan
 
 class PlaylistMediaListViewModel(
-    private val playlistRepo: IPlaylistRepository,
+    private val playlistRepo: PlaylistRepository,
     private val playlistMediaRepo: PlaylistMediaRepository,
     private val addToPlaylist: IAddToPlaylistRepository,
     private val playlistOrder: PlaylistController,

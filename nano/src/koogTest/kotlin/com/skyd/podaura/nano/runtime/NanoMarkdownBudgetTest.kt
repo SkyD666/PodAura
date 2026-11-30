@@ -17,7 +17,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class NanoMarkdownBudgetTest {
@@ -33,13 +32,7 @@ class NanoMarkdownBudgetTest {
         assertTrue(nanoJson.encodeToString(snapshot).contains("h".repeat(800)))
         assertEquals(800, articleSearchHistory(history).single().reply.length)
         assertEquals(AssistantLimits.OUTPUT_TOKENS, snapshot.params.maxTokens)
-        val reply = prompts.reply(ValidatedAssistantReply(
-            kind = AssistantAnswerKind.CLARIFICATION,
-            text = "question",
-            results = emptyMap(),
-        ))
-        assertEquals(16_384, reply.params.maxTokens)
-        assertTrue(nanoJson.encodeToString(reply).contains("8000 characters including Markdown markers"))
+        assertTrue(nanoJson.encodeToString(snapshot).contains("8000 characters including Markdown markers"))
     }
 
     @Test
@@ -52,17 +45,22 @@ class NanoMarkdownBudgetTest {
     }
 
     @Test
-    fun directExplanationCannotPublishResultsOrInvalidText() {
+    fun textAndExplicitAppOutputsUseTheirOwnFormats() = runTest {
+        for (raw in listOf("[]", """{"text":"keep","kind":"note"}""", """{"outputs":1}""", "  {example", "[title](url)")) {
+            val reply = modelReply(raw = raw, active = emptyList())
+            assertEquals(raw, reply.text)
+            assertTrue(reply.results.isEmpty())
+        }
         val valid = AssistantOutput(kind = AssistantAnswerKind.UNSUPPORTED, text = "x".repeat(AssistantLimits.REPLY_CHARS))
-        assertEquals(valid.text, parseDirectExplanation(nanoJson.encodeToString(valid))?.text)
+        assertEquals(valid.text, modelReply(nanoJson.encodeToString(valid), emptyList()).text)
+        assertEquals(valid.text, modelReply(nanoJson.encodeToString(valid.copy(kind = AssistantAnswerKind.RESULTS)), emptyList()).text)
         for (invalid in listOf(
             valid.copy(text = " "),
             valid.copy(text = valid.text + "x"),
-            valid.copy(kind = AssistantAnswerKind.RESULTS),
             valid.copy(kind = AssistantAnswerKind.NO_MATCH),
             valid.copy(outputs = mapOf("articles" to JsonObject(emptyMap()))),
         )) {
-            assertNull(parseDirectExplanation(nanoJson.encodeToString(invalid)))
+            assertFailsWith<AssistantException> { modelReply(nanoJson.encodeToString(invalid), emptyList()) }
         }
     }
 
@@ -80,11 +78,7 @@ class NanoMarkdownBudgetTest {
                     val executor = BudgetedExecutor(transport.executor)
                     executor.execute(prompt = prompts.snapshot(final = true), model = transport.model, tools = emptyList())
                     collectReply(executor.executeStreaming(
-                        prompt = prompts.reply(ValidatedAssistantReply(
-                            kind = AssistantAnswerKind.CLARIFICATION,
-                            text = "question",
-                            results = emptyMap(),
-                        )),
+                        prompt = prompts.snapshot(final = true),
                         model = transport.model,
                         tools = emptyList(),
                     )) {}
@@ -105,4 +99,37 @@ class NanoMarkdownBudgetTest {
             }
         }
     }
+    @Test
+    fun incompleteStreamsAreRejected() = runTest { withContext(Dispatchers.Default) {
+        val chat = chatSse()
+        val cases = listOf(
+            testConnection() to listOf(
+                chatSse(finishReason = null),
+                chat.copy(body = chat.body.removeSuffix("data: [DONE]\n\n")),
+                chat.copy(body = chat.body + "data: [DONE]\n\n"),
+            ),
+            astra() to listOf(
+                responsesStream(terminal = false),
+                responsesStream(duplicate = true),
+                responsesStream(terminalType = "response.failed"),
+                responsesStream(terminalType = "response.incomplete"),
+                responsesStream(status = "incomplete"),
+                responsesStream(finalText = "Different final text."),
+                HttpReply(responsesStream().body + "data: [DONE]\n\n", sse = true),
+            ),
+        )
+        val prompt = AssistantPrompts(request = AssistantTurnRequest("What happened?"), capabilities = emptyList()).snapshot(final = true)
+        for ((connection, replies) in cases) {
+            for (reply in replies) {
+                NanoTransport(connection = connection, baseClient = HttpScript(reply).client()).use { transport ->
+                    val executor = BudgetedExecutor(transport.executor)
+                    val failure = assertFailsWith<AssistantException> {
+                        collectReply(executor.executeStreaming(prompt = prompt, model = transport.model, tools = emptyList())) {}
+                    }
+                    assertEquals(AssistantError.STREAM_INTERRUPTED, failure.error)
+                }
+            }
+        }
+    } }
+
 }

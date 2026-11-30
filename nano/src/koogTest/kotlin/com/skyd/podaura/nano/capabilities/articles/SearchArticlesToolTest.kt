@@ -54,8 +54,8 @@ class SearchArticlesToolTest {
             first.copy(withinArticleIds = listOf("unknown")), first.copy(publishedFrom = "2026-02-30"),
         ).forEach { assertFailsWith<IllegalArgumentException> { tool.resolve(it) } }
         val second = first.copy(keywords = listOf("Multiplatform"), withinArticleIds = listOf("a"))
-        tool.execute(second)
-        assertEquals(catalog.queries.last().copy(limit = ArticleSearchLimits.SEARCH_RESULTS), tool.evidence.getValue("a").query)
+        val page = checkNotNull(tool.execute(second).page)
+        assertEquals(page.items.first(), tool.evidence.getValue("a"))
         assertEquals("Multiplatform", tool.records.last().query.keywords.single())
         assertEquals(listOf("a"), tool.records.last().resultIds)
         assertEquals(scope, catalog.scope)
@@ -97,7 +97,7 @@ class SearchArticlesToolTest {
         val first = tool.execute(ArticleSearchQuery(keywords = listOf("Beyond"))).page!!
         assertEquals((1..20).map { "a$it" }, first.items.map { it.articleId })
         assertTrue(first.hasMore)
-        assertEquals("Beyond retrospective", tool.evidence.getValue("a18").hit.title)
+        assertEquals("Beyond retrospective", tool.evidence.getValue("a18").title)
         val next = tool.execute(
             ArticleSearchQuery(
                 keywords = listOf("Beyond"),
@@ -117,7 +117,7 @@ internal class RecordingCatalog : IArticleRepository {
     override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery): List<ArticleRecord> {
         this.scope = scope
         queries += query
-        // Simulate metadata changing after the first read; final cards must use current data.
+        // Subsequent tool reads can observe changed metadata.
         val firstRead = queries.size == 1
         return listOf(ArticleRecord("a", title = if (firstRead) "Local title" else "Fresh local title",
             sourceTitle = "Local catalog", dateMillis = if (firstRead) 0L else 1_700_000_000_000L,

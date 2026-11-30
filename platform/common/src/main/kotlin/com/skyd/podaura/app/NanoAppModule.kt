@@ -11,7 +11,12 @@ import org.jetbrains.compose.resources.getString
 import org.koin.dsl.module
 
 /** Application wiring only: shared owns navigation; Nano owns the page content. */
-internal val builtInNanoPlugins = listOf(articleSearchPlugin, feedSearchPlugin, downloadPlugin)
+internal val builtInNanoPlugins = listOf(
+    articleSearchPlugin,
+    feedSearchPlugin,
+    downloadPlugin,
+    playlistPlugin,
+)
 
 val nanoAppModule = nanoAppModule(builtInNanoPlugins)
 

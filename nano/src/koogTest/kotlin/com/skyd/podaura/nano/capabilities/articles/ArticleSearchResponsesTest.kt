@@ -25,7 +25,6 @@ import com.skyd.podaura.nano.runtime.responsesMessage as message
 import com.skyd.podaura.nano.runtime.responsesObject as responseObject
 import com.skyd.podaura.nano.runtime.responsesReasoning as reasoning
 import com.skyd.podaura.nano.runtime.responsesReply as response
-import com.skyd.podaura.nano.runtime.responsesStream as stream
 import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.AssistantConnection
 import io.ktor.client.HttpClient
@@ -55,18 +54,17 @@ import kotlinx.serialization.json.put
 
 class ArticleSearchResponsesTest {
     @Test
-    fun identityQuestionsCarryNanoIdentityInDirectAndFallbackRequests() = runTest {
+    fun identityQuestionsAcceptBothPlainAndStructuredAnswers() = runTest {
         withContext(Dispatchers.Default) {
             val introduction = "我是 Nano，PodAura 的播客助手。"
             val reply = response(message("""{"kind":"UNSUPPORTED","text":"$introduction","outputs":{}}"""))
-            val plainReply = response(message("I am the underlying model."))
-            for (initialReplies in listOf(emptyList(), listOf(plainReply))) {
-                val script = HttpScript(*(initialReplies + reply).toTypedArray())
+            for (answer in listOf(response(message(introduction)), reply)) {
+                val script = HttpScript(answer)
                 val catalog = RecordingCatalog()
                 val events = script.assistant(catalog)
                     .run(request = AssistantTurnRequest("你是谁？"), connection = astra()).toList()
 
-                assertEquals(initialReplies.size + 1, script.requests.size)
+                assertEquals(1, script.requests.size)
                 assertTrue(catalog.queries.isEmpty())
                 for (request in script.requests) {
                     assertTrue("You are Nano," in request.developerInstructions())
@@ -95,7 +93,7 @@ class ArticleSearchResponsesTest {
     fun aClarificationAfterSearchingUsesTheCheckedTextWithoutAnotherRequest() = runTest {
         withContext(Dispatchers.Default) {
             val clarification = """{"kind":"CLARIFICATION","text":"Which subscription?","outputs":{}}"""
-            val script = HttpScript(response(call("s1")), response(message("Finished searching.")), response(message(clarification)))
+            val script = HttpScript(response(call("s1")), response(message("")), response(message(clarification)))
             val events = script.assistant(RecordingCatalog())
                 .run(request = AssistantTurnRequest("Find articles"), connection = astra()).toList()
             assertEquals(3, script.requests.size)
@@ -128,7 +126,7 @@ class ArticleSearchResponsesTest {
                 }
             )
             val calls = batches.keys.map { batch -> call(id = "s$batch", arguments = """{"keywords":["$batch"]}""") }
-            val script = HttpScript(response(*calls.toTypedArray()), selection(id = "new-1-0"), stream())
+            val script = HttpScript(response(*calls.toTypedArray()), selection(id = "new-1-0"))
             val runtime = KoogAssistantRuntime(
                 capabilities = testCapabilities(articles = source, feeds = emptyFeedSource()),
                 httpClient = script::client,
@@ -142,7 +140,7 @@ class ArticleSearchResponsesTest {
             ).toList()
 
             assertEquals(AssistantRunEvent.Completed, events.last(), "requests: ${script.paths}")
-            assertEquals(3, script.requests.size)
+            assertEquals(2, script.requests.size)
 
             fun articleSnapshot(request: JsonObject): JsonObject {
                 val snapshot = request.getValue("input").jsonArray
@@ -162,12 +160,12 @@ class ArticleSearchResponsesTest {
     }
 
     @Test
-    fun officialAstraPreservesToolExchangeAndPhaseWhileStreamingOnlyReplyText() =
-        verifyToolExchangeAndStreaming(astra())
+    fun officialAstraPreservesToolExchangeAndFinalCardText() =
+        verifyToolExchangeAndCard(astra())
 
     @Test
-    fun officialTerraPreservesToolExchangeAndPhaseWhileStreamingOnlyReplyText() =
-        verifyToolExchangeAndStreaming(
+    fun officialTerraPreservesToolExchangeAndFinalCardText() =
+        verifyToolExchangeAndCard(
             AssistantConnection(
                 baseUrl = "https://api.openai.com/v1/",
                 modelId = "gpt-6.1-terra",
@@ -176,18 +174,18 @@ class ArticleSearchResponsesTest {
             )
         )
 
-    private fun verifyToolExchangeAndStreaming(connection: AssistantConnection) = runTest {
+    private fun verifyToolExchangeAndCard(connection: AssistantConnection) = runTest {
         withContext(Dispatchers.Default) {
             val explanation = """{"kind":"CLARIFICATION","text":"Which topic?","outputs":{}}"""
             val original = listOf(reasoning(), message(text = explanation, phase = "commentary"), call("s1"))
-            val misleading = "Search is closed; the candidates have not been verified."
-            val script = HttpScript(response(*original.toTypedArray()), response(message("Search finished.")),
-                selection(text = misleading), stream())
+            val finalText = "Found one."
+            val script = HttpScript(response(*original.toTypedArray()), response(message("")),
+                selection(text = finalText))
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog = catalog)
                 .run(AssistantTurnRequest("Find articles"), connection).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
-            assertEquals(4, script.requests.size)
+            assertEquals(3, script.requests.size)
             assertTrue(script.paths.all { it == "/v1/responses" })
             script.requests.forEach {
                 assertEquals(JsonPrimitive(connection.modelId), it["model"])
@@ -209,15 +207,9 @@ class ArticleSearchResponsesTest {
             assertTrue(instructions.contains("Select and rank local articles already retrieved"))
             assertFalse(instructions.contains("Use search_articles"))
             assertFalse(selectionInput.toString().contains("Search is closed"))
-            val replyInput = script.requests.last().getValue("input").jsonArray.last().jsonObject
-                .getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
-                .let { nanoJson.parseToJsonElement(it).jsonObject }
-            assertEquals(JsonPrimitive(1), replyInput.getValue("outputs").jsonObject.getValue("articles").jsonObject["successfulSearches"])
-            assertFalse(script.requests.last().toString().contains(misleading))
             assertFalse(events.toString().contains(ENCRYPTED) || events.toString().contains("hidden reasoning"))
-            assertFalse(events.toString().contains(misleading))
             assertEquals("Found one.", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().joinToString("") { it.text })
-            assertEquals(2, catalog.queries.size) // Search plus final recheck.
+            assertEquals(1, catalog.queries.size)
         }
     }
 
@@ -225,12 +217,12 @@ class ArticleSearchResponsesTest {
     fun rawMalformedArgumentsConsumeTheSameToolBudgetBeforeParsing() = runTest {
         withContext(Dispatchers.Default) {
             val script = HttpScript(response(call("bad", "not JSON"), call("good"), call("third"), call("excess")),
-                selection(), stream())
+                selection())
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
-            assertEquals(3, catalog.queries.size) // Two searches plus final recheck.
-            assertEquals(3, script.requests.size)
+            assertEquals(2, catalog.queries.size)
+            assertEquals(2, script.requests.size)
         }
     }
 
@@ -252,29 +244,6 @@ class ArticleSearchResponsesTest {
                 assertTrue(catalog.queries.isEmpty())
                 assertEquals(1, script.requests.size)
                 assertFalse(events.toString().contains(TEST_KEY))
-            }
-        }
-    }
-
-    @Test
-    fun missingDuplicateFailedOrMismatchedStreamCompletionPreservesCardsButFails() = runTest {
-        withContext(Dispatchers.Default) {
-            val invalidStreams = listOf(
-                stream(terminal = false),
-                stream(duplicate = true),
-                stream(terminalType = "response.failed"),
-                stream(terminalType = "response.incomplete"),
-                stream(status = "incomplete"),
-                stream(finalText = "Different final text."),
-                HttpReply(stream().body + "data: [DONE]\n\n", sse = true),
-            )
-            invalidStreams.forEach { sse ->
-                val script = HttpScript(response(call("1")), response(message("Search finished.")), selection(), sse)
-                val events = script.assistant(RecordingCatalog()).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
-                assertTrue(events.any { it is AssistantRunEvent.ContentReady })
-                assertFalse(events.contains(AssistantRunEvent.Completed))
-                assertEquals(AssistantError.STREAM_INTERRUPTED, (events.last() as AssistantRunEvent.Failed).error)
-                assertEquals(4, script.requests.size)
             }
         }
     }
@@ -322,7 +291,7 @@ private fun JsonObject.developerInstructions(): String = getValue("input").jsonA
 
 private fun call(id: String, arguments: String = "{}") = responsesCall(id, arguments, "search_articles")
 
-private fun selection(id: String = "a", text: String = "Found a matching local article.") = response(message(buildJsonObject {
+private fun selection(id: String = "a", text: String = "") = response(message(buildJsonObject {
     put("kind", "RESULTS"); put("text", text)
     put("outputs", buildJsonObject { put("articles", buildJsonObject {
         put("articles", buildJsonArray { add(buildJsonObject { put("articleId", id); put("reason", "Matches the request.") }) })

@@ -31,5 +31,4 @@ data class AssistantSessionState(
 ) {
     val isRunning: Boolean get() = lastStatus == AssistantTurnStatus.RUNNING
     val retained: Boolean get() = draft.isNotEmpty() || lastTurnId > 0 || turns.isNotEmpty()
-
 }

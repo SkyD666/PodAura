@@ -63,8 +63,8 @@ class PlayerRepository(
     }
 
     override fun requestLastPlayPosition(path: String, fallbackPath: String?): Flow<Long> = flow {
-        val history = mediaPlayHistoryDao.getMediaPlayHistory(path)
-            ?: fallbackPath?.let { mediaPlayHistoryDao.getMediaPlayHistory(it) }
+        val history = mediaPlayHistoryDao.histories(listOfNotNull(path, fallbackPath))
+            .associateBy { it.path }.playHistory(path, fallbackPath)
         emit(history?.lastPlayPosition ?: 0L)
     }.flowOn(Dispatchers.IO)
 

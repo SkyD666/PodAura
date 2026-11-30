@@ -2,7 +2,6 @@ package com.skyd.podaura.nano.capabilities.articles.model.bean
 
 import com.fleeksoft.ksoup.Ksoup
 import com.skyd.podaura.api.model.bean.KeywordMatch
-import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantFailure
@@ -40,27 +39,13 @@ data class AssistantArticle(
     val snippet: String,
 )
 
-/** An article ID picked by the model, with its reason. The app still needs to check it. */
+/** An article ID picked by the model with an optional reason. */
 @Serializable
-data class ArticleRecommendation(val articleId: String, val reason: String)
+data class ArticleRecommendation(val articleId: String, val reason: String = "")
 
-/** The model's answer before the app checks the chosen IDs and search filters. */
-@Serializable
-data class AssistantAnswer(
-    val kind: AssistantAnswerKind,
-    val text: String,
-    val articles: List<ArticleRecommendation> = emptyList(),
-)
-
-/** Fresh local article details paired with the model's recommendation reason. */
+/** Article details returned by the search tool paired with the model's recommendation reason. */
 @Serializable
 data class RecommendedArticle(val article: AssistantArticle, val reason: String)
-
-/** A found article and the query that found it, kept for the final checks. */
-data class SearchEvidence(
-    val hit: AssistantArticle,
-    val query: ArticleQuery,
-)
 
 /** The answer after local checks. Recommendation reasons are not fact-checked. */
 data class ValidatedAssistantAnswer(

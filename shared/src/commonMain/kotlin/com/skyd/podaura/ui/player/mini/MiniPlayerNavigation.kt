@@ -17,16 +17,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.EntryProviderScope
-import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.NavMetadataKey
 import androidx.navigation3.runtime.get
 import androidx.navigation3.runtime.metadata
-import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import com.skyd.podaura.ui.component.PodAuraNavDisplay
 import com.skyd.podaura.ui.player.LocalPlayerSession
 import com.skyd.podaura.ui.player.PlayerSession
 
@@ -50,25 +46,7 @@ internal inline fun <reified K : NavKey> EntryProviderScope<NavKey>.miniPlayerEn
 }
 
 @Composable
-internal fun MiniPlayerNavDisplay(
-    backStack: MutableList<NavKey>,
-    modifier: Modifier = Modifier,
-    entryProvider: (key: NavKey) -> NavEntry<NavKey>,
-) {
-    PodAuraNavDisplay(
-        backStack = backStack,
-        modifier = modifier,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-            rememberMiniPlayerNavEntryDecorator(),
-        ),
-        entryProvider = entryProvider,
-    )
-}
-
-@Composable
-private fun rememberMiniPlayerNavEntryDecorator(): NavEntryDecorator<NavKey> {
+internal fun rememberMiniPlayerNavEntryDecorator(): NavEntryDecorator<NavKey> {
     val playerSession = rememberUpdatedState(LocalPlayerSession.current)
     return remember {
         NavEntryDecorator { entry ->

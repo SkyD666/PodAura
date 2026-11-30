@@ -60,6 +60,9 @@ interface MediaPlayHistoryDao {
     @Query("SELECT * FROM $MEDIA_PLAY_HISTORY_TABLE_NAME WHERE ${MediaPlayHistoryBean.PATH_COLUMN} = :path")
     suspend fun getMediaPlayHistory(path: String): MediaPlayHistoryBean?
 
+    @Query("SELECT * FROM $MEDIA_PLAY_HISTORY_TABLE_NAME WHERE ${MediaPlayHistoryBean.PATH_COLUMN} IN (:paths)")
+    suspend fun histories(paths: List<String>): List<MediaPlayHistoryBean>
+
     @Transaction
     @Query("SELECT * FROM $MEDIA_PLAY_HISTORY_TABLE_NAME ORDER BY ${MediaPlayHistoryBean.LAST_TIME_COLUMN} DESC")
     fun getMediaPlayHistoryList(): PagingSource<Int, MediaPlayHistoryWithArticle>

@@ -1,5 +1,7 @@
 package com.skyd.podaura.nano.model.db
 
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
 import com.skyd.podaura.nano.capabilities.articles.model.bean.*
@@ -243,6 +245,7 @@ class RoomConversationStoreTest {
             directory.deleteRecursively()
         }
     }
+
     @Test
     fun newerAndDamagedDatabasesAreNotReplaced() = runBlocking {
         val directory = Files.createTempDirectory("nano-room-version").toFile()
@@ -253,16 +256,16 @@ class RoomConversationStoreTest {
             val meta = AssistantSessionState(draft = "preserve")
             store.commit(metadata = meta)
             store.close()
-            val driver = androidx.sqlite.driver.bundled.BundledSQLiteDriver()
-            driver.open(path).use { connection ->
-                connection.prepare("PRAGMA user_version = 99").use { it.step() }
-            }
-            val failure = assertFailsWith<ConversationStorageException> { store.open() }
-            assertEquals(ConversationStorageState.NEWER_VERSION, failure.state)
-            driver.open(path).use { connection ->
-                connection.prepare("PRAGMA user_version").use {
-                    assertTrue(it.step())
-                    assertEquals(99L, it.getLong(0))
+            val driver = BundledSQLiteDriver()
+            for (version in listOf(2L, 99L)) {
+                driver.open(path).use { it.execSQL("PRAGMA user_version = $version") }
+                val failure = assertFailsWith<ConversationStorageException> { store.open() }
+                assertEquals(ConversationStorageState.NEWER_VERSION, failure.state)
+                driver.open(path).use { connection ->
+                    connection.prepare("PRAGMA user_version").use {
+                        assertTrue(it.step())
+                        assertEquals(version, it.getLong(0))
+                    }
                 }
             }
             val brokenPath = directory.resolve("broken.db")

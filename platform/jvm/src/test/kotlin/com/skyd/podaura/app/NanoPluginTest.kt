@@ -90,7 +90,7 @@ class NanoPluginTest {
                     assertNull(app.koin.getOrNull<IAssistantDownloadRepository>())
                 }
                 val ids = app.koin.getAll<AssistantHistoryCodec>().map { it.capabilityId }.toSet()
-                assertEquals(if (enabled) setOf("articles", "feeds", "downloads") else setOf("articles", "feeds"), ids)
+                assertEquals(plugins.map { it.id }.toSet(), ids)
                 val codec = app.koin.get<ConversationRecordCodec>()
                 val contents = listOf(article, feed, saved).map { checkNotNull(codec.content(it)) }
                 if (!enabled) {
@@ -155,17 +155,23 @@ class NanoPluginTest {
                 app.koin.declare<IFeedRepository>(TestFeeds)
                 val question = if (enabled) "Download $link" else "Find local articles and subscriptions. Download $link"
                 val requests = mutableListOf<String>()
-                val plan = """{"kind":"RESULTS","text":"","outputs":{"downloads":{"directLinks":[{"url":"$link","before":"Download "}]}}}"""
+                val download = """{"directLinks":[{"url":"$link","before":"Download "}]}"""
                 val found = """{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"local-id","reason":"Found"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Found"}]}}}"""
                 val replies = if (enabled) {
-                    listOf(textReply("Ready"), textReply(plan))
+                    listOf(
+                        completion(
+                            message = """{"role":"assistant","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_download","arguments":${JsonPrimitive(download)}}}]}""",
+                            finishReason = "tool_calls",
+                        ),
+                        textReply("Download handed off."),
+                    )
                 } else {
                     val calls = listOf("search_articles", "search_feeds").mapIndexed { index, name ->
                         """{"id":"call-$index","type":"function","function":{"name":"$name","arguments":"{}"}}"""
                     }
                     listOf(
                         completion(message = """{"role":"assistant","tool_calls":[${calls.joinToString(",")}]}""", finishReason = "tool_calls"),
-                        textReply("Found both"),
+                        textReply(""),
                         textReply(found),
                     )
                 }
@@ -194,8 +200,7 @@ class NanoPluginTest {
                         apiKey = "synthetic",
                     ),
                 ).toList()
-                assertEquals(AssistantRunEvent.Completed, events.last())
-                assertEquals(enabled, events.any { it is AssistantRunEvent.Handoff })
+                assertEquals(AssistantRunEvent.Completed, events.last(), "Plugins ${plugins.map { it.id }}, ${requests.size} provider requests")
                 assertEquals(link.takeIf { enabled }, downloads.checkedLink)
                 assertEquals(enabled, "Capability downloads:" in requests.first())
                 val tools = Json.parseToJsonElement(requests.first()).jsonObject["tools"]?.jsonArray.orEmpty().map {

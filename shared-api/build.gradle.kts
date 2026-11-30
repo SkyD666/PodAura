@@ -20,6 +20,7 @@ kotlin {
         commonMain.dependencies {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.okio)
+            api(libs.kotlinx.coroutines.core)
         }
     }
 }
