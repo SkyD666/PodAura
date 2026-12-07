@@ -19,8 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_missing_articles
-import com.skyd.nano.resources.nano_no_matching_articles
-import com.skyd.nano.resources.nano_no_suitable_recommendations
 import com.skyd.nano.resources.nano_ok
 import com.skyd.nano.resources.nano_recommendations
 import com.skyd.nano.resources.nano_unranked
@@ -50,18 +48,16 @@ fun LazyListScope.articleSearchContent(
 ) {
     val answer = content.answer
     val fallbackText = if (showFallbackText) answer?.text.orEmpty() else ""
-    if (fallbackText.isNotEmpty() || answer?.kind == AssistantAnswerKind.NO_MATCH || answer?.resultsChanged == true) {
+    val emptyCard = answer?.kind == AssistantAnswerKind.NO_MATCH
+    if (fallbackText.isNotEmpty() || emptyCard || answer?.resultsChanged == true) {
         item(key = "$turnId-article-summary") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (fallbackText.isNotEmpty()) {
                     NanoMarkdown(text = fallbackText)
                 }
-                if (answer?.kind == AssistantAnswerKind.NO_MATCH) {
+                if (emptyCard) {
                     Text(
-                        stringResource(
-                            if (answer.hadCandidates) Res.string.nano_no_suitable_recommendations
-                            else Res.string.nano_no_matching_articles
-                        ),
+                        stringResource(Res.string.nano_recommendations, 0),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

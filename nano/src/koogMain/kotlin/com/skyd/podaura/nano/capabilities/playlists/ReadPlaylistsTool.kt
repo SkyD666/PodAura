@@ -9,21 +9,25 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import kotlin.uuid.Uuid
 
 @Serializable
 internal data class PlaylistLookup(
     val name: String? = null,
     val playlistId: String? = null,
     val queue: Boolean = false,
+    val history: Boolean = false,
     val turnId: Long? = null,
     val cardId: String? = null,
     val reference: String? = null,
-    val offset: Int = 0,
+    val offset: Int? = null,
 )
 
 internal class ReadPlaylistsTool(
@@ -34,12 +38,14 @@ internal class ReadPlaylistsTool(
     argsType = typeToken<PlaylistLookup>(),
     resultType = typeToken<String>(),
     name = "read_playlists",
-    description = "Read saved playlists, a playlist by exact name or ID, the current queue, an earlier card by turnId, or an edit receipt by reference. Pass nextOffset as offset for more rows. Receipt pages keep the original reference.",
+    description = "Read saved playlists, a playlist by exact name or ID, the current queue, an earlier card by turnId, or an edit receipt by reference. history=true pages through previously viewed cards; reuse their turnId and cardId to read a card. Pass nextOffset as offset for more rows. Receipt pages keep the original reference.",
 ) {
     val dataByRef = mutableMapOf<String, PlaylistDataForAssistant>()
     val verifiedArticles = evidence?.verifiedArticles ?: mutableMapOf()
     private val listings = mutableMapOf<String, PlaylistCard>()
     private val displayCards = mutableMapOf<String, PlaylistCard>()
+    private val snapshotsById = mutableMapOf<String, PlaylistCard>()
+    private val resolvedByRef = mutableMapOf<String, PlaylistDataForAssistant>()
     private suspend fun readContents(id: String) = read { repository.contents(id) }
     private suspend fun readQueue() = read { player.currentQueue() }
 
@@ -72,13 +78,27 @@ internal class ReadPlaylistsTool(
         throw AssistantException(PlaylistQueryError.READ_FAILED)
     }
 
+    private suspend fun PlaylistCard.withSnapshotRows(): PlaylistCard {
+        val id = snapshotId ?: return this
+        val full = snapshot ?: snapshotsById.getOrPut(id) {
+            read { evidence?.readAttachment(id)?.let(PlaylistHistoryCodec::decodeSnapshot) }
+                ?: throw AssistantException(PlaylistQueryError.SNAPSHOT_UNAVAILABLE)
+        }
+        return withRowsFrom(full)?.copy(snapshot = full)
+            ?: throw AssistantException(PlaylistQueryError.SNAPSHOT_UNAVAILABLE)
+    }
+
     suspend fun resolve(ref: String): PlaylistDataForAssistant? {
-        val playlistData = dataByRef[ref] ?: return null
-        val turn = playlistData.turn ?: return playlistData
-        if (!playlistData.preview) return playlistData
-        return evidence?.snapshot(turn, playlistData.cardId)
-            ?.toAssistantData(turn, playlistData.offset)
-            ?.copy(cardId = playlistData.cardId)?.also { dataByRef[ref] = it }
+        resolvedByRef[ref]?.let { return it }
+        val page = dataByRef[ref] ?: return null
+        if (page.snapshotId == null && !page.preview) {
+            return page
+        }
+        val card = listings[ref] ?: page.turn?.let { turn ->
+            evidence?.snapshot(turn, page.cardId)?.withSnapshotRows()
+        } ?: return null
+        return card.toAssistantData(turn = page.turn).copy(cardId = page.cardId)
+            .also { resolvedByRef[ref] = it }
     }
 
     init {
@@ -86,7 +106,12 @@ internal class ReadPlaylistsTool(
             cards.forEachIndexed { index, card ->
                 val ref = if (cards.size == 1) "turn-$turn" else "turn-$turn-${index + 1}"
                 dataByRef[ref] = card.toAssistantData(turn)
-                    .copy(cardId = card.resultId ?: (index + 1).toString())
+                    .copy(
+                        cardId = card.resultId ?: (index + 1).toString(),
+                        lastShown = evidence.displayed[turn]?.get(
+                            card.resultId ?: (index + 1).toString()
+                        ),
+                    )
                 if (!card.isConversationPreview && card.retainedBytes <= AssistantLimits.CONTENT_BYTES) {
                     displayCards[ref] = card
                 }
@@ -101,40 +126,61 @@ internal class ReadPlaylistsTool(
     }
 
     private suspend fun lookup(args: PlaylistLookup): String {
-        if (args.offset < 0 || listOfNotNull(
+        if ((args.offset ?: 0) < 0 || listOfNotNull(
                 args.name,
                 args.playlistId,
                 args.turnId,
                 args.reference,
-                true.takeIf { args.queue }).size > 1
+                true.takeIf { args.queue },
+                true.takeIf { args.history }).size > 1
         ) {
             return """{"error":"INVALID_LOOKUP"}"""
         }
-        val previous = args.reference?.let { resolve(it) ?: return """{"error":"UNAVAILABLE"}""" }
+        if (args.history) {
+            val history = evidence ?: return """{"error":"UNAVAILABLE"}"""
+            val offset = args.offset ?: 0
+            val count = AssistantLimits.RESULT_ITEMS
+            val page = history.displayPage(offset = offset, count = count + 1)
+            return buildJsonObject {
+                put("displays", buildJsonArray {
+                    page.take(count).forEach { (cardId, view) ->
+                        add(buildJsonObject {
+                            put("turnId", view.turn)
+                            put("cardId", cardId)
+                            put("lastShown", PlaylistHistoryCodec.json.encodeToJsonElement(view))
+                        })
+                    }
+                })
+                if (page.size > count) {
+                    put("nextOffset", offset + count)
+                }
+            }.toString()
+        }
+        val previous = args.reference?.let { dataByRef[it] ?: return """{"error":"UNAVAILABLE"}""" }
         if (previous != null && isEditReference(args.reference)) {
+            val offset = args.offset ?: 0
             return previous.copy(
-                lists = previous.lists.fromOffset(args.offset),
-                media = previous.media.fromOffset(args.offset),
-                offset = args.offset,
-            ).describe(ref = args.reference, limit = 100, includeFacts = args.offset == 0)
+                lists = previous.lists.fromOffset(offset),
+                media = previous.media.fromOffset(offset),
+                offset = offset,
+            ).describe(ref = args.reference, limit = 100, includeFacts = offset == 0)
                 .toString()
         }
         val turn = args.turnId ?: previous?.turn
         val cardId = args.cardId ?: previous?.cardId
-        val card = when {
+        val source = when {
             turn != null -> {
                 val cards = evidence?.cards(turn).orEmpty()
                 if (cardId == null && cards.size > 1) {
+                    val descriptions = cards.mapIndexed { index, card ->
+                        val id = card.resultId ?: (index + 1).toString()
+                        card.toAssistantData(turn).copy(
+                            cardId = id,
+                            lastShown = evidence?.lastShown(turn = turn, cardId = id),
+                        ).describe(limit = 80, count = 0)
+                    }
                     return buildJsonObject {
-                        put("cards", buildJsonArray {
-                            cards.forEachIndexed { index, card ->
-                                val id = card.resultId ?: (index + 1).toString()
-                                add(
-                                    card.toAssistantData(turn).copy(cardId = id)
-                                        .describe(limit = 80, count = 0)
-                                )
-                            }
-                        })
+                        put("cards", JsonArray(descriptions))
                     }.toString()
                 }
                 evidence?.snapshot(turn, cardId)
@@ -144,7 +190,7 @@ internal class ReadPlaylistsTool(
             args.queue -> readQueue()?.listing() ?: PlaylistPlan(
                 operation = PlaylistOperation.VIEW,
                 queueTarget = true
-            ).result("emptyQueue")
+            ).result(PlaylistOutcome.EMPTY_QUEUE)
 
             args.playlistId != null -> readContents(args.playlistId)?.listing()
             else -> {
@@ -155,23 +201,45 @@ internal class ReadPlaylistsTool(
                     readContents(only.id)?.listing()
                 } else {
                     PlaylistPlan(operation = PlaylistOperation.LIST, targetName = args.name)
-                        .result("found") { put("count", all.size) }
+                        .result(PlaylistOutcome.FOUND) { put(PlaylistFactKey.COUNT, all.size) }
                         .copy(lists = all, openLibrary = true)
                 }
             }
         } ?: return """{"error":"UNAVAILABLE"}"""
+        val offset = args.offset ?: source.pageOffset
+        val card = if (turn == null) source else source.withSnapshotRows()
+        val total = maxOf(card.total, card.pageOffset + card.listingSize)
+        if (offset > 0 && offset >= total) {
+            return buildJsonObject {
+                put("error", "OFFSET_OUT_OF_RANGE")
+                put("total", total)
+            }.toString()
+        }
         val storedPage = card.pageOffset > 0 || card.total > card.listingSize
-        val offset =
-            if (turn != null && args.offset == 0 && storedPage) card.pageOffset else args.offset
-        if (turn != null && storedPage && offset != card.pageOffset &&
+        if (turn != null && card.snapshotId == null && storedPage && offset != card.pageOffset &&
             offset !in card.pageOffset until card.pageOffset + card.listingSize
         ) {
             return """{"error":"UNAVAILABLE"}"""
         }
-        val displayCard = card.displayPage(offset)
-        val data = card.toAssistantData(turn = turn, offset = offset).copy(
+        val stored =
+            if (card.snapshotId == null && card.retainedBytes > AssistantLimits.CONTENT_BYTES) {
+                card.copy(snapshotId = Uuid.random().toString(), snapshot = card)
+            } else {
+                card
+            }
+        val displayCard = stored.displayPage(offset)
+        val data = stored.toAssistantData(
+            turn = turn,
+            offset = offset,
+            initialCardRange = displayCard?.initialDisplayRange,
+        ).copy(
             cardId = cardId ?: card.resultId,
-            cardRange = displayCard?.listingRange,
+            lastShown = turn?.let {
+                evidence?.lastShown(
+                    turn = it,
+                    cardId = cardId ?: card.resultId
+                )
+            },
         )
         val playlistData = if (turn != null) data else {
             data.copy(
@@ -184,11 +252,11 @@ internal class ReadPlaylistsTool(
         val ref = "read-${dataByRef.size + 1}"
         dataByRef[ref] = playlistData
         if (displayCard != null) displayCards[ref] = displayCard
-        val operation = card.facts.lastOrNull()?.get("operation")
-        val isListing = operation == JsonPrimitive(PlaylistOperation.LIST.name) ||
-                operation == JsonPrimitive(PlaylistOperation.VIEW.name)
-        if (isListing && card.confirmation == null && card.phase == PlaylistPhase.FINISHED && card.replyError == null && !card.isConversationPreview) {
-            listings[ref] = card
+        val operation = card.facts.lastOrNull()?.playlistOperation
+        val isListing = operation == PlaylistOperation.LIST ||
+                operation == PlaylistOperation.VIEW
+        if (isListing && stored.confirmation == null && stored.phase == PlaylistPhase.FINISHED && stored.replyError == null && !stored.isConversationPreview) {
+            listings[ref] = stored
         }
         for (entry in playlistData.media.take(AssistantLimits.RESULT_ITEMS)) {
             entry.articleId?.let { verifiedArticles[it] = entry.title }
@@ -203,14 +271,20 @@ internal class ReadPlaylistsTool(
 
     private fun PlaylistCard.displayPage(offset: Int): PlaylistCard? {
         val storedPage = pageOffset > 0 || total > listingSize
-        if (retainedBytes <= AssistantLimits.CONTENT_BYTES && (!storedPage || offset == pageOffset)) {
+        if (snapshotId == null && (!storedPage || offset == pageOffset)) {
             return this
         }
-        return copy(
+        val page = copy(
             lists = lists.fromOffset(offset - pageOffset).take(AssistantLimits.RESULT_ITEMS),
             media = media.fromOffset(offset - pageOffset).take(AssistantLimits.RESULT_ITEMS),
             pageOffset = offset,
             total = maxOf(total, pageOffset + listingSize),
-        ).takeIf { it.retainedBytes <= AssistantLimits.CONTENT_BYTES }
+        )
+        if (page.retainedBytes <= AssistantLimits.CONTENT_BYTES) {
+            return page
+        }
+        return page.takeIf { snapshotId != null }
+            ?.copy(lists = emptyList(), media = emptyList())
+            ?.takeIf { it.retainedBytes <= AssistantLimits.CONTENT_BYTES }
     }
 }

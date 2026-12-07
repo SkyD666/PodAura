@@ -13,9 +13,16 @@ import com.skyd.podaura.nano.model.bean.conversation.AssistantReplySource
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlin.uuid.Uuid
 
@@ -113,8 +120,11 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
     fun decode(value: ConversationRecord): AssistantSessionState {
         val destinations =
             runCatching { json.decodeFromString<Set<String>>(value.destinations) }.getOrNull()
-        val position =
-            runCatching { json.decodeFromString<ConversationPosition>(value.position) }.getOrNull()
+        val position = runCatching {
+            val fields = json.parseToJsonElement(value.position).jsonObject
+            json.decodeFromJsonElement<ConversationPosition>(JsonObject(fields - "cardViews"))
+                .copy(cardViews = cardViews(fields["cardViews"]))
+        }.getOrNull()
         return AssistantSessionState(
             id = Uuid.parse(value.conversationId),
             title = value.title,
@@ -141,6 +151,7 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
         conversationId = id.toString(),
         turnId = value.id,
         question = value.question,
+        cardViews = json.encodeToString(value.cardViews),
         createdAt = value.createdAt,
         source = value.rawSource ?: value.source?.let { json.encodeToString(it) },
         reply = value.reply,
@@ -164,6 +175,7 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
         return AssistantSessionTurn(
             id = value.turnId,
             question = value.question,
+            cardViews = cardViews(value.cardViews),
             createdAt = value.createdAt,
             source = source,
             rawSource = value.source?.takeIf { raw ->
@@ -188,6 +200,14 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
             progress = null,
         )
     }
+
+    fun cardViews(value: String): List<ConversationCardView> =
+        cardViews(runCatching { json.parseToJsonElement(value) }.getOrNull())
+
+    private fun cardViews(value: JsonElement?): List<ConversationCardView> =
+        (value as? JsonArray).orEmpty().mapNotNull { record ->
+            runCatching { json.decodeFromJsonElement<ConversationCardView>(record) }.getOrNull()
+        }
 
     private fun status(value: String) = runCatching { AssistantTurnStatus.valueOf(value) }
         .getOrDefault(AssistantTurnStatus.INTERRUPTED)

@@ -8,27 +8,23 @@ import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
-import com.skyd.podaura.nano.core.AssistantRequestEvidence
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantRuntime
-import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.core.UnreadableContext
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
-import com.skyd.podaura.nano.model.bean.SavedToolContent
-import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationsState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageException
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
-import com.skyd.podaura.nano.model.bean.parts
-import com.skyd.podaura.nano.model.bean.withSavedResults
 import com.skyd.podaura.nano.settings.AssistantSettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -41,15 +37,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -78,6 +71,8 @@ class AssistantConversationRepository internal constructor(
         saveClock = saveClock,
     )
 
+    private val turnExecution =
+        ConversationTurnExecution(modelRequests = modelRequests, capabilities = capabilities)
     private val mutableState = MutableStateFlow(AssistantConversationsState())
     val state = mutableState.asStateFlow()
     val available: Boolean get() = modelRequests.available
@@ -92,11 +87,13 @@ class AssistantConversationRepository internal constructor(
     private var closing = false
     private var initialized = false
     private var workspace = ConversationWorkspace()
+    private val writer = ConversationWriter(store)
     private val pending = ConversationPendingChanges(saveClock)
     private val runs = mutableMapOf<Uuid, ConversationGeneration>()
 
-    // Protected by writes, including registration and removal.
-    private val continuingTurns = mutableSetOf<Pair<Uuid, Long>>()
+    private data class Continuation(val turnId: Long, val job: Job)
+
+    private val continuations = mutableMapOf<Uuid, Continuation>()
 
     sealed interface Notice {
         data class Rejected(val conversationId: Uuid, val error: AssistantFailure) : Notice
@@ -189,38 +186,39 @@ class AssistantConversationRepository internal constructor(
     ): Boolean {
         if (!initialized && !writes.withLock { initialize() }) return false
         if (text.length > AssistantLimits.INPUT_CHARS) return false
-        suspend fun edit(current: AssistantSessionState): Boolean = stateMutex.withLock {
-            val latest = pending[id]?.metadata ?: current
-            if (latest.editorId == editorId && revision <= latest.draftRevision) return@withLock false
-            stageLocked(
-                metadata = latest.copy(
-                    draft = text,
-                    editorId = editorId,
-                    draftRevision = revision,
-                    selectionStart = selectionStart.coerceIn(0, text.length),
-                    selectionEnd = selectionEnd.coerceIn(0, text.length),
-                ),
-                delayMillis = 900,
-            )
-            true
+        fun editLocked(current: AssistantSessionState): Boolean {
+            val change = pending.stageDraft(
+                metadata = current,
+                text = text,
+                editorId = editorId,
+                revision = revision,
+                selectionStart = selectionStart,
+                selectionEnd = selectionEnd,
+            ) ?: return false
+            projectPendingLocked(change)
+            return true
         }
 
-        val current = stateMutex.withLock {
-            pending[id]?.metadata ?: state.value.selected.takeIf { it.id == id }
+        stateMutex.withLock {
+            editableMetadataLocked(id)?.let { return editLocked(it) }
         }
-        return if (current != null) {
-            edit(current)
-        } else {
-            writes.withLock {
-                readStorage(id) { store.metadata(id) }?.let { edit(it) } ?: false
-            }
+        return writes.withLock {
+            val stored = readStorage(id) { store.metadata(id) } ?: return@withLock false
+            stateMutex.withLock { editLocked(editableMetadataLocked(id) ?: stored) }
         }
     }
 
+    private fun editableMetadataLocked(id: Uuid): AssistantSessionState? =
+        pending[id]?.metadata ?: state.value.selected.takeIf { it.id == id }
+
     suspend fun updatePosition(id: Uuid, position: ConversationPosition) = stateMutex.withLock {
-        val current = pending[id]?.metadata ?: state.value.selected.takeIf { it.id == id }
-        ?: return@withLock
-        stageLocked(current.copy(position = position, rawPosition = null), delayMillis = 900)
+        val current = editableMetadataLocked(id) ?: return@withLock
+        projectPendingLocked(pending.stagePosition(metadata = current, position = position))
+    }
+
+    suspend fun recordCardView(id: Uuid, view: ConversationCardView) = stateMutex.withLock {
+        val current = editableMetadataLocked(id) ?: return@withLock
+        projectPendingLocked(pending.stageCardView(metadata = current, view = view))
     }
 
     suspend fun flushPending() = writes.withLock {
@@ -276,10 +274,13 @@ class AssistantConversationRepository internal constructor(
 
     suspend fun delete(id: Uuid, stopReplyConfirmed: Boolean = false): Boolean = writes.withLock {
         if (!ready()) return@withLock false
-        val run = stateMutex.withLock { runs[id] }
-        if (run != null && !stopReplyConfirmed) return@withLock false
+        val (run, continuation) = stateMutex.withLock { runs[id] to continuations[id] }
+        if ((run != null || continuation != null) && !stopReplyConfirmed) {
+            return@withLock false
+        }
         stateMutex.withLock { run?.valid = false }
         run?.job?.cancel()
+        continuation?.job?.cancel()
         try {
             val selected = if (workspace.selectedId == id) {
                 store.summaries(offset = 0, limit = 2).firstOrNull { it.id != id }?.id
@@ -307,10 +308,14 @@ class AssistantConversationRepository internal constructor(
     }
 
     suspend fun stop(id: Uuid) {
-        val run = stateMutex.withLock {
-            runs[id]?.also { it.valid = false }
-        } ?: return
-        run.job?.cancel()
+        val (run, continuation) = stateMutex.withLock {
+            runs[id]?.also { it.valid = false } to continuations[id]?.job
+        }
+        run?.job?.cancel()
+        continuation?.cancel()
+        if (run == null) {
+            return
+        }
         withContext(NonCancellable) {
             writes.withLock { finish(id = id, run = run, status = AssistantTurnStatus.STOPPED) }
         }
@@ -325,13 +330,20 @@ class AssistantConversationRepository internal constructor(
     ): Boolean = writes.withLock {
         if (!ready()) return@withLock reject(id, AssistantError.CONVERSATION_STORAGE)
         val current = metadata(id) ?: return@withLock false
-        if (stateMutex.withLock { id in runs }) return@withLock reject(
-            id,
-            AssistantError.GENERATION_LIMIT
-        )
+        val (running, continuing) = stateMutex.withLock {
+            (id in runs) to continuations[id]?.turnId
+        }
+        if (continuing != null && continuing == retryTurnId) {
+            return@withLock true
+        }
+        if (running || continuing != null) {
+            return@withLock reject(id, AssistantError.GENERATION_LIMIT)
+        }
+        if (stateMutex.withLock { runs.size + continuations.size >= AssistantLimits.GENERATIONS }) {
+            return@withLock reject(id, AssistantError.GENERATION_LIMIT)
+        }
         val retry = retryTurnId?.let { target ->
             if (target != current.lastTurnId) return@withLock false
-            if ((id to target) in continuingTurns) return@withLock true
             val saved = readStorage(id) { store.turn(id = id, turnId = target) }
                 ?: return@withLock false
             val access = Access(id)
@@ -351,13 +363,11 @@ class AssistantConversationRepository internal constructor(
             } ?: return@withLock false
         }
         if (!available || !scope.isActive) return@withLock reject(id, AssistantError.UNAVAILABLE)
-        if (stateMutex.withLock { runs.size >= AssistantLimits.GENERATIONS }) {
-            return@withLock reject(id, AssistantError.GENERATION_LIMIT)
-        }
         if (current.editorId != editorId || current.draftRevision != revision) {
             return@withLock reject(id, AssistantError.STALE_INPUT)
         }
         val question = retry?.question ?: current.draft.trim()
+        val submittedViews = (retry?.cardViews ?: current.position.cardViews).toList()
         if (question.isBlank() || question.length > AssistantLimits.INPUT_CHARS) return@withLock false
         val context = (retry?.context ?: current.context).snapshot()
         if (context is UnreadableContext) {
@@ -372,12 +382,13 @@ class AssistantConversationRepository internal constructor(
         suspend fun generate() {
             try {
                 val connection = modelRequests.connect(profile)
-                val accepted = writes.withLock {
-                    val latest = metadata(id) ?: return@withLock false
-                    if (!stateMutex.withLock { run.valid && runs[id] === run } || !ready()) return@withLock false
+                val acceptedTurn = writes.withLock {
+                    val latest = metadata(id) ?: return@withLock null
+                    if (!stateMutex.withLock { run.valid && runs[id] === run } || !ready()) return@withLock null
                     val turn = AssistantSessionTurn(
                         id = retry?.id ?: (latest.lastTurnId + 1),
                         question = question,
+                        cardViews = submittedViews,
                         context = context,
                         source = profile.replySource(connection),
                     )
@@ -396,7 +407,14 @@ class AssistantConversationRepository internal constructor(
                         lastStatus = turn.status,
                         activityAt = now(),
                     )
-                    if (!commit(metadata = next, turn = turn)) return@withLock false
+                    if (!commit(
+                            metadata = next,
+                            turn = turn,
+                            consumedCardViews = if (retry == null) submittedViews.toSet() else emptySet(),
+                        )
+                    ) {
+                        return@withLock null
+                    }
                     stateMutex.withLock { run.turn = turn }
                     if (retry == null) {
                         notifications.tryEmit(
@@ -408,36 +426,38 @@ class AssistantConversationRepository internal constructor(
                         )
                     }
                     refreshSummaries()
-                    true
+                    turn
                 }
-                if (!accepted) return
-                val history = readStorage(id) {
-                    store.tail(id = id, limit = AssistantLimits.HISTORY_TURNS + 1)
+                if (acceptedTurn == null) return
+                val tools =
+                    ConversationToolTurn(conversationId = id) { slot, content, originId, updateOrigin ->
+                        checkpointTool(
+                            id = id,
+                            run = run,
+                            slot = slot,
+                            content = content,
+                            originId = originId,
+                            updateOrigin = updateOrigin,
+                        )
+                    }
+                val completed = turnExecution.stream(
+                    access = Access(id),
+                    generation = run,
+                    turn = acceptedTurn,
+                    tools = tools,
+                    connection = connection,
+                ) { event ->
+                    if (event is AssistantRunEvent.Failed && stateMutex.withLock { run.checkpoints.isNotEmpty() }) {
+                        // Finish the turn and recover its saved operation in the same write.
+                        throw AssistantException(event.error)
+                    }
+                    val terminal =
+                        event is AssistantRunEvent.Completed || event is AssistantRunEvent.Failed
+                    update(id = id, run = run, event = event)
+                    if (terminal) writes.withLock { flush(id) }
+                    !terminal && stateMutex.withLock { run.valid }
                 }
-                val request = run.request(
-                    turns = history,
-                    question = question,
-                    context = context,
-                    evidence = capabilityEvidence(id = id, run = run, history = history),
-                )
-                currentCoroutineContext().ensureActive()
-                val turnTimeout = connection.timeouts.turnMillis.milliseconds
-                val completed = withTimeoutOrNull(turnTimeout) {
-                    modelRequests.run(request = request, connection = connection)
-                        .takeWhile { event ->
-                            if (event is AssistantRunEvent.Failed && stateMutex.withLock { run.checkpoints.isNotEmpty() }) {
-                                // Finish the turn and recover its saved operation in the same write.
-                                throw AssistantException(event.error)
-                            }
-                            val terminal =
-                                event is AssistantRunEvent.Completed || event is AssistantRunEvent.Failed
-                            update(id = id, run = run, event = event)
-                            if (terminal) writes.withLock { flush(id) }
-                            !terminal && stateMutex.withLock { run.valid }
-                        }.collect()
-                    true
-                }
-                if (completed == null) {
+                if (!completed) {
                     val partial = stateMutex.withLock {
                         run.turn?.let { it.content != null || it.reply.isNotEmpty() } == true
                     }
@@ -506,35 +526,6 @@ class AssistantConversationRepository internal constructor(
             turn = next,
             delayMillis = if (next.status == AssistantTurnStatus.RUNNING) 1900 else 0,
         )
-    }
-
-    private suspend fun capabilityEvidence(
-        id: Uuid,
-        run: ConversationGeneration,
-        history: List<AssistantSessionTurn>,
-    ): List<AssistantRequestEvidence> {
-        if (capabilities.isEmpty()) return emptyList()
-        val turn = run.turn ?: return emptyList()
-        val access = Access(id)
-        return capabilities.mapNotNull { capability ->
-            capability.evidence(
-                conversation = access,
-                history = history,
-                currentTurnId = turn.id,
-                tools = ConversationToolTurn(
-                    conversationId = id,
-                ) { slot, content, originId, updateOrigin ->
-                    checkpointTool(
-                        id = id,
-                        run = run,
-                        slot = slot,
-                        content = content,
-                        originId = originId,
-                        updateOrigin = updateOrigin,
-                    )
-                },
-            )
-        }
     }
 
     private suspend fun checkpointTool(
@@ -621,22 +612,40 @@ class AssistantConversationRepository internal constructor(
     private inner class Access(override val id: Uuid) : ConversationAccess {
         private var continuation: Pair<Long, suspend () -> Unit>? = null
 
-        fun launchContinuation() {
+        suspend fun launchContinuation() {
             val (turnId, next) = continuation ?: return
-            val key = id to turnId
-            if (!continuingTurns.add(key)) return
-            capabilityScope.launch {
-                try {
-                    // Register before shutdown can drain jobs, and wait for the registering writer to leave.
-                    writes.withLock { }
-                    next()
-                } finally {
-                    withContext(NonCancellable) { writes.withLock { continuingTurns.remove(key) } }
+            stateMutex.withLock {
+                if (id in continuations) return@withLock
+                if (closing) {
+                    reject(id, AssistantError.UNAVAILABLE)
+                    return@withLock
                 }
+                if (id in runs || runs.size + continuations.size >= AssistantLimits.GENERATIONS) {
+                    reject(id, AssistantError.GENERATION_LIMIT)
+                    return@withLock
+                }
+                val job = capabilityScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        // The registering writer must leave before this continuation can write.
+                        writes.withLock { }
+                        next()
+                    } finally {
+                        withContext(NonCancellable) {
+                            stateMutex.withLock {
+                                continuations.remove(id)
+                                publishRunningLocked()
+                            }
+                        }
+                    }
+                }
+                continuations[id] = Continuation(turnId = turnId, job = job)
+                publishRunningLocked()
             }
         }
 
         override val scope get() = capabilityScope
+        override suspend fun attachment(attachmentId: String) =
+            attachment(conversationId = id, id = attachmentId)
 
         override suspend fun turn(turnId: Long, allowCached: Boolean): AssistantSessionTurn? {
             if (!allowCached) return readStorage(id) { store.turn(id = id, turnId = turnId) }
@@ -652,6 +661,16 @@ class AssistantConversationRepository internal constructor(
         override suspend fun recentTurns(limit: Int, throughTurnId: Long) = readStorage(id) {
             store.tail(id = id, limit = limit, throughTurnId = throughTurnId)
         }
+
+        override suspend fun cardViewsByTurn(throughTurnId: Long, limit: Int, afterTurnId: Long) =
+            readStorage(id) {
+                store.cardViewsByTurn(
+                    id = id,
+                    throughTurnId = throughTurnId,
+                    limit = limit,
+                    afterTurnId = afterTurnId,
+                )
+            }
 
         override suspend fun recentCapabilityTurns(
             capabilityId: String,
@@ -670,15 +689,7 @@ class AssistantConversationRepository internal constructor(
             turns: List<AssistantSessionTurn>,
             showOnSaveFailure: Boolean
         ): Boolean {
-            turns.forEach { it.content?.requireStoredSize() }
-            val saved = try {
-                withContext(NonCancellable) { store.commitTurns(id = id, turns = turns) }
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                false
-            }
+            val saved = writer.updateTurns(id = id, turns = turns)
             if (saved || showOnSaveFailure) {
                 stateMutex.withLock { mutableState.value = state.value.withUpdatedTurns(id, turns) }
             }
@@ -692,127 +703,20 @@ class AssistantConversationRepository internal constructor(
         ) {
             check(continuation == null)
             continuation = turn.id to suspend {
-                try {
-                    val profile = modelRequests.currentProfile()
-                    val connection = modelRequests.connect(profile)
-                    val source = profile.replySource(connection)
-                    val continuation = continueAction(turn = turn) {
-                        it.status == turn.status
+                turnExecution.resume(
+                    access = this,
+                    turn = turn,
+                    data = data,
+                    compactData = compactData,
+                ) { done ->
+                    val metadata = metadata(id)
+                    if (metadata?.lastTurnId == done.id) {
+                        commit(metadata = metadata.copy(lastStatus = done.status), turn = done)
+                    } else {
+                        updateTurns(listOf(done))
                     }
-                    val (answer, content) = modelRequests.completeContinuation(
-                        connection = connection,
-                        data = data,
-                        compactData = compactData,
-                        continuation = continuation,
-                    )
-                    write {
-                        val current = turn(turn.id)?.takeIf {
-                            it.status == turn.status
-                        } ?: return@write
-                        if (answer.length > AssistantLimits.REPLY_CHARS) {
-                            throw AssistantException(AssistantError.INVALID_OUTPUT)
-                        }
-                        val answered = current.copy(
-                            content = content?.withSavedResults(
-                                current.content.allParts()
-                                    .filterIsInstance<SavedToolContent>()
-                            ) ?: current.content,
-                            reply = answer,
-                            source = source,
-                            status = AssistantTurnStatus.COMPLETED,
-                            error = null,
-                            rawError = null
-                        )
-                        val done = capabilities.fold(answered) { value, capability ->
-                            capability.restore(this@Access, value)
-                        }
-                        val metadata = metadata(id)
-                        if (metadata?.lastTurnId == current.id) {
-                            commit(metadata = metadata.copy(lastStatus = done.status), turn = done)
-                        } else {
-                            updateTurns(listOf(done))
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    reject((failure as? AssistantException)?.error ?: AssistantError.NETWORK)
                 }
             }
-        }
-
-        override suspend fun continueAction(
-            turn: AssistantSessionTurn,
-            isCurrent: (AssistantSessionTurn) -> Boolean,
-        ): AssistantTurnRequest {
-            val resumed = turn(turn.id)?.takeIf(isCurrent)?.content ?: throw AssistantException(
-                AssistantError.STALE_INPUT
-            )
-            val saved: MutableMap<String, AssistantContent> =
-                resumed.allParts().mapNotNull { part ->
-                    (part as? SavedToolContent)?.toolSlot?.let { it to part }
-                }.toMap().toMutableMap()
-
-            suspend fun storePart(
-                slot: String,
-                content: AssistantContent,
-                others: List<AssistantSessionTurn>
-            ) {
-                val live = turn(turn.id)?.takeIf(isCurrent) ?: throw AssistantException(
-                    AssistantError.STALE_INPUT
-                )
-                val current = others.singleOrNull { it.id == turn.id } ?: live
-                val previous = saved[slot]
-                if (previous != null && previous !in current.content.allParts()) {
-                    throw AssistantException(AssistantError.STALE_INPUT)
-                }
-                val reply = when (val value = current.content) {
-                    is AssistantReplyContent -> value.copy(
-                        savedResults = value.savedResults.filterNot { it == previous } + content
-                    )
-
-                    else -> AssistantReplyContent(
-                        parts = value.parts(),
-                        kind = AssistantAnswerKind.RESULTS,
-                        text = "",
-                        savedResults = listOf(content),
-                    )
-                }
-                if (!updateTurns(others.filterNot { it.id == turn.id } + current.copy(content = reply))) {
-                    throw AssistantException(AssistantError.CONVERSATION_STORAGE)
-                }
-                saved[slot] = content
-            }
-
-            val tools = ConversationToolTurn(
-                conversationId = id,
-                resumed = resumed
-            ) { slot, value, origin, update ->
-                write {
-                    val earlier = origin?.let {
-                        turn(it)?.let(update)
-                            ?: throw AssistantException(AssistantError.STALE_INPUT)
-                    }
-                    storePart(slot, value, listOfNotNull(earlier))
-                }
-            }
-            val history =
-                recentTurns(limit = AssistantLimits.HISTORY_TURNS, throughTurnId = turn.id - 1)
-            val evidence = capabilities.mapNotNull {
-                it.evidence(
-                    conversation = this,
-                    history = history,
-                    currentTurnId = turn.id,
-                    tools = tools
-                )
-            }
-            val request = ConversationGeneration().request(
-                turns = history,
-                question = turn.question,
-                context = turn.context,
-                evidence = evidence
-            )
-            return request
         }
 
         override suspend fun refresh(turn: AssistantSessionTurn) = restoreTurn(this, turn)
@@ -880,56 +784,46 @@ class AssistantConversationRepository internal constructor(
         turn: AssistantSessionTurn? = null,
         workspaceUpdate: ConversationWorkspace? = null,
         updatedTurns: List<AssistantSessionTurn> = emptyList(),
-        publish: (() -> Boolean)? = null,
         capturedChange: PendingConversationChange? = null,
+        consumedCardViews: Set<ConversationCardView> = emptySet(),
     ): Boolean {
         val captured = capturedChange ?: stateMutex.withLock { pending[metadata.id] }
-        val writing = pending.prepare(metadata = metadata, captured = captured)
+        val writing = pending.prepare(
+            metadata = metadata,
+            captured = captured,
+            consumedCardViews = consumedCardViews,
+        )
         val writingTurn = turn ?: captured?.turn
-        writingTurn?.content?.requireStoredSize()
-        updatedTurns.forEach { it.content?.requireStoredSize() }
-        return try {
-            withContext(NonCancellable) {
-                if (updatedTurns.isEmpty()) {
-                    store.commit(
-                        metadata = writing,
-                        turn = writingTurn,
-                        workspace = workspaceUpdate,
-                    )
-                } else {
-                    store.commitTurns(
-                        id = metadata.id,
-                        turns = updatedTurns + checkNotNull(writingTurn),
-                        metadata = writing,
-                    )
-                }
-            }
-            stateMutex.withLock {
-                if (publish?.invoke() == false) return@withLock false
-                val merged = pending.committed(
-                    writing = writing,
-                    turn = writingTurn,
-                    captured = captured,
-                )
-                if (metadata.id in runs) runMetadata[metadata.id] = merged.copy(turns = emptyList())
-                val remaining = pending[metadata.id]
-                if (remaining?.turn != null) {
-                    projectPendingLocked(remaining)
-                } else {
-                    projectLocked(metadata = merged, turn = writingTurn)
-                }
-                if (updatedTurns.isNotEmpty()) {
-                    mutableState.value =
-                        state.value.withUpdatedTurns(metadata.id, updatedTurns)
-                }
-                true
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
+        val saved = writer.commit(
+            metadata = writing,
+            turn = writingTurn,
+            workspace = workspaceUpdate,
+            updatedTurns = updatedTurns,
+        )
+        if (!saved) {
             storageFailure(metadata.id)
-            false
+            return false
         }
+        stateMutex.withLock {
+            val merged = pending.committed(
+                writing = writing,
+                turn = writingTurn,
+                captured = captured,
+                consumedCardViews = consumedCardViews,
+            )
+            if (metadata.id in runs) runMetadata[metadata.id] = merged.copy(turns = emptyList())
+            val remaining = pending[metadata.id]
+            if (remaining?.turn != null) {
+                projectPendingLocked(remaining)
+            } else {
+                projectLocked(metadata = merged, turn = writingTurn)
+            }
+            if (updatedTurns.isNotEmpty()) {
+                mutableState.value =
+                    state.value.withUpdatedTurns(id = metadata.id, updates = updatedTurns)
+            }
+        }
+        return true
     }
 
     private suspend fun flush(id: Uuid): Boolean {
@@ -964,6 +858,7 @@ class AssistantConversationRepository internal constructor(
                 it.valid = false
                 it.job?.cancel()
             }
+            continuations.values.forEach { it.job.cancel() }
         }
         notifications.tryEmit(
             Notice.Rejected(
@@ -994,7 +889,7 @@ class AssistantConversationRepository internal constructor(
 
     private fun publishRunningLocked() {
         runMetadata.keys.retainAll(runs.keys)
-        mutableState.value = state.value.copy(runningIds = runs.keys.toSet())
+        mutableState.value = state.value.copy(runningIds = runs.keys + continuations.keys)
     }
 
     private suspend fun refreshSummaries(offset: Int = state.value.summaryOffset) {
@@ -1012,6 +907,9 @@ class AssistantConversationRepository internal constructor(
     suspend fun loadSummaries(offset: Int) = writes.withLock {
         if (ready()) refreshSummaries(offset.coerceAtLeast(0))
     }
+
+    internal suspend fun attachment(conversationId: Uuid, id: String) =
+        store.attachment(conversationId, id)
 
     private suspend fun loadSelected(id: Uuid, anchor: Long? = null) {
         val metadata = metadata(id) ?: return
@@ -1048,7 +946,7 @@ class AssistantConversationRepository internal constructor(
         withContext(NonCancellable) {
             val jobs = stateMutex.withLock {
                 closing = true
-                runs.values.mapNotNull { it.job }.also { jobs ->
+                (runs.values.mapNotNull { it.job } + continuations.values.map { it.job }).also { jobs ->
                     runs.values.forEach { it.valid = false }
                     jobs.forEach { it.cancel() }
                 }

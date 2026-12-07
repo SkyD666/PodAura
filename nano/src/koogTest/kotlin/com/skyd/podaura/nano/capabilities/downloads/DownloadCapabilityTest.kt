@@ -20,6 +20,8 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContext
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
+import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOutcome
+import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmission
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadFeedReference
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadHistoryCodec
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
@@ -77,6 +79,21 @@ class DownloadCapabilityTest {
         private val plans: List<ValidatedDownloadPlan>,
     ) : List<AssistantRunEvent> by events {
         fun plan() = plans.single()
+    }
+
+    @Test
+    fun aFollowupGetsTheDownloadCountsAlongsideTheActualReply() = runTest {
+        val result = DownloadOutcome(added = 2, existing = 1, failed = 0, matchedCount = 3, remainingCount = 10, limitExceeded = false)
+        val submission = DownloadSubmission(id = "commit", messageId = 2, requestedCount = 3, receipt = result)
+        val earlier = AssistantHistoryTurn(
+            question = "Download them",
+            reply = "I've handled it.",
+            content = DownloadContent(submissions = listOf(submission)).historySnapshot(),
+        )
+        val script = HttpScript(chatCompletion("Two were added."))
+        scriptedRun(script = script, repository = Downloads(emptyList()), request = AssistantTurnRequest("How many?", history = listOf(earlier)))
+        val prompt = script.requests.single().toString()
+        assertTrue("I've handled it." in prompt && "Added: 2." in prompt && "Already queued: 1." in prompt)
     }
 
     @Test
@@ -203,7 +220,8 @@ class DownloadCapabilityTest {
         val request = AssistantTurnRequest(question = "Download either the short or the full recording")
         fun selectFile(id: String) = selected(DownloadSelection(articleIds = listOf("a"), attachmentIds = listOf(id)))
 
-        for ((id, name) in listOf("file-1" to "short", "file-2" to "full")) {
+        for (name in listOf("short", "full")) {
+            val id = AssistantDownloadTarget.Attachment(articleId = "a", url = audio(name).url).key
             val script = HttpScript(
                 chatToolCalls("search_articles", "search" to """{"keywords":["example"]}"""),
                 chatToolCalls("list_download_attachments", "list" to """{"articleId":"a"}"""),
@@ -218,13 +236,12 @@ class DownloadCapabilityTest {
             assertTrue("$name.mp3" in prompt && id in prompt && "Audio" in prompt)
         }
 
-        val forged = HttpScript(
-            chatToolCalls("search_articles", "search" to """{"keywords":["example"]}"""),
-            selectFile("file-2"),
-            chatCompletion("Done"),
-        )
-        val events = scriptedRun(script = forged, repository = repository, request = request)
-        assertEquals(AssistantRunEvent.Completed, events.last())
+        val full = AssistantDownloadTarget.Attachment(articleId = "a", url = audio("full").url)
+        for (specificFile in listOf(full.key, full.url)) {
+            val direct = HttpScript(selectFile(specificFile), chatCompletion("Done"))
+            val result = scriptedRun(script = direct, repository = repository, request = request)
+            assertEquals(listOf(full), result.plan().targets)
+        }
     }
 
     @Test
@@ -282,7 +299,9 @@ class DownloadCapabilityTest {
             feeds = mapOf("feed" to DownloadFeedReference(title = "Feed", feedUrl = feedUrl)),
             listedAttachments = mapOf("file-1" to picked),
         )
-        val ambiguous = validate(selection)
+        val direct = validate(selection.copy(attachmentIds = listOf(picked.key, picked.url)))
+        assertEquals(listOf(picked), direct.targets)
+        val ambiguous = validate(selection.copy(articleIds = emptyList(), articleAlternatives = listOf(listOf("a", "b"))))
         assertTrue(ambiguous.targets.isEmpty())
         assertEquals(listOf(picked, AssistantDownloadTarget.Attachment(articleId = "b", url = audio("preview").url)),
             ambiguous.choices.single().options.flatMap { it.targets })
@@ -317,6 +336,16 @@ class DownloadCapabilityTest {
         assertEquals("999", firstFile.getValue("bytes").jsonPrimitive.content)
         tool.execute(AttachmentPage(articleId = "a", offset = 20))
         assertEquals(21, tool.targets.size)
+        val compact = tool.snapshot(labelLimit = 32, compact = true).single().jsonObject
+        assertEquals(1, compact.getValue("files").jsonArray.size)
+        assertEquals("21", compact.getValue("totalFiles").jsonPrimitive.content)
+        assertEquals("20", compact.getValue("offset").jsonPrimitive.content)
+        val reversed = DownloadAttachmentsTool { episode("a", full, preview) }
+        reversed.execute(AttachmentPage(articleId = "a", offset = 1))
+        reversed.execute(AttachmentPage(articleId = "a", offset = 0))
+        val page = reversed.snapshot(labelLimit = 150, compact = true).single().jsonObject.getValue("files").jsonArray
+        assertEquals(listOf(full.url, preview.url).map { AssistantDownloadTarget.Attachment(articleId = "a", url = it).key },
+            page.map { it.jsonObject.getValue("attachmentId").jsonPrimitive.content })
     }
 
     @Test
@@ -394,56 +423,61 @@ class DownloadCapabilityTest {
     }
 
     @Test
-    fun checksOnlyUserSuppliedFileLinksAndReportsPlaybackPages() = runTest {
-        val question = "下载 [文件](https://media.test/episode(a).mp3) 和 https://media.test/watch。"
-        val repository = Downloads(emptyList())
-        val script = HttpScript(
-            selected(DownloadSelection(directLinks = listOf(
-                DownloadLink(url = "https://media.test/episode(a).mp3", before = "下载 [文件](", after = ") 和 https://media.test/watch。"),
-                DownloadLink(url = "https://media.test/watch", before = "下载 [文件](https://media.test/episode(a).mp3) 和 ", after = "。"),
-            ))),
-            chatCompletion("Done"),
+    fun anExplicitFeedIdSelectsTheRightSubscriptionEvenWhenTitlesMatch() = runTest {
+        val second = "https://second.test/feed"
+        val repository = Downloads(listOf(episode("b", audio("b")).copy(feedUrl = second)))
+        val plan = DownloadSelectionValidator(repository = repository, scope = ArticleSearchScope.All, timeZone = TimeZone.UTC).validate(
+            selection = DownloadSelection(feeds = listOf(DownloadFeedSelection(feedId = "second", latest = 1))),
+            request = AssistantTurnRequest("Download the newest episode of the second feed"),
+            knownArticles = emptyMap(),
+            feeds = mapOf("first" to DownloadFeedReference("Same", "https://first.test/feed"), "second" to DownloadFeedReference("Same", second)),
         )
-        val plan = scriptedRun(
-            script = script,
-            repository = repository,
-            request = AssistantTurnRequest(
-                question = question,
-                history = listOf(AssistantHistoryTurn(
-                    question = "推荐一集",
-                    reply = "https://assistant-created.test/file.mp3",
-                ))
-            ),
-        ).plan()
-        assertEquals(listOf(AssistantDownloadTarget.DirectLink("https://media.test/episode(a).mp3")), plan.targets)
-        assertEquals(listOf(DownloadIssue(title = "watch", kind = DownloadIssueKind.FILE_LINK_REQUIRED)), plan.issues)
-        assertEquals(setOf("https://media.test/episode(a).mp3", "https://media.test/watch"), repository.probed.toSet())
-
-        val forged = DownloadSelection(directLinks = listOf(DownloadLink("https://assistant-created.test/file.mp3")))
-        val events = scriptedRun(
-            script = HttpScript(selected(forged), chatCompletion("The URL could not be verified.")),
-            repository = repository,
-            request = AssistantTurnRequest(question),
-        )
-        assertEquals(AssistantRunEvent.Completed, events.last())
+        assertEquals(listOf(second), repository.scopes.map { it.feedUrl })
+        assertEquals(listOf(audioTarget("b")), plan.targets)
+        assertTrue(plan.issues.isEmpty())
     }
 
     @Test
-    fun aChangedUrlCannotBeDownloadedWithTheOriginalCitation() = runTest {
-        val url = "https://media.test/episode.mp3"
-        val citation = DownloadLink(url = url, before = "Download ")
-        val selection = DownloadSelection(directLinks = listOf(citation))
+    fun directLinksAcceptModelSelectedFilesAndReportPlaybackPages() = runTest {
+        val file = "https://media.test/download?filename=episode.mp3"
+        val page = "https://media.test/watch"
         val repository = Downloads(emptyList())
-        val events = scriptedRun(
-            script = HttpScript(selected(selection), chatCompletion("The URL could not be verified.")),
-            repository = repository,
-            request = AssistantTurnRequest("Download $url?version=other"),
+        val selection = DownloadSelection(
+            directLinks = listOf(DownloadLink(file), DownloadLink(page), DownloadLink(file)),
         )
+        val plan = scriptedRun(
+            script = scriptOf(selection),
+            repository = repository,
+            request = AssistantTurnRequest("从 https://media.test 下载 download?filename=episode.mp3，也检查一下 watch 页面。"),
+        ).plan()
+        assertEquals(listOf(AssistantDownloadTarget.DirectLink(file)), plan.targets)
+        assertEquals(listOf(DownloadIssue(title = "watch", kind = DownloadIssueKind.FILE_LINK_REQUIRED)), plan.issues)
+        assertEquals(listOf(file, page).sorted(), repository.probed.sorted())
+    }
+
+    @Test
+    fun invalidDirectLinksAreRejectedBeforeProbing() = runTest {
+        val repository = Downloads(emptyList())
+        val validator = DownloadSelectionValidator(
+            repository = repository,
+            scope = ArticleSearchScope.All,
+            timeZone = TimeZone.UTC,
+        )
+        for (url in listOf("ftp://media.test/a.mp3", "episode.mp3", "https://media.test/two words.mp3")) {
+            assertFailsWith<AssistantException> {
+                validator.validate(
+                    selection = DownloadSelection(directLinks = listOf(DownloadLink(url))),
+                    request = AssistantTurnRequest("Download the recording"),
+                    knownArticles = emptyMap(),
+                    feeds = emptyMap(),
+                )
+            }
+        }
         assertTrue(repository.probed.isEmpty())
     }
 
     @Test
-    fun historicalUrlsRequireCurrentAuthorizationAndKnownArticleMustStayWithinScope() = runTest {
+    fun readingEarlierLinksPreservesArticleScope() = runTest {
         val repository = Downloads(listOf(episode("a", audio("a"))))
         val link = "https://media.test/file.mp3"
         val request = AssistantTurnRequest(
@@ -649,7 +683,7 @@ class DownloadCapabilityTest {
         val repository = Downloads(emptyList())
         val url = "https://media.test/test.mp3"
         val question = "Garde-moi ce fichier hors ligne：$url"
-        val selected = DownloadSelection(directLinks = listOf(DownloadLink(url = url, before = "Garde-moi ce fichier hors ligne：")))
+        val selected = DownloadSelection(directLinks = listOf(DownloadLink(url)))
         assertEquals(listOf(AssistantDownloadTarget.DirectLink(url)), scriptedRun(
             script = scriptOf(selected),
             repository = repository,
@@ -715,7 +749,6 @@ class DownloadCapabilityTest {
             request = AssistantTurnRequest("model-selected targets"),
             knownArticles = repository.articles.mapValues { it.value.title },
             feeds = mapOf("context" to DownloadFeedReference("Feed", feedUrl), "old" to DownloadFeedReference("Feed", "https://old.test")),
-            contextFeedUrls = setOf(feedUrl),
         )
         val unknown = plan(DownloadSelection(
             articleIds = listOf("a", "b"),
@@ -765,6 +798,55 @@ class DownloadCapabilityTest {
         assertFalse(last.id in script.requests.first().toString())
         assertTrue(last.id in script.requests.last().toString())
         assertEquals(last.options.last().targets, result.targets)
+    }
+
+    @Test
+    fun olderChoicesCanBeDiscoveredOrSubmittedDirectly() = runTest {
+        val option = DownloadOption(id = "audio", title = "Audio", targets = listOf(audioTarget("a")))
+        val choice = DownloadChoice(id = "old-choice", title = "Episode", options = listOf(option))
+        val old = PendingDownloadSelection(originTurnId = 1, choices = listOf(choice))
+        for (discover in listOf(false, true)) {
+            val pending = mutableListOf<PendingDownloadSelection>()
+            val reads = mutableListOf<Long?>()
+            val evidence = DownloadRequestEvidence(
+                pendingSelections = pending,
+                currentTurnId = 120,
+                loadPendingPage = { _, _ ->
+                    reads.add(null)
+                    if (old !in pending) pending += old
+                },
+                userMessage = { id ->
+                    reads += id
+                    "Download episode a"
+                },
+                findPending = {
+                    if (old !in pending) {
+                        reads.add(null)
+                        pending += old
+                    }
+                },
+            )
+            val selection = DownloadSelection(choices = listOf(DownloadChoiceSelection(choiceId = choice.id, optionIds = listOf(option.id))))
+            val script = if (discover) {
+                HttpScript(
+                    chatToolCalls("read_download_history", "list" to "{}"),
+                    chatToolCalls("read_download_history", "turn" to """{"turnId":1}"""),
+                    selected(selection),
+                    chatCompletion("Done"),
+                )
+            } else {
+                scriptOf(selection)
+            }
+            val result = scriptedRun(
+                script = script,
+                request = AssistantTurnRequest(question = "Download the audio I chose earlier", evidence = listOf(evidence)),
+                repository = Downloads(listOf(episode("a", audio("a")))),
+            ).plan()
+            assertFalse(choice.id in script.requests.first().toString())
+            assertEquals(if (discover) listOf(null, 1L) else listOf(null), reads)
+            assertEquals(1L, result.originTurnId)
+            assertEquals(option.targets, result.targets)
+        }
     }
 
     @Test

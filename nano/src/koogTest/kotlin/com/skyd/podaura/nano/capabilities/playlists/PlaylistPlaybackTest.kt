@@ -34,7 +34,7 @@ class PlaylistPlaybackTest {
             createdAt = 0,
             mediaSort = PlaylistMediaSort.MANUAL,
         )
-        val prior = PlaylistPlan(PlaylistOperation.ADD).result("applied").facts
+        val prior = PlaylistPlan(PlaylistOperation.ADD).result(PlaylistOutcome.APPLIED).facts
         val opening = PlaylistCard(
             facts = prior,
             phase = PlaylistPhase.OPENING,
@@ -51,7 +51,7 @@ class PlaylistPlaybackTest {
         assertTrue(checkpoint.retainedBytes < 4_096)
         assertEquals(prior, checkpoint.facts.dropLast(1))
         val unknown = checkpoint.facts.last()
-        assertEquals(JsonPrimitive("playbackOutcomeUnknown"), unknown["outcome"])
+        assertEquals(JsonPrimitive(PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name), unknown[PlaylistFactKey.OUTCOME])
         assertEquals(JsonPrimitive(target.id), unknown["targetId"])
         assertEquals(JsonPrimitive(target.name.take(200)), unknown["playlist"])
         assertEquals(JsonPrimitive("episode.mp3"), unknown["file"])
@@ -60,8 +60,8 @@ class PlaylistPlaybackTest {
         val observed = finished.facts.last()
         assertEquals(PlaylistPhase.FINISHED, finished.phase)
         assertEquals(prior, finished.facts.dropLast(1))
-        assertEquals(JsonPrimitive("STARTED"), observed["playback"])
-        assertEquals(unknown - "outcome", observed - "playback")
+        assertEquals(JsonPrimitive(PlaylistPlayResult.STARTED.name), observed[PlaylistFactKey.PLAYBACK])
+        assertEquals(unknown - PlaylistFactKey.OUTCOME, observed - PlaylistFactKey.PLAYBACK)
     }
 
     @Test
@@ -86,7 +86,7 @@ class PlaylistPlaybackTest {
 
         assertTrue(receipt.media.isEmpty())
         assertNull(receipt.playback)
-        assertEquals(JsonPrimitive("requestedStartUnavailable"), receipt.facts.single()["outcome"])
+        assertEquals(JsonPrimitive(PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name), receipt.facts.single()[PlaylistFactKey.OUTCOME])
         assertEquals(JsonPrimitive(1), receipt.facts.single()["availableStartCount"])
         assertEquals(target, receipt.playlist)
 

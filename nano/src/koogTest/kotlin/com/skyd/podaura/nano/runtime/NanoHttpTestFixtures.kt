@@ -32,7 +32,10 @@ internal fun testConnection() = AssistantConnection("https://example.test/gatewa
 
 internal data class HttpReply(val body: String, val sse: Boolean = false, val status: HttpStatusCode = HttpStatusCode.OK)
 
-internal class HttpScript(vararg replies: HttpReply) {
+internal class HttpScript(
+    vararg replies: HttpReply,
+    private val respondToResult: ((JsonObject) -> HttpReply)? = null,
+) {
     private val replies = ArrayDeque(replies.toList())
     val requests = mutableListOf<JsonObject>()
     val paths = mutableListOf<String>()
@@ -42,7 +45,7 @@ internal class HttpScript(vararg replies: HttpReply) {
             paths += request.url.encodedPath
             timeouts += request.getCapabilityOrNull(HttpTimeoutCapability)
             requests += nanoJson.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
-            val next = replies.removeFirst()
+            val next = replies.removeFirstOrNull() ?: checkNotNull(respondToResult)(requests.last())
             respond(next.body, next.status, headersOf(HttpHeaders.ContentType,
                 if (next.sse) "text/event-stream" else "application/json"))
         }) { followRedirects = false }

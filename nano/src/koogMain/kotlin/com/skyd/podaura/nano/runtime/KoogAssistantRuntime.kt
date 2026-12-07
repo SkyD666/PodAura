@@ -20,7 +20,9 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import kotlin.coroutines.EmptyCoroutineContext
 
 internal class KoogAssistantRuntime(
     private val capabilities: (AssistantTurnRequest) -> List<KoogCapability>,
@@ -96,11 +98,8 @@ internal class KoogAssistantRuntime(
         event: suspend (AssistantRunEvent) -> Unit,
     ) {
         val active = capabilities(request)
-        if (active.isEmpty()) throw AssistantException(AssistantError.INVALID_OUTPUT)
         require(active.map { it.id }.distinct().size == active.size)
         active.forEach { it.prepare() }
-        val lookups = active.mapNotNull { it.lookupTool }
-        lookups.forEach { it.prepare() }
         val registeredTools = active.flatMap { owner -> owner.tools.map { it to owner } }
         val toolOwners = registeredTools.associate { (tool, owner) -> tool.name to owner }
         require(toolOwners.size == registeredTools.size)
@@ -123,29 +122,28 @@ internal class KoogAssistantRuntime(
                 timeouts = configuration.timeouts,
             )
             var attempts = 0
-            var completedCalls = 0
+            var repairGeneration = 0
             val graph = strategy<String, ValidatedAssistantReply>("nano") {
                 val useTools by node<String, ValidatedAssistantReply?> {
-                    var repaired = false
-                    var retriedInvalidResponse = false
                     while (attempts < AssistantLimits.MODEL_CALLS && executor.calls < AssistantLimits.MODEL_CALLS - 1) {
                         event(AssistantRunEvent.Progress(AssistantPhase.PROCESSING))
+                        val callsBeforeRequest = executor.calls
                         val response = try {
                             llm.writeSession {
                                 if (promptBytes(prompt, tools) >
                                     AssistantLimits.PROMPT_BYTES - 8_192
                                 ) {
-                                    rewritePrompt { prompts.snapshot(lookupAvailable = completedCalls == 0) }
+                                    rewritePrompt { prompts.snapshot() }
                                 }
                                 requestLLM()
                             }
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
                             val error = failure.assistantError()
-                            if (error == AssistantError.INVALID_OUTPUT && !retriedInvalidResponse &&
+                            if (error == AssistantError.INVALID_OUTPUT && executor.calls > callsBeforeRequest &&
                                 executor.calls < AssistantLimits.MODEL_CALLS - 1
                             ) {
-                                retriedInvalidResponse = true
+                                repairGeneration++
                                 llm.writeSession {
                                     appendPrompt {
                                         user("The previous response was invalid or incomplete. Continue with tools if needed, or answer directly.")
@@ -172,38 +170,40 @@ internal class KoogAssistantRuntime(
                                     return@node modelReply(raw = raw, active = active)
                                 } catch (failure: AssistantException) {
                                     if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
-                                    if (repaired) {
-                                        if (attempts > 0 || receipt != null) break
-                                        throw failure
+                                    repairGeneration++
+                                    llm.writeSession {
+                                        appendPrompt { user("Invalid display reference or reply format. Tools remain available.") }
                                     }
-                                    repaired = true
-                                    llm.writeSession { appendPrompt { user("Invalid final reply or display reference. Use an available reference or answer without it.") } }
                                     continue
                                 }
                             }
-                            break
+                            repairGeneration++
+                            llm.writeSession {
+                                rewritePrompt { prompts.snapshot(repair = true) }
+                            }
+                            continue
                         }
-                        val lookup = calls.singleOrNull()
-                            ?.takeIf { completedCalls == 0 }
-                            ?.let { call -> toolOwners[call.tool]?.lookupTool?.takeIf { it.name == call.tool } }
                         val results = calls.map { call ->
                             // Share one budget across all tools, before decoding any arguments.
                             attempts++
                             val actionTool = actionTools[call.tool]
                             val actionId = call.id?.takeIf { it.isNotBlank() && actionTool != null }
                             val previous = actionId?.let(callsById::get)
+                            val overBudget = attempts > AssistantLimits.MODEL_CALLS
+                            val toolHandlesReplay = !overBudget && previous != null &&
+                                    previous.result.tool == call.tool &&
+                                    actionTool != null && actionTool.handlesReplay(previous.arguments) &&
+                                    (previous.arguments == call.args ||
+                                            actionTool.handlesReplay(call.args))
                             val error = when {
-                                attempts > AssistantLimits.MODEL_CALLS -> "TOOL_BUDGET_EXHAUSTED"
+                                overBudget -> "TOOL_BUDGET_EXHAUSTED"
                                 call.tool !in toolOwners -> "UNKNOWN_TOOL"
-                                previous != null && (previous.arguments != call.args || previous.result.tool != call.tool) ->
+                                previous != null && !toolHandlesReplay && (previous.arguments != call.args || previous.result.tool != call.tool) ->
                                     "CONFLICTING_CALL_ID"
-
-                                lookup == null && toolOwners[call.tool]?.lookupTool?.name == call.tool ->
-                                    "STANDALONE_LOOKUP_REQUIRED"
 
                                 else -> null
                             }
-                            val result = when {
+                            when {
                                 error != null -> MessagePart.Tool.Result(
                                     id = call.id,
                                     tool = call.tool,
@@ -211,11 +211,22 @@ internal class KoogAssistantRuntime(
                                     isError = true,
                                 )
 
-                                previous != null -> previous.result
+                                previous != null && !toolHandlesReplay -> previous.result
                                 else -> {
                                     val executed = toolOwners.getValue(call.tool).admit(call)
-                                        ?: environment.executeTool(call).toMessagePart()
-                                    if (actionId != null) {
+                                        ?: withContext(
+                                            if (actionTool == null) {
+                                                EmptyCoroutineContext
+                                            } else {
+                                                AppToolCall(
+                                                    id = actionId,
+                                                    repairGeneration = repairGeneration
+                                                )
+                                            }
+                                        ) {
+                                            environment.executeTool(call).toMessagePart()
+                                        }
+                                    if (actionId != null && previous == null) {
                                         callsById[actionId] = ActionReceipt(
                                             arguments = call.args,
                                             result = executed,
@@ -224,16 +235,11 @@ internal class KoogAssistantRuntime(
                                     executed
                                 }
                             }
-                            if (!result.isError) {
-                                completedCalls++
-                            }
-                            result
                         }
                         // Every call, even an excess or malformed call, receives a result before leaving this phase.
                         llm.writeSession {
                             appendPrompt { user { results.forEach { toolResult(it) } } }
                         }
-                        lookup?.reply?.let { return@node it }
                     }
                     null
                 }
@@ -285,7 +291,13 @@ internal class KoogAssistantRuntime(
             } finally {
                 agent.close()
             }
-            event(AssistantRunEvent.ContentReady(validated.content()))
+            val reference = active.firstNotNullOfOrNull { capability ->
+                capability.replyReference(
+                    kind = validated.kind,
+                    displayed = validated.results[capability.id]?.content
+                )
+            }
+            event(AssistantRunEvent.ContentReady(validated.content(reference)))
             if (validated.text.isNotBlank()) event(AssistantRunEvent.ReplyDelta(validated.text))
         }
     }

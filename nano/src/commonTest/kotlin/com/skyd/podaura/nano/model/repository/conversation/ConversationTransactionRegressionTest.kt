@@ -117,14 +117,15 @@ class ConversationTransactionRegressionTest {
         runCurrent()
         playerStarted.complete(Unit)
         runCurrent()
-        assertEquals(opening, store.turn(session.id, session.lastTurnId)?.content)
+        val saved = store.turn(id = session.id, turnId = session.lastTurnId)
+        assertEquals(listOf(opening), assertIs<AssistantReplyContent>(saved?.content).savedResults)
         val stopping = launch { repo.stop(session.id) }
         runCurrent()
         releaseWrite.complete(Unit)
         stopping.join()
         val stopped = assertNotNull(store.turn(session.id, session.lastTurnId))
         assertEquals(AssistantTurnStatus.STOPPED, stopped.status)
-        assertEquals(started, stopped.content)
+        assertEquals(listOf(started), assertIs<AssistantReplyContent>(stopped.content).savedResults)
     }
 
     @Test

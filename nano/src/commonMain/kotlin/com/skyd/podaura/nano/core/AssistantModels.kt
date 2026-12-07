@@ -110,6 +110,7 @@ object AssistantLimits {
     // Independent provider token budget, with room for non-ASCII text and structured outputs.
     // Tokens are not characters; provider truncation must still fail protocol validation.
     const val OUTPUT_TOKENS = 16_384
+    const val CAPABILITY_HISTORY_TURNS = 40
     const val HISTORY_TURNS = 6
     const val RESULT_ITEMS = 20
     const val MODEL_CALLS = 20

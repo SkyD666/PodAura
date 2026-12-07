@@ -317,6 +317,7 @@ class PlaylistOrderPlaybackTest {
             val editor = PlaylistContentsEditor(
                 database = database, preferences = preferences, members = repository,
                 additions = AddToPlaylistRepository(database.playlistDao(), database.playlistItemDao()),
+                getDownloads = { emptyList() },
             )
             val bridge = AppPlayerController(editor)
             val identity = verifyShuffleInsertions(

@@ -7,18 +7,123 @@ import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
 import com.skyd.podaura.nano.capabilities.articles.model.bean.*
 import com.skyd.podaura.nano.capabilities.feeds.model.FeedHistoryCodec
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.*
+import com.skyd.podaura.nano.capabilities.playlists.PlaylistCard
+import com.skyd.podaura.nano.capabilities.playlists.PlaylistHistoryCodec
 import com.skyd.podaura.nano.core.*
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.*
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_REFERENCE_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TURN_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
 import java.nio.file.Files
 import kotlin.test.*
 import kotlin.uuid.Uuid
 
 class RoomConversationStoreTest {
-    private val codec = ConversationRecordCodec(listOf(ArticleHistoryCodec, FeedHistoryCodec))
+    private val codec = ConversationRecordCodec(listOf(ArticleHistoryCodec, FeedHistoryCodec, PlaylistHistoryCodec))
+
+    @Test
+    fun capturedDisplayFactsSurviveReopeningWithoutCapabilityDecoding() = runBlocking {
+        val directory = Files.createTempDirectory("nano-card-views").toFile()
+        val path = directory.resolve("history.db").path
+        val id = Uuid.random()
+        val views = (1..10).map { index ->
+            ConversationCardView(
+                key = "$index-card",
+                record = CapabilityRecord(capabilityId = "uninstalled-capability", version = 17, payload = "opaque", fallback = ""),
+            )
+        }
+        val turn = AssistantSessionTurn(id = 2, question = "The last displayed item", cardViews = views)
+        val first = RoomConversationStore(codec = codec, path = { path })
+        val reopened = RoomConversationStore(codec = codec, path = { path })
+        try {
+            first.open()
+            first.commit(metadata = AssistantSessionState(id = id), turn = turn)
+            first.close()
+            reopened.open()
+            assertEquals(views, reopened.turn(id = id, turnId = turn.id)!!.cardViews)
+            assertEquals(mapOf(turn.id to views), reopened.cardViewsByTurn(id = id, throughTurnId = 2, limit = 1))
+            val newer = views.first().copy(record = views.first().record.copy(payload = "new display"))
+            reopened.commit(
+                metadata = AssistantSessionState(id = id),
+                turn = AssistantSessionTurn(id = 3, question = "New question", cardViews = listOf(newer)),
+            )
+            assertEquals(mapOf(turn.id to views), reopened.cardViewsByTurn(id = id, throughTurnId = 2, limit = 1))
+            assertEquals(mapOf(3L to listOf(newer)), reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 1))
+            assertEquals(
+                mapOf(3L to listOf(newer)),
+                reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 50, afterTurnId = 2),
+            )
+            assertTrue(reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 50, afterTurnId = 3).isEmpty())
+        } finally {
+            first.close()
+            reopened.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun damagedDisplayRecordsDoNotHideTheConversationWindow() = runBlocking {
+        val directory = Files.createTempDirectory("nano-damaged-card-views").toFile()
+        val path = directory.resolve("history.db").path
+        val metadata = AssistantSessionState(lastTurnId = 2)
+        val view = ConversationCardView(
+            key = "1-card",
+            record = CapabilityRecord(capabilityId = "unknown", version = 9, payload = "opaque", fallback = ""),
+        )
+        val first = RoomConversationStore(codec = codec, path = { path })
+        val reopened = RoomConversationStore(codec = codec, path = { path })
+        try {
+            first.open()
+            for (id in 1L..2L) {
+                first.commit(
+                    metadata = metadata,
+                    turn = AssistantSessionTurn(id = id, question = "Question $id", reply = "Reply $id", cardViews = listOf(view)),
+                )
+            }
+            first.close()
+            val partlyDamaged = JsonArray(listOf(JsonObject(emptyMap()), Json.encodeToJsonElement(view)))
+            BundledSQLiteDriver().open(path).use { connection ->
+                connection.prepare(
+                    "UPDATE $CONVERSATION_TURN_TABLE_NAME SET ${ConversationTurnRecord.CARD_VIEWS_COLUMN} = ? " +
+                            "WHERE ${ConversationTurnRecord.TURN_ID_COLUMN} = ?"
+                ).use { statement ->
+                    for ((id, value) in listOf(1L to "not json", 2L to partlyDamaged.toString())) {
+                        statement.bindText(1, value)
+                        statement.bindLong(2, id)
+                        statement.step()
+                        statement.reset()
+                    }
+                }
+            }
+            reopened.open()
+            val turns = reopened.window(id = metadata.id, anchor = null, limit = 10).turns
+            assertEquals(listOf("Question 1", "Question 2"), turns.map { it.question })
+            assertEquals(listOf("Reply 1", "Reply 2"), turns.map { it.reply })
+            assertTrue(turns.first().cardViews.isEmpty())
+            assertEquals(listOf(view), turns.last().cardViews)
+
+            val rawPosition = JsonObject(mapOf(
+                "offset" to JsonPrimitive(42),
+                "cardViews" to partlyDamaged,
+            ))
+            val decoded = codec.decode(codec.encode(metadata).copy(position = rawPosition.toString()))
+            assertEquals(42, decoded.position.offset)
+            assertEquals(listOf(view), decoded.position.cardViews)
+        } finally {
+            first.close()
+            reopened.close()
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun realDiskRoundTripRecoversWorkspaceCardsNavigationDraftAndInterruptedReply() = runBlocking {
@@ -80,6 +185,14 @@ class RoomConversationStoreTest {
             first.commit(metadata = meta, turn = turn, workspace = ConversationWorkspace(selectedId = id, lastModelId = "model-config"))
             assertEquals(AssistantTurnStatus.RUNNING, first.summaries(offset = 0, limit = 10).single().status)
             first.close()
+            // v1 used the same three conversation tables, before attachments were added.
+            BundledSQLiteDriver().open(path).use { connection ->
+                connection.execSQL("DROP TABLE $CONVERSATION_ATTACHMENT_REFERENCE_TABLE_NAME")
+                connection.execSQL("DROP TABLE $CONVERSATION_ATTACHMENT_TABLE_NAME")
+                connection.execSQL("ALTER TABLE $CONVERSATION_TURN_TABLE_NAME DROP COLUMN ${ConversationTurnRecord.CARD_VIEWS_COLUMN}")
+                connection.execSQL("UPDATE room_master_table SET identity_hash = '0d1c172fbd68c18333abd5733082b4ac' WHERE id = 42")
+                connection.execSQL("PRAGMA user_version = 1")
+            }
             val reopened = RoomConversationStore(codec = codec, path = { path })
             try {
                 reopened.open()
@@ -97,7 +210,27 @@ class RoomConversationStoreTest {
                 val recoveredFeeds = aggregate.parts[1] as FeedSearchContent
                 assertEquals(feeds, recoveredFeeds)
                 assertFalse(recoveredFeeds.historySnapshot().payload.contains("private.example"))
+                val attachmentId = Uuid.random().toString()
+                val snapshot = PlaylistCard(text = "saved")
+                val card = PlaylistCard(snapshotId = attachmentId, snapshot = snapshot)
+                val updated = recovered.copy(content = aggregate.copy(savedResults = listOf(card)))
+                reopened.commitTurns(id = id, turns = listOf(updated))
+                assertEquals(snapshot, PlaylistHistoryCodec.decodeSnapshot(assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))))
+                assertNull(reopened.attachment(conversationId = Uuid.random(), id = attachmentId))
+                val redisplayed = recovered.copy(id = 2, content = card.copy(snapshot = null))
+                reopened.commitTurns(id = id, turns = listOf(redisplayed))
+                reopened.close()
+                reopened.open()
+                reopened.commitTurns(id = id, turns = listOf(recovered))
+                assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))
+                val moved = redisplayed.copy(id = 3)
+                reopened.commitTurns(id = id, turns = listOf(redisplayed.copy(content = null), moved))
+                assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))
+                reopened.commitTurns(id = id, turns = listOf(moved.copy(content = null)))
+                assertNull(reopened.attachment(conversationId = id, id = attachmentId))
+                reopened.commitTurns(id = id, turns = listOf(updated))
                 reopened.delete(id = id, workspace = ConversationWorkspace())
+                assertNull(reopened.attachment(conversationId = id, id = attachmentId))
                 assertTrue(reopened.tail(id = id, limit = 10).isEmpty())
             } finally {
                 reopened.close()
@@ -257,7 +390,8 @@ class RoomConversationStoreTest {
             store.commit(metadata = meta)
             store.close()
             val driver = BundledSQLiteDriver()
-            for (version in listOf(2L, 99L)) {
+            for (offset in listOf(1L, 100L)) {
+                val version = CONVERSATION_DATABASE_VERSION + offset
                 driver.open(path).use { it.execSQL("PRAGMA user_version = $version") }
                 val failure = assertFailsWith<ConversationStorageException> { store.open() }
                 assertEquals(ConversationStorageState.NEWER_VERSION, failure.state)

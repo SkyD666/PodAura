@@ -7,62 +7,56 @@ import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleField
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.bean.forArticlePrompt
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
-import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
-import com.skyd.podaura.nano.runtime.ReplyLookupTool
-import com.skyd.podaura.nano.runtime.ValidatedAssistantReply
 import com.skyd.podaura.nano.runtime.nanoJson
-import com.skyd.nano.resources.Res
-import com.skyd.nano.resources.nano_article_choose_field
-import com.skyd.nano.resources.nano_article_field_choose
-import com.skyd.nano.resources.nano_article_field_missing
-import com.skyd.nano.resources.nano_article_field_unsupported
-import com.skyd.nano.resources.nano_article_reference_unavailable
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.jetbrains.compose.resources.getString
 import kotlin.time.Instant
 
 internal class ArticleFieldLookup(
     private val source: LocalArticleSearchRepository,
     private val scope: ArticleSearchScope,
     private val references: ArticleReferences,
-) : Tool<ArticleFieldRequest, String>(
+) : Tool<ArticleFieldRequest, JsonObject>(
     argsType = typeToken<ArticleFieldRequest>(),
-    resultType = typeToken<String>(),
+    resultType = typeToken<JsonObject>(),
     name = "lookup_article_field",
-    description = """Read one field for an item in the articles.lookup snapshot. Use its id for articleId and its position for the displayed list number. choiceIds identifies the last clarification options.
-Resolve each title and each display-list position in the current request independently against the lookup items. When both are given, they must refer to the same item. If any reference is missing or ambiguous, or the references point to different items, pass null for articleId so the app can ask the user. An episode's number is part of its identity; list positions come from the recommendation order. Use selectedId only for a clear implicit reference with needsSelection false.
-Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or UNSUPPORTED for other fields. Use KEEP when the user only identifies an item for a pending field, and null if the requested field is unclear. Include the known field even when asking the user to choose the item.""",
-), ReplyLookupTool {
-    override val instructions =
-        "Use lookup_article_field alone for one previously recommended item's title, source or publication date. " +
-                "For a clarification about which recommendation, call it with the requested field and a null articleId to preserve the field."
-
-    override var reply: ValidatedAssistantReply? = null
+    description = "Read TITLE, SOURCE or DATE for an articleId in the current scope. " +
+            "The lookup snapshot includes earlier recommendations with their original positions. " +
+            "Omitting articleId returns available candidates. KEEP reuses a pending field.",
+) {
+    var reference: ArticleReferences? = null
         private set
+    private val state get() = reference ?: references
+    private val readings = mutableListOf<JsonObject>()
+    private val requestedIds = mutableSetOf<String>()
     private val items =
         references.items.take(ArticleSearchLimits.RECOMMENDATIONS).withIndex().toList()
     private val restricted = scope as? ArticleSearchScope.Restricted
-    private var authorized =
-        restricted?.let { scope -> items.filter { it.value.id in scope.articleIds } } ?: items
+    private val referenceIds =
+        items.map { it.value.id }.toSet() + listOfNotNull(references.selectedId)
+    private val visibleIds =
+        referenceIds.filterTo(mutableSetOf()) { restricted == null || it in restricted.articleIds }
+    private val authorized get() = items.filter { it.value.id in visibleIds }
     private var authorizationFailure: AssistantFailure? = null
 
-    override suspend fun prepare() {
+    suspend fun prepare() {
         val scope = restricted?.takeIf { it.feedUrls.isNotEmpty() } ?: return
-        val unchecked = items.map { it.value.id }.filterNot { it in scope.articleIds }
+        val unchecked = referenceIds.filterNot { it in scope.articleIds }
         if (unchecked.isEmpty()) return
         val fromFeeds = try {
             source.resolve(scope = scope, articleIds = unchecked, query = ArticleQuery())
@@ -71,11 +65,10 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
             authorizationFailure = error.error
             return
         }
-        authorized = items.filter { it.value.id in scope.articleIds || it.value.id in fromFeeds }
+        visibleIds += fromFeeds
     }
 
     fun snapshot(titleLimit: Int) = buildJsonObject {
-        val ids = authorized.map { it.value.id }.toSet()
         put("items", buildJsonArray {
             for ((index, item) in authorized) {
                 add(buildJsonObject {
@@ -91,17 +84,23 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
                 })
             }
         })
-        put("selectedId", references.selectedId?.takeIf { it in ids })
-        put("pendingField", references.pendingField?.name)
-        put("needsSelection", references.needsSelection)
-        put("choiceIds", nanoJson.encodeToJsonElement(references.choiceIds.filter { it in ids }))
+        put("selectedId", state.selectedId?.takeIf { it in visibleIds })
+        put("pendingField", state.pendingField?.name)
+        put("needsSelection", state.needsSelection)
+        put("choiceIds", nanoJson.encodeToJsonElement(state.choiceIds.filter { it in visibleIds }))
+        put("fields", buildJsonArray {
+            readings.forEach { reading ->
+                add(buildJsonObject {
+                    for (key in listOf("status", "error", "articleId", "field")) {
+                        reading[key]?.let { put(key, it) }
+                    }
+                    reading["value"]?.jsonPrimitive?.contentOrNull?.let {
+                        put("value", it.forArticlePrompt(titleLimit))
+                    }
+                })
+            }
+        })
     }
-
-    private fun choicesFrom(items: List<IndexedValue<ArticleReference>>) =
-        items.filter { it.value.id in references.choiceIds }.ifEmpty { items }
-
-    private fun IndexedValue<ArticleReference>.choiceLabel() =
-        "${index + 1}. ${value.title.trim()}".trimEnd()
 
     fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? {
         val args = try {
@@ -119,104 +118,121 @@ Set articleField to TITLE, SOURCE (feed or podcast name), DATE (publication), or
         } else null
     }
 
-    override suspend fun execute(args: ArticleFieldRequest): String {
-        reply = null
-        try {
-            reply = resolve(
-                selected = authorized.singleOrNull { it.value.id == args.articleId }?.value,
-                field = args.articleField,
-                choices = choicesFrom(authorized),
-            )
-        } catch (e: AssistantException) {
-            fail(e.error.toString())
+    override suspend fun execute(args: ArticleFieldRequest): JsonObject {
+        val result = try {
+            lookup(args)
+        } catch (error: AssistantException) {
+            buildJsonObject {
+                put("status", "READ_FAILED")
+                put("error", error.error.toString())
+                put("articleId", args.articleId)
+                put("field", args.articleField?.name)
+            }
         }
-        return reply?.text.orEmpty()
+        if (requestedIds.size > 1 && state.selectedId != null) {
+            reference = state.copy(selectedId = null)
+        }
+        readings += result
+        return result
     }
 
-    private suspend fun resolve(
-        selected: ArticleReference?,
-        field: LookupField?,
-        choices: List<IndexedValue<ArticleReference>>,
-    ): ValidatedAssistantReply {
-        val requestedField =
-            if (field == LookupField.KEEP) references.pendingField else field?.field
-        val state = references.copy(
-            selectedId = selected?.id ?: references.selectedId,
-            needsSelection = selected == null,
-            pendingField = requestedField,
-            choiceIds = if (selected == null) choices.map { it.value.id } else emptyList(),
-        )
-        if (field == LookupField.UNSUPPORTED) {
-            return answer(
-                kind = AssistantAnswerKind.UNSUPPORTED,
-                text = getString(Res.string.nano_article_field_unsupported),
-                state = state.copy(
-                    selectedId = selected?.id
-                        ?: references.selectedId.takeUnless { references.needsSelection },
-                    needsSelection = false,
-                    choiceIds = emptyList(),
-                ),
+    private suspend fun lookup(args: ArticleFieldRequest): JsonObject {
+        val id = args.articleId
+        if (id != null && (id.isBlank() || id.length > 256)) fail("INVALID_ARTICLE_ID")
+        val field =
+            if (args.articleField == LookupField.KEEP) state.pendingField else args.articleField?.field
+        val knownOutsideScope =
+            (restricted != null && restricted.feedUrls.isEmpty() && id !in restricted.articleIds) ||
+                    (authorizationFailure == null && id in referenceIds && id !in visibleIds)
+        if (id != null && !knownOutsideScope) requestedIds += id
+        val focusedId = id?.takeIf { requestedIds.size == 1 }
+        if (args.articleField == LookupField.UNSUPPORTED) {
+            reference = state.copy(
+                selectedId = focusedId?.takeIf { it in visibleIds },
+                pendingField = null,
+                needsSelection = false,
+                choiceIds = emptyList(),
             )
+            return buildJsonObject { put("status", "UNSUPPORTED_FIELD") }
         }
-        if (selected == null) {
+        if (id == null || knownOutsideScope) {
             authorizationFailure?.let { throw AssistantException(it) }
-            if (choices.isEmpty()) {
-                return answer(
-                    kind = AssistantAnswerKind.NO_MATCH,
-                    text = getString(Res.string.nano_article_reference_unavailable),
-                    state = state.copy(
-                        selectedId = null,
-                        pendingField = null,
-                        needsSelection = false
-                    ),
+            val choices =
+                authorized.filter { it.value.id in state.choiceIds }.ifEmpty { authorized }
+            reference = state.copy(
+                selectedId = null,
+                pendingField = field.takeIf { choices.isNotEmpty() },
+                needsSelection = choices.isNotEmpty(),
+                choiceIds = choices.map { it.value.id },
+            )
+            return buildJsonObject {
+                put("status", if (id == null) "CANDIDATES" else "ARTICLE_UNAVAILABLE")
+                id?.let { put("articleId", it) }
+                put("field", field?.name)
+                put("candidates", buildJsonArray {
+                    for ((index, item) in choices) {
+                        add(buildJsonObject {
+                            put("id", item.id)
+                            put("position", index + 1)
+                            put("title", item.title.forArticlePrompt(200))
+                        })
+                    }
+                })
+            }
+        }
+        if (field == null) {
+            if (id in visibleIds) {
+                reference = state.copy(
+                    selectedId = focusedId,
+                    pendingField = null,
+                    needsSelection = false,
+                    choiceIds = emptyList()
                 )
             }
-            return answer(
-                kind = AssistantAnswerKind.CLARIFICATION,
-                text = buildString {
-                    append(getString(Res.string.nano_article_field_choose))
-                    for (choice in choices) append('\n').append(choice.choiceLabel())
-                }.take(AssistantLimits.REPLY_CHARS),
-                state = state,
-            )
+            return buildJsonObject {
+                put("articleId", id)
+                put("status", "FIELD_UNSPECIFIED")
+            }
         }
-        if (requestedField == null) {
-            return answer(
-                kind = AssistantAnswerKind.CLARIFICATION,
-                text = getString(Res.string.nano_article_choose_field),
-                state = state,
-            )
-        }
-        val row = source.record(scope = scope, articleId = selected.id) ?: return answer(
-            kind = AssistantAnswerKind.NO_MATCH,
-            text = getString(Res.string.nano_article_reference_unavailable),
-            state = state.copy(pendingField = null),
-        )
-        val answered = state.copy(pendingField = null)
-        val value = when (requestedField) {
-            ArticleField.TITLE -> row.title
-            ArticleField.SOURCE -> row.sourceNickname?.takeIf { it.isNotBlank() } ?: row.sourceTitle
-            ArticleField.DATE -> row.dateMillis?.let {
+        val row = source.record(scope = scope, articleId = id)
+        val value = when (field) {
+            ArticleField.TITLE -> row?.title
+            ArticleField.SOURCE -> row?.sourceNickname?.takeIf { it.isNotBlank() }
+                ?: row?.sourceTitle
+
+            ArticleField.DATE -> row?.dateMillis?.let {
                 Instant.fromEpochMilliseconds(it)
                     .toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
             }
+        }?.takeIf { it.isNotBlank() }?.forArticlePrompt(AssistantLimits.REPLY_CHARS)
+        if (row != null) {
+            visibleIds += id
+            reference = state.copy(
+                selectedId = focusedId,
+                pendingField = null,
+                needsSelection = false,
+                choiceIds = emptyList(),
+                items = state.items.map { item ->
+                    if (item.id == id && field == ArticleField.TITLE) {
+                        item.copy(displayedTitle = value?.takeUnless { it == item.title })
+                    } else item
+                },
+            )
+        } else if (state.selectedId == id) {
+            visibleIds.remove(id)
+            reference = state.copy(selectedId = null)
         }
-        val fieldText = value?.takeIf { it.isNotBlank() }?.let {
-            if (it.length > AssistantLimits.REPLY_CHARS) it.take(AssistantLimits.REPLY_CHARS - 1) + "…" else it
+        return buildJsonObject {
+            put("articleId", id)
+            put("field", field.name)
+            put(
+                "status", when {
+                    row == null -> "ARTICLE_UNAVAILABLE"
+                    value == null -> "FIELD_MISSING"
+                    else -> "FOUND"
+                }
+            )
+            put("value", value)
         }
-        return answer(
-            kind = AssistantAnswerKind.RESULTS,
-            text = fieldText ?: getString(Res.string.nano_article_field_missing),
-            state = if (requestedField == ArticleField.TITLE && fieldText != null) {
-                answered.copy(items = answered.items.map { item ->
-                    if (item.id == selected.id) item.copy(displayedTitle = fieldText.takeUnless { it == item.title }) else item
-                })
-            } else {
-                answered
-            },
-        )
     }
-
-    private fun answer(kind: AssistantAnswerKind, text: String, state: ArticleReferences) =
-        ValidatedAssistantReply(kind = kind, text = text, results = emptyMap(), reference = state)
 }

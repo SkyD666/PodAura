@@ -5,8 +5,6 @@
     <string name="nano_description">テーマや条件を入力すると、Nano がローカルの記事と追加済みのフィードを検索します。</string>
     <string name="nano_memory_notice">会話はアプリを閉じるまでメモリ内にのみ保持されます。質問、関連する記事の抜粋、フィードの説明は、設定したサービスに送信されます。</string>
     <string name="nano_unranked">ローカルの候補記事（モデルによる選定・並べ替え前）</string>
-    <string name="nano_no_matching_articles">検索条件に一致する記事はありませんでした。</string>
-    <string name="nano_no_suitable_recommendations">候補は見つかりましたが、おすすめとして選ばれたものはありませんでした。</string>
     <string name="nano_preparing">リクエストを準備中…</string>
     <string name="nano_searching">ローカルの記事を検索中 · 候補 %1$d 件</string>
     <string name="nano_ranking">記事を選定中 · 候補 %1$d 件</string>
@@ -68,7 +66,6 @@
     <string name="nano_feed_label">追加済みのフィード</string>
     <string name="nano_feed_muted">追加済みのフィード · ミュート中</string>
     <string name="nano_feed_untitled">無題のフィード</string>
-    <string name="nano_no_matching_feeds">検索条件に一致する追加済みのフィードはありませんでした。</string>
     <string name="nano_error_feed_search">追加済みのフィードを検索できませんでした。再試行してください。</string>
     <string name="nano_error_feeds_changed">一部のフィードが変更または削除されました。残っている確認済みの結果のみ表示できます。カードが残っていない場合は再試行してください。</string>
     <string name="nano_history">会話履歴</string>
@@ -134,9 +131,7 @@
     <string name="nano_create_profile">設定を作成</string>
     <string name="nano_save_changes">変更を保存</string>
     <string name="nano_create_and_use">作成して使用</string>
-    <string name="nano_article_field_choose">どのおすすめですか？一覧の番号（例：1、2）かタイトルを入力してください。</string>
-    <string name="nano_article_field_missing">ローカルの記録にその情報はありません。</string>
-    <string name="nano_article_reference_unavailable">現在の検索範囲ではこの記事が見つかりません。</string>
-    <string name="nano_article_choose_field">タイトル、番組名、公開日のどれを知りたいですか？</string>
-    <string name="nano_article_field_unsupported">おすすめのタイトル、番組名、公開日を確認できます。</string>
+    <string name="nano_playlist_confirm_delete">プレイリスト「%1$s」を削除（%2$d 件）</string>
+    <string name="nano_playlist_confirm_clear">「%1$s」を空にする（%2$d 件）</string>
+    <string name="nano_playlist_current_queue">現在の再生キュー</string>
 </resources>

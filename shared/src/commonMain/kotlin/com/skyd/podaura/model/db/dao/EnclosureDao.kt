@@ -62,4 +62,7 @@ interface EnclosureDao {
                 "WHERE ${EnclosureBean.URL_COLUMN} IN (:urls)"
     )
     suspend fun getArticleIdsByUrls(urls: List<String>): List<String>
+
+    @Query("SELECT * FROM $ENCLOSURE_TABLE_NAME WHERE ${EnclosureBean.URL_COLUMN} IN (:urls)")
+    suspend fun getEnclosuresByUrls(urls: List<String>): List<EnclosureBean>
 }

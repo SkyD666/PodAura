@@ -56,24 +56,27 @@ internal class DownloadConversation(
         tools: ConversationToolTurn,
     ): DownloadRequestEvidence {
         val previous = history.lastOrNull { it.id != currentTurnId }
-        val pending = pendingSelections(conversation, currentTurnId).toMutableList()
+        val recent = conversation.recentTurns(
+            limit = AssistantLimits.CAPABILITY_HISTORY_TURNS,
+            throughTurnId = currentTurnId - 1,
+        )
+        val pending = PendingHistory(
+            conversation = conversation,
+            recent = recent,
+            currentTurnId = currentTurnId
+        )
         val resumed = tools.resumed.allParts().filterIsInstance<DownloadContent>()
         val batches = resumed.associateBy { it.originTurnId ?: currentTurnId }.toMutableMap()
-        fun refresh(origin: Long, cards: List<DownloadContent>) {
-            pending.removeAll { it.originTurnId == origin }
-            cards.pendingSelection(origin)?.let(pending::add)
-        }
-        refresh(currentTurnId, resumed)
-        val recent = conversation.recentTurns(
-            limit = HISTORY_PAGE_SIZE,
-            throughTurnId = currentTurnId - 1
-        ).asReversed()
+        pending.update(origin = currentTurnId, cards = resumed)
         return DownloadRequestEvidence(
-            pendingSelections = pending,
+            pendingSelections = pending.selections,
+            loadPendingPage = if (pending.hasOlder) pending::loadPage else null,
+            findPending = if (pending.hasOlder) pending::find else null,
             latestMessageId = previous?.downloadOriginId(),
             currentTurnId = currentTurnId,
-            userMessage = { id -> if (id in 1 until currentTurnId) conversation.turn(id)?.question else null },
-            localFeeds = recent.flatMap { feedEvidence(it.content) }.distinctBy { it.feedUrl },
+            userMessage = pending::readMessage,
+            localFeeds = recent.asReversed().flatMap { feedEvidence(it.content) }
+                .distinctBy { it.feedUrl },
             resumed = resumed,
             submit = { plan ->
                 val card = submitTool(
@@ -90,7 +93,7 @@ internal class DownloadConversation(
                     conversation.turn(origin)?.content.allParts()
                         .filterIsInstance<DownloadContent>()
                 }
-                refresh(origin, choices)
+                pending.update(origin = origin, cards = choices)
                 card
             },
         )
@@ -107,26 +110,66 @@ internal class DownloadConversation(
         content.allParts().filterIsInstance<DownloadContent>().lastOrNull()
             ?.let { it.originTurnId ?: id }
 
-    private suspend fun pendingSelections(
-        conversation: ConversationHistory,
-        currentTurnId: Long,
-    ): List<PendingDownloadSelection> {
-        val pending = mutableListOf<PendingDownloadSelection>()
-        var before = currentTurnId
-        do {
+    private inner class PendingHistory(
+        val conversation: ConversationHistory,
+        val recent: List<AssistantSessionTurn>,
+        val currentTurnId: Long,
+    ) {
+        val selections = recent.mapNotNull { it.pendingDownloadSelection() }.toMutableList()
+        private var before = recent.firstOrNull()?.id ?: currentTurnId
+        var hasOlder = before > 1 && recent.size == AssistantLimits.CAPABILITY_HISTORY_TURNS
+            private set
+
+        fun update(origin: Long, cards: List<DownloadContent>) {
+            selections.removeAll { it.originTurnId == origin }
+            cards.pendingSelection(origin)?.let {
+                selections.add(it)
+                selections.sortBy(PendingDownloadSelection::originTurnId)
+            }
+        }
+
+        suspend fun readMessage(id: Long): String? {
+            if (id !in 1 until currentTurnId) return null
+            recent.firstOrNull { it.id == id }?.let { return it.question }
+            val turn = conversation.turn(id) ?: return null
+            update(origin = id, cards = turn.content.allParts().filterIsInstance<DownloadContent>())
+            return turn.question
+        }
+
+        suspend fun loadPage(offset: Int, limit: Int) {
+            val needed = offset.toLong() + limit + 1
+            while (hasOlder && selections.count { it.originTurnId >= before } < needed) {
+                loadNext()
+            }
+        }
+
+        suspend fun find(ids: Set<String>) {
+            fun found(id: String) = selections.any { batch ->
+                batch.choices.any { it.id == id } || batch.scopeClarifications.any { it.id == id }
+            }
+            while (hasOlder && ids.any { !found(it) }) loadNext()
+        }
+
+        private suspend fun loadNext() {
             val page = conversation.recentCapabilityTurns(
                 capabilityId = DownloadHistoryCodec.capabilityId,
                 beforeTurnId = before,
                 limit = HISTORY_PAGE_SIZE,
             )
-            for (message in page.asReversed()) {
-                val cards = message.content.allParts().filterIsInstance<DownloadContent>()
-                cards.pendingSelection(message.id)?.let(pending::add)
+            for (turn in page) {
+                val selection = turn.pendingDownloadSelection() ?: continue
+                if (selections.none { it.originTurnId == turn.id }) {
+                    selections.add(selection)
+                }
             }
-            before = page.firstOrNull()?.id ?: break
-        } while (page.size == HISTORY_PAGE_SIZE)
-        return pending.sortedBy { it.originTurnId }
+            selections.sortBy(PendingDownloadSelection::originTurnId)
+            before = page.firstOrNull()?.id ?: 0
+            hasOlder = before > 1 && page.size == HISTORY_PAGE_SIZE
+        }
     }
+
+    private fun AssistantSessionTurn.pendingDownloadSelection() =
+        content.allParts().filterIsInstance<DownloadContent>().pendingSelection(id)
 
     private fun List<DownloadContent>.pendingSelection(origin: Long): PendingDownloadSelection? {
         val choices = flatMap { it.availableChoices }
@@ -204,7 +247,7 @@ internal class DownloadConversation(
         val origin =
             if (!sameTurnChoice && plan.originTurnId != null) history.turn(batchId) else null
         val origins = (if (sameTurnChoice) listOfNotNull(local) else {
-            origin?.content.allParts().filterIsInstance<DownloadContent>().orEmpty()
+            origin?.content.allParts().filterIsInstance<DownloadContent>()
         }).matching(plan)
         val submissionId = Uuid.random().toString()
         val (part, updatedOrigin) = prepare(

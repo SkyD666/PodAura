@@ -69,7 +69,7 @@ class KoogArticleSearchRuntimeTest {
         assertTrue(script.paths.all { it == "/gateway/v1/chat/completions" })
         assertTrue(script.requests.all { it["response_format"] == null }) // Manual schema; no unverified native capability.
         assertTrue(script.requests.first().containsKey("tools"))
-        assertTrue(script.requests.last()["tools"] == null || script.requests.last()["tools"] == JsonArray(emptyList()))
+        assertTrue(script.requests.last().getValue("tools").jsonArray.isNotEmpty())
         val toolResult = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
             .single { it["role"]?.jsonPrimitive?.content == "tool" }
         assertEquals("s1", toolResult["tool_call_id"]!!.jsonPrimitive.content)
@@ -128,16 +128,22 @@ class KoogArticleSearchRuntimeTest {
     }
 
     @Test
-    fun unknownContextFailsBeforeNetworkOrArticleAccess() = runTest {
-        val context = object : AssistantContext {
-            override fun snapshot(): AssistantContext = this
+    fun aContextWithoutToolsCanAnswerWithoutArticleAccess() = runTest {
+        withContext(Dispatchers.Default) {
+            val context = object : AssistantContext {
+                override fun snapshot(): AssistantContext = this
+            }
+            val catalog = RecordingCatalog()
+            val script = HttpScript(completion("Which article do you mean?"))
+            val events = script.assistant(catalog).run(
+                request = AssistantTurnRequest(question = "Find articles", context = context),
+                connection = testConnection(),
+            ).toList()
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            assertEquals("Which article do you mean?", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().single().text)
+            assertTrue(script.requests.single()["tools"]?.jsonArray.isNullOrEmpty())
+            assertTrue(catalog.queries.isEmpty())
         }
-        val catalog = RecordingCatalog()
-        val script = HttpScript()
-        val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles", context), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantRunEvent.Failed(AssistantError.INVALID_OUTPUT), events.last())
-        assertTrue(script.requests.isEmpty())
-        assertTrue(catalog.queries.isEmpty())
     }
 
     @Test
@@ -203,17 +209,21 @@ class KoogArticleSearchRuntimeTest {
     } }
 
     @Test
-    fun unknownSelectionGetsOnlyOneRepair() = runTest { withContext(Dispatchers.Default) {
+    fun invalidSelectionsAllowAnotherSearchOrAReply() = runTest { withContext(Dispatchers.Default) {
         val repaired = HttpScript(toolCalls("1" to "{}"), completion(""), selection("invented"), selection("a", text = "Found one."))
         val good = repaired.assistant(RecordingCatalog()).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, good.last())
         assertEquals(4, repaired.requests.size)
-        assertTrue(repaired.requests[3].toString().contains("Previous selection was invalid"))
-        val invalid = HttpScript(toolCalls("1" to "{}"), completion(""), selection("invented"), selection("invented"))
-        val failed = invalid.assistant(RecordingCatalog()).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantError.INVALID_OUTPUT, (failed.last() as AssistantRunEvent.Failed).error)
-        assertFalse(failed.any { it is AssistantRunEvent.ContentReady })
-        assertEquals(4, invalid.requests.size)
+        assertTrue(repaired.requests[3].getValue("tools").jsonArray.isNotEmpty())
+        val retry = HttpScript(
+            toolCalls("1" to "{}"), selection("invented"), selection("another-invented"),
+            toolCalls("2" to "{}"), selection("a", text = "Checked again."),
+        )
+        val catalog = RecordingCatalog()
+        val result = retry.assistant(catalog).run(request = AssistantTurnRequest("Find articles"), connection = testConnection()).toList()
+        assertEquals(2, catalog.queries.size)
+        assertEquals("Checked again.", result.filterIsInstance<AssistantRunEvent.ReplyDelta>().single().text)
+        assertEquals(AssistantRunEvent.Completed, result.last())
     } }
 
     @Test

@@ -11,6 +11,7 @@ import androidx.room3.withWriteTransaction
 import com.skyd.podaura.api.model.bean.playlist.EpisodeMediaSelection
 import com.skyd.podaura.api.model.bean.playlist.MediaFormat
 import com.skyd.podaura.api.model.bean.playlist.Playlist
+import com.skyd.podaura.api.model.bean.playlist.PlaylistContents
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEdit
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEditOptions
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEditResult
@@ -21,6 +22,7 @@ import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.api.model.repository.PlaylistMoveResult
 import com.skyd.podaura.ext.flowOf
 import com.skyd.podaura.ext.getOrDefault
+import com.skyd.podaura.model.bean.playlist.MediaUrlWithArticleIdBean
 import com.skyd.podaura.model.bean.playlist.PlaylistBean
 import com.skyd.podaura.model.bean.playlist.PlaylistViewBean
 import com.skyd.podaura.model.db.AppDatabase
@@ -50,6 +52,7 @@ class PlaylistRepository(
     private val preferences: DataStore<Preferences>,
     private val editor: PlaylistContentsEditor,
     private val pagingConfig: PagingConfig,
+    private val currentQueue: suspend () -> PlaylistContents?,
 ) : BaseRepository(), IPlaylistRepository {
     private val playlistDao = database.playlistDao()
     private val playlistMediaDao = database.playlistItemDao()
@@ -180,14 +183,20 @@ class PlaylistRepository(
         ifNameAbsent: Boolean,
         entries: List<PlaylistEntry>,
     ): PlaylistEditResult =
-        database.withWriteTransaction {
+        editor.writeMedia(::queueSources) { queue, downloads ->
             require(id.isNotBlank())
             if (playlistDao.getPlaylist(id) != null || ifNameAbsent && playlistDao.hasName(name)) {
-                return@withWriteTransaction PlaylistEditResult.Changed
+                return@writeMedia PlaylistEditResult.Changed
             }
-            val add = editor.prepareMediaToAdd(id = id, episodes = episodes, entries = entries)
+            val add = editor.prepareMediaToAdd(
+                id = id,
+                episodes = episodes,
+                entries = entries,
+                queueSources = queue,
+                downloads = downloads,
+            ) ?: return@writeMedia null
             if ((episodes.isNotEmpty() || entries.isNotEmpty()) && add.rows.isEmpty()) {
-                return@withWriteTransaction PlaylistEditResult.NothingPlayable
+                return@writeMedia PlaylistEditResult.NothingPlayable
             }
             val list = PlaylistBean(
                 playlistId = id,
@@ -196,7 +205,7 @@ class PlaylistRepository(
                 createTime = Clock.System.now().toEpochMilliseconds(),
                 deleteMediaOnFinish = false,
             )
-            if (playlistDao.createPlaylist(list) == -1L) return@withWriteTransaction PlaylistEditResult.Changed
+            if (playlistDao.createPlaylist(list) == -1L) return@writeMedia PlaylistEditResult.Changed
             editor.appendToPlaylist(id, add.rows)
             PlaylistEditResult.Applied(
                 add.summarizeAdditions(
@@ -225,8 +234,18 @@ class PlaylistRepository(
     override suspend fun resolveEpisodeMedia(articleIds: List<String>, format: MediaFormat) =
         editor.findEpisodeMedia(articleIds = articleIds, format = format)
 
+    private suspend fun queueSources() = currentQueue()?.media.orEmpty().map {
+        MediaUrlWithArticleIdBean(url = it.url, articleId = it.articleId)
+    }
+
     override suspend fun edit(id: String, edit: PlaylistEdit, editOptions: PlaylistEditOptions) =
-        editor.applyMediaEdit(id = id, edit = edit, editOptions = editOptions, queue = null).result
+        editor.applyMediaEdit(
+            id = id,
+            edit = edit,
+            editOptions = editOptions,
+            queue = null,
+            readQueue = ::queueSources,
+        ).result
 
     fun createPlaylist(name: String): Flow<Unit> = flow {
         check(

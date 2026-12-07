@@ -54,10 +54,10 @@ class NanoMarkdownBudgetTest {
         val valid = AssistantOutput(kind = AssistantAnswerKind.UNSUPPORTED, text = "x".repeat(AssistantLimits.REPLY_CHARS))
         assertEquals(valid.text, modelReply(nanoJson.encodeToString(valid), emptyList()).text)
         assertEquals(valid.text, modelReply(nanoJson.encodeToString(valid.copy(kind = AssistantAnswerKind.RESULTS)), emptyList()).text)
+        assertEquals(valid.text, modelReply(nanoJson.encodeToString(valid.copy(kind = AssistantAnswerKind.NO_MATCH)), emptyList()).text)
         for (invalid in listOf(
             valid.copy(text = " "),
             valid.copy(text = valid.text + "x"),
-            valid.copy(kind = AssistantAnswerKind.NO_MATCH),
             valid.copy(outputs = mapOf("articles" to JsonObject(emptyMap()))),
         )) {
             assertFailsWith<AssistantException> { modelReply(nanoJson.encodeToString(invalid), emptyList()) }

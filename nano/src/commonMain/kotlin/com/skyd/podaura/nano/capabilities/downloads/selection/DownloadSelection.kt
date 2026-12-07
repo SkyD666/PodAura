@@ -5,7 +5,9 @@ import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadExclusion
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
 import io.ktor.http.Url
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonIgnoreUnknownKeys
 
 data class ValidatedDownloadPlan(
     val targets: List<AssistantDownloadTarget>,
@@ -36,13 +38,11 @@ internal data class DownloadSelection(
     val scopeClarificationId: String? = null,
 )
 
-/** The model supplies a URL and its verbatim surrounding text. The source message stays opaque to the app. */
+/** Older tool calls may include citation fields alongside the URL. */
+@OptIn(ExperimentalSerializationApi::class)
+@JsonIgnoreUnknownKeys
 @Serializable
-internal data class DownloadLink(
-    val url: String,
-    val before: String = "",
-    val after: String = "",
-)
+internal data class DownloadLink(val url: String)
 
 @Serializable
 internal data class DownloadFeedSelection(

@@ -16,6 +16,7 @@ fun initKoin(appDeclaration: KoinAppDeclaration = {}) = startKoin {
         fullContentPlatformModule,
         pagingModule,
         repositoryModule,
+        sharedApiModule,
         viewModelModule,
         downloaderModule,
         downloaderDatabaseModule,

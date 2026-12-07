@@ -5,8 +5,6 @@
     <string name="nano_description">Konuyu ve koşulları belirtin. Nano sizin için yerel makaleleri ve eklenmiş akışları arar.</string>
     <string name="nano_memory_notice">Bu sohbet, uygulama kapanana kadar yalnızca bellekte tutulur. Sorularınız, ilgili makale alıntıları ve akış açıklamaları yapılandırdığınız hizmete gönderilir.</string>
     <string name="nano_unranked">Yerel adaylar — model henüz sıralamadı</string>
-    <string name="nano_no_matching_articles">Arama koşullarıyla eşleşen makale bulunamadı.</string>
-    <string name="nano_no_suitable_recommendations">Adaylar bulundu ancak önerilecek bir sonuç seçilmedi.</string>
     <string name="nano_preparing">İstek hazırlanıyor…</string>
     <string name="nano_searching">Yerel makaleler aranıyor · %1$d aday</string>
     <string name="nano_ranking">Makaleler seçiliyor · %1$d aday</string>
@@ -68,7 +66,6 @@
     <string name="nano_feed_label">Eklenmiş akış</string>
     <string name="nano_feed_muted">Eklenmiş akış · sessize alındı</string>
     <string name="nano_feed_untitled">Başlıksız akış</string>
-    <string name="nano_no_matching_feeds">Arama koşullarıyla eşleşen eklenmiş akış bulunamadı.</string>
     <string name="nano_error_feed_search">Eklenmiş akışlar aranamadı. Lütfen tekrar deneyin.</string>
     <string name="nano_error_feeds_changed">Bazı akışlar değişti veya kaldırıldı. Yalnızca kalan doğrulanmış sonuçlar gösterilebilir. Hiç kart kalmadıysa tekrar deneyin.</string>
     <string name="nano_history">Sohbet geçmişi</string>
@@ -134,9 +131,7 @@
     <string name="nano_create_profile">Profil oluştur</string>
     <string name="nano_save_changes">Değişiklikleri kaydet</string>
     <string name="nano_create_and_use">Oluştur ve kullan</string>
-    <string name="nano_article_field_choose">Hangi öneriyi kastediyorsunuz? Liste numarasını (örneğin 1 veya 2) ya da başlığını yazın.</string>
-    <string name="nano_article_field_missing">Yerel kayıtta bu bilgi yok.</string>
-    <string name="nano_article_reference_unavailable">Makale geçerli arama kapsamında bulunamadı.</string>
-    <string name="nano_article_choose_field">Başlığı, podcast adını veya yayın tarihini mi öğrenmek istiyorsunuz?</string>
-    <string name="nano_article_field_unsupported">Önerinin başlığını, podcast adını ve yayın tarihini bulabilirim.</string>
+    <string name="nano_playlist_confirm_delete">“%1$s” adlı çalma listesini sil (%2$d öğe)</string>
+    <string name="nano_playlist_confirm_clear">“%1$s” içindeki tüm öğeleri kaldır (%2$d öğe)</string>
+    <string name="nano_playlist_current_queue">Mevcut oynatma kuyruğu</string>
 </resources>

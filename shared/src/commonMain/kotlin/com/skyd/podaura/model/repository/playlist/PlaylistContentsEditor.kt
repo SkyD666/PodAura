@@ -2,8 +2,10 @@ package com.skyd.podaura.model.repository.playlist
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.room3.TransactionScope
 import androidx.room3.withReadTransaction
 import androidx.room3.withWriteTransaction
+import com.skyd.downloader.Status
 import com.skyd.podaura.api.model.bean.playlist.EpisodeMediaSelection
 import com.skyd.podaura.api.model.bean.playlist.MediaFilter
 import com.skyd.podaura.api.model.bean.playlist.MediaFormat
@@ -21,6 +23,7 @@ import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
 import com.skyd.podaura.api.model.bean.playlist.SortResolution
 import com.skyd.podaura.api.model.bean.playlist.playlistMediaFileName
 import com.skyd.podaura.ext.flowOf
+import com.skyd.podaura.ext.isLocalFile
 import com.skyd.podaura.model.bean.article.EnclosureBean
 import com.skyd.podaura.model.bean.playlist.MediaUrlWithArticleIdBean
 import com.skyd.podaura.model.bean.playlist.PlaylistBean
@@ -28,6 +31,7 @@ import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.model.bean.playlist.movePlaylistItems
 import com.skyd.podaura.model.db.AppDatabase
+import com.skyd.podaura.model.download.DownloadInfoBean
 import com.skyd.podaura.model.preference.behavior.playlist.BasePlaylistSortByPreference.Companion.CREATE_TIME
 import com.skyd.podaura.model.preference.behavior.playlist.BasePlaylistSortByPreference.Companion.MANUAL
 import com.skyd.podaura.model.preference.behavior.playlist.PlaylistMediaSortAscPreference
@@ -36,6 +40,8 @@ import com.skyd.podaura.model.repository.player.isPlaybackFinished
 import com.skyd.podaura.model.repository.player.playHistory
 import com.skyd.podaura.util.media.LocalMediaKind
 import com.skyd.podaura.util.media.detectLocalMediaKind
+import io.github.vinceglb.filekit.PlatformFile
+import io.github.vinceglb.filekit.path
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 
@@ -76,6 +82,7 @@ class PlaylistContentsEditor(
     private val preferences: DataStore<Preferences>,
     private val members: PlaylistMediaRepository,
     private val additions: AddToPlaylistRepository,
+    private val getDownloads: suspend () -> List<DownloadInfoBean>,
 ) {
     private val lists = database.playlistDao()
     private val media = database.playlistItemDao()
@@ -139,6 +146,7 @@ class PlaylistContentsEditor(
                 },
                 feedUrl = article?.article?.feedUrl,
                 feedTitle = row.article?.feed?.title,
+                enclosureUrl = enclosure?.url?.takeIf { row.key.isLocalFile() },
             )
         }
     }
@@ -196,11 +204,49 @@ class PlaylistContentsEditor(
         }
     }
 
+    /** A null result requests current external sources before any write. Read them outside Room's writer. */
+    internal suspend fun <T : Any> writeMedia(
+        readQueue: suspend () -> List<MediaUrlWithArticleIdBean>,
+        write: suspend TransactionScope<T?>.(
+            queue: List<MediaUrlWithArticleIdBean>?,
+            downloads: List<DownloadInfoBean>?,
+        ) -> T?,
+    ): T {
+        database.withWriteTransaction { write(null, null) ?: rollback(null) }?.let { return it }
+        val queue = readQueue()
+        val downloads = getDownloads().filter { it.status == Status.Success }
+        return checkNotNull(database.withWriteTransaction { write(queue, downloads) })
+    }
+
     internal suspend fun prepareMediaToAdd(
         id: String,
         episodes: List<EpisodeMediaSelection>,
         entries: List<PlaylistEntry>,
-    ): Additions {
+        queueSources: List<MediaUrlWithArticleIdBean>?,
+        downloads: List<DownloadInfoBean>?,
+    ): Additions? {
+        val localUrls = entries.map { it.url }.filter { it.isLocalFile() }.toSet()
+        if (downloads == null && localUrls.isNotEmpty()) return null
+        val downloadsByPath = if (localUrls.isEmpty()) {
+            emptyMap()
+        } else {
+            downloads.orEmpty().asSequence()
+                .map { PlatformFile(PlatformFile(it.path), it.fileName).path to it }
+                .filter { it.first in localUrls }
+                .groupBy(keySelector = { it.first }, valueTransform = { it.second })
+        }
+        // Resolve selected download URLs in the same transaction that validates and writes the rows.
+        val ownersByUrl =
+            downloadsByPath.values.flatten().filter { it.articleDownloadSource == null }
+                .map { it.url }.distinct().chunked(900)
+                .flatMap { database.enclosureDao().getEnclosuresByUrls(it) }
+                .groupBy(keySelector = { it.url }, valueTransform = { it.articleId })
+        val downloadOwnersByPath = downloadsByPath.mapValues { (_, tasks) ->
+            tasks.map { task ->
+                task.articleDownloadSource?.let { setOf(it.articleId) }
+                    ?: ownersByUrl[task.url].orEmpty().toSet()
+            }.filter { it.isNotEmpty() }
+        }
         val found =
             loadArticlesById(episodes.map { it.articleId } + entries.mapNotNull { it.articleId })
         val now = Clock.System.now().toEpochMilliseconds()
@@ -240,11 +286,50 @@ class PlaylistContentsEditor(
             urls.forEach { addRow(url = it, articleId = episode.articleId) }
             episode.copy(urls = urls)
         }
+        val fallbackUrls = entries.map { it.url }
+            .filter { downloadOwnersByPath[it].isNullOrEmpty() }.toSet()
+        val sources = fallbackUrls.toList().chunked(900)
+            .flatMap { media.copySources(it) }
+            .plus(queueSources.orEmpty().filter { it.url in fallbackUrls })
+            .groupBy { it.url }
         for (entry in entries) {
-            val validArticle = entry.articleId == null ||
-                    found[entry.articleId]?.articleWithEnclosure?.enclosures?.any { it.isMedia && it.url == entry.url } == true
-            if (entry.url.isNotBlank() && validArticle) {
-                addRow(url = entry.url, articleId = entry.articleId)
+            val articleId = entry.articleId
+            if (entry.url.isBlank() || articleId != null && articleId !in found) {
+                skipped += entry.title
+                continue
+            }
+            val local = entry.url.isLocalFile()
+            val owners = downloadOwnersByPath[entry.url].orEmpty()
+            if (local && owners.isNotEmpty()) {
+                val preparedId = rows[entry.url]?.playlistMediaBean?.articleId
+                if (articleId == null || owners.any { articleId !in it } ||
+                    preparedId != null && preparedId != articleId
+                ) {
+                    skipped += entry.title
+                    continue
+                }
+                addRow(url = entry.url, articleId = articleId)
+                continue
+            }
+            val current = sources[entry.url].orEmpty() + listOfNotNull(
+                rows[entry.url]?.playlistMediaBean?.let {
+                    MediaUrlWithArticleIdBean(url = it.url, articleId = it.articleId)
+                }
+            )
+            if (local && current.any { it.articleId != null && it.articleId != articleId }) {
+                skipped += entry.title
+                continue
+            }
+            val enclosureUrl = entry.enclosureUrl?.takeIf { local } ?: entry.url
+            val episodeMatches = found[articleId]?.articleWithEnclosure?.enclosures?.any {
+                it.url == enclosureUrl && (it.isMedia || local && entry.enclosureUrl != null)
+            } == true
+            if (current.any { it.articleId == articleId } ||
+                (articleId == null && entry.url in downloadsByPath) || episodeMatches
+            ) {
+                addRow(url = entry.url, articleId = articleId)
+            } else if (queueSources == null) {
+                return null
             } else {
                 skipped += entry.title
             }
@@ -284,26 +369,36 @@ class PlaylistContentsEditor(
         edit: PlaylistEdit,
         editOptions: PlaylistEditOptions,
         queue: QueueRows?,
+        readQueue: suspend () -> List<MediaUrlWithArticleIdBean> = {
+            queue?.rows.orEmpty().map { row ->
+                MediaUrlWithArticleIdBean(
+                    url = row.key,
+                    articleId = row.playlistMediaBean.articleId
+                )
+            }
+        },
         queueStillCurrent: () -> Boolean = { true },
-    ): Edited = database.withWriteTransaction {
+    ): Edited = writeMedia(readQueue) { queueSources, downloads ->
         val changed = Edited(PlaylistEditResult.Changed)
-        val target = loadEditTarget(id, queue) ?: return@withWriteTransaction changed
+        val target = loadEditTarget(id, queue) ?: return@writeMedia changed
         checkEditTarget(target = target, edit = edit, options = editOptions)?.let {
-            return@withWriteTransaction Edited(it)
+            return@writeMedia Edited(it)
         }
 
         val additions = (edit as? PlaylistEdit.Add)?.let {
             prepareMediaToAdd(
                 id = id.orEmpty(),
                 episodes = it.episodes,
-                entries = it.entries
-            )
+                entries = it.entries,
+                queueSources = queueSources,
+                downloads = downloads,
+            ) ?: return@writeMedia null
         }
         if (additions != null && additions.rows.isEmpty()) {
-            return@withWriteTransaction Edited(PlaylistEditResult.NothingPlayable)
+            return@writeMedia Edited(PlaylistEditResult.NothingPlayable)
         }
         val added = additions?.rows.orEmpty().filterNot { it.key in target.visibleUrls }
-        if (added.any { it.key in target.savedUrls }) return@withWriteTransaction changed
+        if (added.any { it.key in target.savedUrls }) return@writeMedia changed
         val edited = target.applyChanges(
             edit = edit,
             options = editOptions,

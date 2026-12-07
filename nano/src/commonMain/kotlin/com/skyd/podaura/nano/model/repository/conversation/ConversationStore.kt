@@ -9,6 +9,7 @@ import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
+import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
 import kotlin.uuid.Uuid
@@ -47,6 +48,15 @@ interface ConversationStore {
     ): List<AssistantSessionTurn>
 
     suspend fun turn(id: Uuid, turnId: Long): AssistantSessionTurn?
+    suspend fun attachment(conversationId: Uuid, id: String): String?
+
+    /** Display changes in (afterTurnId, throughTurnId], newest first, without reply or card payloads. */
+    suspend fun cardViewsByTurn(
+        id: Uuid,
+        throughTurnId: Long,
+        limit: Int,
+        afterTurnId: Long = 0,
+    ): Map<Long, List<ConversationCardView>>
 
     /** Returns a page of recent turns for a capability, including its cards in combined replies, in conversation order. */
     suspend fun recentCapabilityTurns(

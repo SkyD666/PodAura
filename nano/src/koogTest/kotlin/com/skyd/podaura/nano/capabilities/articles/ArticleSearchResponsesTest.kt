@@ -103,7 +103,7 @@ class ArticleSearchResponsesTest {
     }
 
     @Test
-    fun rankingFitsAllCandidatesWithoutThePreviousLookupSnapshot() = runTest {
+    fun compactPromptKeepsCandidatesAndTheLookupAvailable() = runTest {
         withContext(Dispatchers.Default) {
             val batches = (1..3).associate { batch ->
                 batch.toString() to List(ArticleSearchLimits.SEARCH_RESULTS) { index ->
@@ -154,7 +154,7 @@ class ArticleSearchResponsesTest {
             val tools = articleSnapshot(script.requests.first())
             val ranking = articleSnapshot(script.requests[1])
             assertEquals(ArticleSearchLimits.RECOMMENDATIONS, tools.getValue("lookup").jsonObject.getValue("items").jsonArray.size)
-            assertFalse("lookup" in ranking)
+            assertTrue("lookup" in ranking)
             assertEquals(ArticleSearchLimits.CANDIDATES, ranking.getValue("candidates").jsonArray.size)
         }
     }
@@ -203,10 +203,8 @@ class ArticleSearchResponsesTest {
                 it["call_id"] == JsonPrimitive("s1") })
             script.requests.drop(2).forEach { assertFalse(it.toString().contains(ENCRYPTED)) }
             val selectionInput = script.requests[2].getValue("input").jsonArray.map { it.jsonObject }
-            val instructions = script.requests[2].developerInstructions()
-            assertTrue(instructions.contains("Select and rank local articles already retrieved"))
-            assertFalse(instructions.contains("Use search_articles"))
-            assertFalse(selectionInput.toString().contains("Search is closed"))
+            assertTrue(script.requests[2].getValue("tools").jsonArray.isNotEmpty())
+            assertTrue(selectionInput.any { "App capability snapshots" in it.toString() })
             assertFalse(events.toString().contains(ENCRYPTED) || events.toString().contains("hidden reasoning"))
             assertEquals("Found one.", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().joinToString("") { it.text })
             assertEquals(1, catalog.queries.size)

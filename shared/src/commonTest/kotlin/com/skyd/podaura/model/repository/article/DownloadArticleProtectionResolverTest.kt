@@ -154,5 +154,12 @@ class DownloadArticleProtectionResolverTest {
             requestedUrls += urls
             return urls.flatMap { articleIdsByUrl[it].orEmpty() }
         }
+
+        override suspend fun getEnclosuresByUrls(urls: List<String>): List<EnclosureBean> =
+            urls.flatMap { url ->
+                articleIdsByUrl[url].orEmpty().map { articleId ->
+                    EnclosureBean(articleId = articleId, url = url, length = 0, type = null)
+                }
+            }
     }
 }

@@ -2,6 +2,8 @@ package com.skyd.podaura.nano.ui.screen.chat
 
 import com.skyd.mvi.MviIntent
 import com.skyd.podaura.nano.core.AssistantAction
+import com.skyd.podaura.nano.core.AssistantContent
+import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import kotlin.uuid.Uuid
 
@@ -51,6 +53,13 @@ sealed interface NanoIntent : MviIntent {
         val position: ConversationPosition,
     ) : NanoIntent
 
+    data class RecordCardView(
+        val conversationId: Uuid,
+        val view: ConversationCardView,
+    ) : NanoIntent {
+        override fun toString() = "RecordCardView($conversationId, [redacted])"
+    }
+
     data object Back : NanoIntent
     data object OpenSettings : NanoIntent
     data object OpenSearch : NanoIntent
@@ -58,3 +67,10 @@ sealed interface NanoIntent : MviIntent {
         override fun toString() = "PerformAction($conversationId, [redacted])"
     }
 }
+
+internal class LoadAttachment(
+    val conversationId: Uuid,
+    val id: String,
+    val decode: (String) -> AssistantContent?,
+    val retry: Boolean,
+) : NanoIntent

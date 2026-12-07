@@ -9,32 +9,33 @@ import com.skyd.downloader.Downloader
 import com.skyd.downloader.Status
 import com.skyd.downloader.db.DownloadDatabase
 import com.skyd.downloader.db.instance
-import com.skyd.downloader.di.downloaderModule
 import com.skyd.downloader.download.DownloadFailureCode
+import com.skyd.podaura.api.model.bean.article.ArticleQuery
+import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.feed.FeedQuery
+import com.skyd.podaura.api.model.repository.IArticleRepository
 import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
-import com.skyd.podaura.di.assistantDownloadHostModule
+import com.skyd.podaura.api.model.repository.IFeedRepository
+import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.model.bean.article.ArticleBean
 import com.skyd.podaura.model.bean.article.EnclosureBean
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.db.AppDatabase
+import com.skyd.podaura.model.db.SearchDomainDatabase
 import com.skyd.podaura.model.db.instance
 import com.skyd.podaura.model.download.ArticleDownloadSource
 import com.skyd.podaura.model.download.decodeArticleDownloadSource
 import com.skyd.podaura.model.preference.data.medialib.MediaLibLocationPreference
-import com.skyd.podaura.model.repository.media.MediaRepository
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.Json
-import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
-import org.koin.dsl.module
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
@@ -70,6 +71,10 @@ class AssistantDownloadRepositoryTest {
         val media = temp.resolve("media").apply { mkdirs() }
         val articles = AppDatabase.instance(
             Room.databaseBuilder<AppDatabase>(temp.resolve("articles.db").path)
+                .setDriver(BundledSQLiteDriver()),
+        )
+        val domains = SearchDomainDatabase.instance(
+            Room.databaseBuilder<SearchDomainDatabase>(temp.resolve("domains.db").path)
                 .setDriver(BundledSQLiteDriver()),
         )
         val downloads = DownloadDatabase.instance(
@@ -117,36 +122,19 @@ class AssistantDownloadRepositoryTest {
         server.start()
         val baseUrl = "http://127.0.0.1:${server.address.port}"
         val prefs = preferencesOf(checkNotNull(MediaLibLocationPreference.key) to media.path)
-        val koin = startKoin {
-            modules(
-                downloaderModule,
-                assistantDownloadHostModule,
-                module {
-                    single { downloads }
-                    single { downloads.downloadDao() }
-                    single { articles.articleDao() }
-                    single { articles.enclosureDao() }
-                    single { articles.feedDao() }
-                    single { articles.groupDao() }
-                    single<DataStore<Preferences>> {
-                        object : DataStore<Preferences> {
-                            override val data = MutableStateFlow(prefs)
-                            override suspend fun updateData(
-                                transform: suspend (Preferences) -> Preferences,
-                            ): Preferences = transform(data.value).also { data.value = it }
-                        }
-                    }
-                    single {
-                        MediaRepository(
-                            json = Json,
-                            feedDao = get(),
-                            articleDao = get(),
-                        )
-                    }
+        val koin = initKoin().koin
+        try {
+            koin.declare(articles)
+            koin.declare(domains)
+            koin.declare(downloads)
+            koin.declare<DataStore<Preferences>>(
+                object : DataStore<Preferences> {
+                    override val data = MutableStateFlow(prefs)
+                    override suspend fun updateData(
+                        transform: suspend (Preferences) -> Preferences,
+                    ): Preferences = transform(data.value).also { data.value = it }
                 },
             )
-        }.koin
-        try {
             val repository = koin.get<IAssistantDownloadRepository>()
             val downloader = koin.get<Downloader>()
             val feedUrl = "$baseUrl/feed"
@@ -186,6 +174,14 @@ class AssistantDownloadRepositoryTest {
                 ),
             )
 
+            val queriedFeed = koin.get<IFeedRepository>()
+                .query(FeedQuery(withinFeedUrls = listOf(feedUrl))).single()
+            assertEquals(feedUrl, queriedFeed.url)
+            val queriedArticle = koin.get<IArticleRepository>().query(
+                scope = ArticleSearchScope.All,
+                query = ArticleQuery(withinArticleIds = listOf(attachment.articleId)),
+            ).single()
+            assertEquals(attachment.articleId, queriedArticle.articleId)
             assertEquals(134, repository.articlesInFeed(AssistantDownloadScope(feedUrl)).size)
             val episodes = repository.articlesInFeed(
                 AssistantDownloadScope(feedUrl = feedUrl, publishedFromMillis = 1, publishedBeforeMillis = 133, limit = 3),
@@ -245,6 +241,7 @@ class AssistantDownloadRepositoryTest {
         } finally {
             stopKoin()
             downloads.close()
+            domains.close()
             articles.close()
             server.stop(0)
             temp.deleteRecursively()

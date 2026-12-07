@@ -316,6 +316,77 @@ class AssistantConversationRepositoryTest {
         assertEquals("backup-key", runtime.connections.last().apiKey)
     }
 
+    @Test
+    fun aRetryUsesTheDisplayFactsCapturedWithTheOriginalQuestion() = runTest {
+        val runtime = Runtime { _, _ -> emit(AssistantRunEvent.Failed(AssistantError.NETWORK)) }
+        val repo = AssistantConversationRepository(
+            assistant = runtime,
+            settings = conversationSettings(),
+            scope = backgroundScope,
+        )
+        repo.editDraft("Remove the last displayed item")
+        val current = repo.state.value.selected
+        val original = CapabilityRecord(capabilityId = "test", version = 1, payload = "51-100", fallback = "")
+        val newer = original.copy(payload = "101-123")
+        val view = ConversationCardView(key = "1-card", record = original)
+        repo.recordCardView(id = current.id, view = view)
+        assertTrue(repo.submit(
+            id = current.id, editorId = current.editorId, revision = current.draftRevision,
+        ))
+        repo.recordCardView(id = current.id, view = view.copy(record = newer))
+        runCurrent()
+        val failed = repo.state.value.selected
+        assertEquals(listOf(ConversationCardView(key = "1-card", record = original)), failed.turns.single().cardViews)
+        assertTrue(repo.submit(
+            id = failed.id,
+            editorId = failed.editorId,
+            revision = failed.draftRevision,
+            retryTurnId = failed.turns.single().id,
+        ))
+        runCurrent()
+        assertEquals(listOf(ConversationCardView(key = "1-card", record = original)), repo.state.value.selected.turns.single().cardViews)
+        assertEquals(listOf(view.copy(record = newer)), repo.state.value.selected.position.cardViews)
+    }
+
+    @Test
+    fun questionsSaveOnlyNewDisplayChangesWithoutDiscardingOlderCards() = runTest {
+        val record = CapabilityRecord(capabilityId = "test", version = 1, payload = "opaque", fallback = "")
+        val store = InMemoryConversationStore()
+        val repo = AssistantConversationRepository(
+            assistant = Runtime { _, _ -> emit(AssistantRunEvent.Completed) },
+            settings = conversationSettings(),
+            store = store,
+            scope = backgroundScope,
+        )
+        repo.editDraft("Question")
+        val session = repo.state.value.selected
+        val views = (1..100).map { ConversationCardView(key = "$it", record = record) }
+        for (view in views) {
+            repo.recordCardView(id = session.id, view = view)
+        }
+        assertTrue(repo.submit(
+            id = session.id,
+            editorId = session.editorId,
+            revision = session.draftRevision,
+        ))
+        val newer = views.first().copy(record = record.copy(payload = "new page"))
+        repo.recordCardView(id = session.id, view = newer)
+        runCurrent()
+        assertEquals(views, store.turn(id = session.id, turnId = 1)!!.cardViews)
+        assertEquals(listOf(newer), repo.state.value.selected.position.cardViews)
+        repo.editDraft("Next question")
+        assertTrue(repo.sendDraft())
+        runCurrent()
+        assertEquals(listOf(newer), store.turn(id = session.id, turnId = 2)!!.cardViews)
+        assertTrue(repo.state.value.selected.position.cardViews.isEmpty())
+        repo.editDraft("No further browsing")
+        assertTrue(repo.sendDraft())
+        runCurrent()
+        assertTrue(store.turn(id = session.id, turnId = 3)!!.cardViews.isEmpty())
+        assertEquals(101, store.cardViewsByTurn(id = session.id, throughTurnId = 3, limit = 50).values.sumOf { it.size })
+        assertEquals(setOf(2L), store.cardViewsByTurn(id = session.id, throughTurnId = 3, limit = 50, afterTurnId = 1).keys)
+    }
+
     @Test fun draftInputLimitRetainsThePreviousDraft() = runTest {
         val settings = conversationSettings()
         val repo = AssistantConversationRepository(assistant = Runtime { _, _ -> }, settings = settings, scope = backgroundScope)
@@ -365,11 +436,17 @@ class AssistantConversationRepositoryTest {
         val settings = conversationSettings()
         val repo = AssistantConversationRepository(assistant = runtime, settings = settings, store = store, scope = backgroundScope)
         repo.editDraft("kept")
+        val view = ConversationCardView(
+            key = "card",
+            record = CapabilityRecord(capabilityId = "test", version = 1, payload = "shown", fallback = ""),
+        )
+        repo.recordCardView(id = repo.state.value.selected.id, view = view)
         failNext = true
         assertTrue(repo.sendDraft())
         runCurrent()
         assertTrue(runtime.requests.isEmpty())
         assertEquals("kept", repo.state.value.selected.draft)
+        assertEquals(listOf(view), repo.state.value.selected.position.cardViews)
         assertTrue(repo.state.value.runningIds.isEmpty())
         assertFalse(repo.sendDraft())
         repo.retrySave()
@@ -377,6 +454,8 @@ class AssistantConversationRepositoryTest {
         assertTrue(repo.sendDraft())
         runCurrent()
         assertEquals(1, runtime.requests.size)
+        assertEquals(listOf(view), memory.turn(id = repo.state.value.selected.id, turnId = 1)!!.cardViews)
+        assertTrue(repo.state.value.selected.position.cardViews.isEmpty())
     }
 
     @Test fun continuousStoreFailuresCannotPreventStopOrFinallyFromReleasingResources() = runTest {

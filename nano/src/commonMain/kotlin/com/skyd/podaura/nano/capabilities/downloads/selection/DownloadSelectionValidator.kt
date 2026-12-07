@@ -19,6 +19,7 @@ import com.skyd.podaura.nano.capabilities.downloads.model.DownloadScopeField
 import com.skyd.podaura.nano.capabilities.downloads.model.downloadEvidence
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import io.ktor.http.URLProtocol
 import io.ktor.http.Url
@@ -47,8 +48,6 @@ internal class DownloadSelectionValidator(
         knownArticles: Map<String, String>,
         feeds: Map<String, DownloadFeedReference>,
         recentArticleIds: List<String> = emptyList(),
-        contextFeedUrls: Set<String> = emptySet(),
-        citedMessages: Collection<String> = emptyList(),
         listedAttachments: Map<String, AssistantDownloadTarget.Attachment> = emptyMap(),
     ): ValidatedDownloadPlan {
         checkSelection(selection.exclusions.all {
@@ -56,8 +55,6 @@ internal class DownloadSelectionValidator(
                     (it.kind != DownloadExclusionKind.FORMAT || it.value.isFormat())
         })
         checkSelection(selection.attachmentFormat == null || selection.attachmentFormat.isFormat())
-        val picked =
-            selection.attachmentIds.map { listedAttachments[it] ?: invalidSelection() }.toSet()
         val pending = request.downloadEvidence.pendingSelections
         val clarification = selection.scopeClarificationId?.let { id ->
             pending.flatMap { batch ->
@@ -77,7 +74,7 @@ internal class DownloadSelectionValidator(
         if (saved != null) {
             checkSelection(
                 selection.feeds.size == 1 && selection.articleIds.isEmpty() &&
-                        selection.articleAlternatives.isEmpty() &&
+                        selection.articleAlternatives.isEmpty() && selection.attachmentIds.isEmpty() &&
                         selection.directLinks.isEmpty() &&
                         selection.recommendationPositions.isEmpty()
             )
@@ -100,10 +97,14 @@ internal class DownloadSelectionValidator(
         val positioned = selection.recommendationPositions.map { position ->
             recentArticleIds.getOrNull(position - 1) ?: invalidSelection()
         }
-        val singles = (selection.articleIds + positioned).distinct()
+        val explicitIds = selection.articleIds + positioned
         val alternatives = selection.articleAlternatives.map {
             it.distinct().also { group -> checkSelection(group.size >= 2) }
         }
+        val singles = explicitIds.ifEmpty {
+            selection.attachmentIds.mapNotNull { listedAttachments[it]?.articleId }
+                .filterNot { id -> alternatives.any { id in it } }
+        }.distinct()
         checkSelection(singles.none { id -> alternatives.any { id in it } })
         val ids = (singles + alternatives.flatten()).distinct()
         checkSelection(ids.isNotEmpty() || selection.feeds.isNotEmpty() || selection.directLinks.isNotEmpty())
@@ -129,20 +130,31 @@ internal class DownloadSelectionValidator(
             )
         }
         val allAttachments = selection.allAttachments || saved?.allAttachments == true
-        checkSelection(picked.isEmpty() || !allAttachments)
+        checkSelection(selection.attachmentIds.isEmpty() || !allAttachments)
+        val currentFiles = if (selection.attachmentIds.any { it !in listedAttachments }) {
+            articles.values.flatMap { row ->
+                row.attachments.map { file ->
+                    AssistantDownloadTarget.Attachment(
+                        articleId = row.articleId,
+                        url = file.url
+                    )
+                }
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val byKey = currentFiles.associateBy { it.key }
+        val byUrl = currentFiles.groupBy { it.url }
+        val picked = selection.attachmentIds.distinct().map { id ->
+            listedAttachments[id] ?: byKey[id] ?: byUrl[id]?.singleOrNull()
+            ?: throw AssistantException(DownloadSelectionError.ATTACHMENT_NOT_IN_SELECTED_ARTICLES)
+        }.distinct()
         val format = saved?.attachmentFormat ?: selection.attachmentFormat
         val feedRows = mutableListOf<Pair<DownloadFeedSelection, List<AssistantDownloadArticle>>>()
         for (proposal in selection.feeds.distinct()) {
             checkSelection(proposal.attachmentFormat == null || proposal.attachmentFormat.isFormat())
-            val candidate = proposal.feedId?.let { feeds[it] ?: invalidSelection() }
-            val feed = candidate?.takeIf { proposed ->
-                saved?.feed?.feedUrl == proposed.feedUrl ||
-                        contextFeedUrls.singleOrNull() == proposed.feedUrl ||
-                        feeds.values.none {
-                            it.feedUrl != proposed.feedUrl && it.title.equals(
-                                proposed.title, ignoreCase = true
-                            )
-                        }
+            val feed = proposal.feedId?.let {
+                feeds[it] ?: throw AssistantException(DownloadSelectionError.UNKNOWN_FEED_ID)
             }
             if (saved?.feed != null) checkSelection(feed?.feedUrl == saved.feed.feedUrl)
             if (feed != null) {
@@ -319,12 +331,6 @@ internal class DownloadSelectionValidator(
                 link.url.startsWith("${address.protocol.name}://", ignoreCase = true) &&
                         address.host.isNotBlank() &&
                         link.url.none(Char::isWhitespace)
-            )
-            val source = link.before + link.url + link.after
-            checkSelection(
-                source == request.question ||
-                        request.history.any { it.question == source } ||
-                        source in citedMessages
             )
             link.url
         }.distinct()
@@ -566,3 +572,7 @@ private fun checkSelection(valid: Boolean) {
 }
 
 private fun invalidSelection(): Nothing = throw AssistantException(AssistantError.INVALID_OUTPUT)
+
+private enum class DownloadSelectionError : AssistantFailure {
+    ATTACHMENT_NOT_IN_SELECTED_ARTICLES, UNKNOWN_FEED_ID,
+}

@@ -30,15 +30,15 @@ internal class PlaylistOperations(
     private val player: IPlayerController,
 ) {
     /** Apply the edit and select the track to record before opening the player. */
-    suspend fun prepare(
+    suspend fun executePlan(
         plan: PlaylistPlan,
-        save: suspend (PlaylistCard) -> Boolean,
+        save: suspend (PlaylistCard) -> Unit,
     ): PlaylistCard =
         when (plan.operation) {
             PlaylistOperation.LIST, PlaylistOperation.VIEW -> error("Expected a playlist edit")
             PlaylistOperation.SORT_LISTS -> {
                 repository.sortPlaylists(checkNotNull(plan.listSort), plan.ascending)
-                plan.result("applied") {
+                plan.result(PlaylistOutcome.APPLIED) {
                     put("order", plan.listSort.name)
                     if (plan.listSort != PlaylistSort.MANUAL) {
                         plan.ascending?.let { put("ascending", it) }
@@ -49,6 +49,8 @@ internal class PlaylistOperations(
             PlaylistOperation.CREATE -> create(plan = plan, save = save)
             else -> withTarget(plan = plan, save = save)
         }
+
+    suspend fun createdPlaylist(id: String) = repository.playlist(id)
 
     private suspend fun currentContents(plan: PlaylistPlan): PlaylistContents? {
         if (plan.queueTarget) return player.currentQueue()
@@ -64,22 +66,24 @@ internal class PlaylistOperations(
 
     private suspend fun withTarget(
         plan: PlaylistPlan,
-        save: suspend (PlaylistCard) -> Boolean,
+        save: suspend (PlaylistCard) -> Unit,
     ): PlaylistCard {
         if (plan.candidates.isNotEmpty()) {
-            return plan.result("multipleMatches") { put("matchingCount", plan.candidates.size) }
+            return plan.result(PlaylistOutcome.MULTIPLE_MATCHES) {
+                put("matchingCount", plan.candidates.size)
+            }
                 .copy(lists = plan.candidates)
         }
         if (!plan.queueTarget && plan.id == null) {
-            return plan.result("playlistMissing")
+            return plan.result(PlaylistOutcome.PLAYLIST_MISSING)
         }
         if (plan.mediaOwnerId != null && plan.id != plan.mediaOwnerId) {
-            return plan.result("targetChanged")
+            return plan.result(PlaylistOutcome.TARGET_CHANGED)
         }
         val contents = currentContents(plan)
-            ?: return plan.result(if (plan.queueTarget) "emptyQueue" else "targetChanged")
+            ?: return plan.result(if (plan.queueTarget) PlaylistOutcome.EMPTY_QUEUE else PlaylistOutcome.TARGET_CHANGED)
         if (plan.queueTarget && plan.queue != contents.queue) {
-            return plan.result("targetChanged")
+            return plan.result(PlaylistOutcome.TARGET_CHANGED)
         }
         val list = contents.playlist
         if (plan.editOptions.expectedSortOrder?.let {
@@ -87,11 +91,11 @@ internal class PlaylistOperations(
             } == true ||
             plan.editOptions.expectedShuffleEnabled?.let { it != contents.shuffled } == true
         ) {
-            return plan.result("targetChanged")
+            return plan.result(PlaylistOutcome.TARGET_CHANGED)
         }
         val sortingQueue = plan.queueTarget && plan.operation == PlaylistOperation.SORT
         if (sortingQueue && contents.shuffled) {
-            return plan.result("unsupportedSortOrder") {
+            return plan.result(PlaylistOutcome.UNSUPPORTED_SORT_ORDER) {
                 put("temporaryQueue", list == null)
                 put("shuffle", contents.shuffled)
             }.copy(playlist = list, queue = contents.queue)
@@ -99,7 +103,7 @@ internal class PlaylistOperations(
         val renamed =
             plan.editOptions.expectedName != null && plan.editOptions.expectedName != list?.name
         if (renamed) {
-            return plan.result("targetChanged")
+            return plan.result(PlaylistOutcome.TARGET_CHANGED)
         }
         val checked = plan.copy(
             targetName = list?.name ?: plan.targetName,
@@ -124,7 +128,7 @@ internal class PlaylistOperations(
     private suspend fun applyToTarget(
         plan: PlaylistPlan,
         contents: PlaylistContents,
-        save: suspend (PlaylistCard) -> Boolean,
+        save: suspend (PlaylistCard) -> Unit,
     ): PlaylistCard {
         val list = contents.playlist
         suspend fun apply(edit: PlaylistEdit) = when (val result = edit(plan, edit)) {
@@ -135,7 +139,7 @@ internal class PlaylistOperations(
                 save = save
             )
 
-            is PlaylistEditResult.SortConflict -> plan.result("sortConflict") {
+            is PlaylistEditResult.SortConflict -> plan.result(PlaylistOutcome.SORT_CONFLICT) {
                 put("currentSort", result.order.name)
                 if (plan.queueTarget) {
                     put("shuffle", contents.shuffled)
@@ -153,9 +157,10 @@ internal class PlaylistOperations(
                         newName = checkNotNull(plan.newName)
                     )
                 ) {
-                    plan.result("applied").copy(playlist = list.copy(name = plan.newName))
+                    plan.result(PlaylistOutcome.APPLIED)
+                        .copy(playlist = list.copy(name = plan.newName))
                 } else {
-                    plan.result("targetChanged")
+                    plan.result(PlaylistOutcome.TARGET_CHANGED)
                 }
             }
 
@@ -167,18 +172,25 @@ internal class PlaylistOperations(
                             repository.sortSettings()
                         } else null,
                 )
-                if (result == PlaylistMoveResult.SORT_CONFLICT) {
-                    val settings = repository.sortSettings()
-                    plan.result("sortConflict") {
-                        put("currentSort", settings.sortBy.name)
-                        put("ascending", settings.ascending)
+                when (result) {
+                    PlaylistMoveResult.SORT_CONFLICT -> {
+                        val settings = repository.sortSettings()
+                        plan.result(PlaylistOutcome.SORT_CONFLICT) {
+                            put("currentSort", settings.sortBy.name)
+                            put("ascending", settings.ascending)
+                        }
                     }
-                } else {
-                    plan.result(result.name) {
-                        if (result == PlaylistMoveResult.MOVED && (plan.manualFrom != null || plan.editOptions.sortConflictResolution == SortResolution.USE_MANUAL)) {
+
+                    PlaylistMoveResult.MOVED -> plan.result(PlaylistOutcome.MOVED) {
+                        if (plan.manualFrom != null || plan.editOptions.sortConflictResolution == SortResolution.USE_MANUAL) {
                             put("currentSort", PlaylistSort.MANUAL.name)
                         }
-                    }.copy(openLibrary = result != PlaylistMoveResult.CHANGED)
+                    }.copy(openLibrary = true)
+
+                    PlaylistMoveResult.UNCHANGED -> plan.result(PlaylistOutcome.UNCHANGED)
+                        .copy(openLibrary = true)
+
+                    PlaylistMoveResult.CHANGED -> plan.result(PlaylistOutcome.CHANGED)
                 }
             }
 
@@ -207,7 +219,7 @@ internal class PlaylistOperations(
 
     private suspend fun create(
         plan: PlaylistPlan,
-        save: suspend (PlaylistCard) -> Boolean,
+        save: suspend (PlaylistCard) -> Unit,
     ): PlaylistCard {
         val id = checkNotNull(plan.id)
         val result = repository.create(
@@ -221,7 +233,7 @@ internal class PlaylistOperations(
             return if (result == PlaylistEditResult.NothingPlayable) {
                 unavailable(plan)
             } else {
-                plan.result("targetChanged")
+                plan.result(PlaylistOutcome.TARGET_CHANGED)
             }
         }
         return applied(plan = plan, changes = result.changes, contents = null, save = save)
@@ -231,10 +243,10 @@ internal class PlaylistOperations(
         plan: PlaylistPlan,
         changes: PlaylistChanges,
         contents: PlaylistContents?,
-        save: suspend (PlaylistCard) -> Boolean,
+        save: suspend (PlaylistCard) -> Unit,
     ): PlaylistCard {
         val creating = plan.operation == PlaylistOperation.CREATE
-        val receipt = plan.result("applied") {
+        val facts = plan.result(PlaylistOutcome.APPLIED) {
             if (creating) {
                 put("created", changes.playlistId == plan.id)
             }
@@ -249,7 +261,9 @@ internal class PlaylistOperations(
                 put("placementApplied", changes.placementApplied)
             }
             plan.editOptions.sortConflictResolution?.let { put("sortResolution", it.name) }
-        }.copy(
+        }
+        if (creating) save(facts.copy(phase = PlaylistPhase.SAVED, openLibrary = true))
+        val receipt = facts.copy(
             playlist = (if (creating) changes.playlistId else contents?.playlist?.id)?.let {
                 repository.playlist(it)
             },
@@ -262,13 +276,10 @@ internal class PlaylistOperations(
         }
         val playback =
             plan.copy(operation = PlaylistOperation.PLAY, id = checkNotNull(changes.playlistId))
-        val saved = save(receipt.copy(phase = PlaylistPhase.SAVED))
-        val current = if (saved) repository.contents(checkNotNull(playback.id)) else null
-        if (current == null) {
-            val outcome = if (saved) "targetChanged" else "playbackNotRequested"
-            return playback.result(outcome).withPrior(receipt.facts)
-                .copy(playlist = receipt.playlist)
-        }
+        save(receipt.copy(phase = PlaylistPhase.SAVED))
+        val current = repository.contents(checkNotNull(playback.id)) ?: return playback.result(
+            PlaylistOutcome.TARGET_CHANGED
+        ).withPrior(receipt.facts).copy(playlist = receipt.playlist)
         val start =
             changes.episodes.firstOrNull { it.articleId == plan.startArticle }?.urls?.firstOrNull()
         return playback.copy(startUrl = start ?: plan.startUrl).preparePlayback(
@@ -287,20 +298,10 @@ internal class PlaylistOperations(
                 urls.sorted().forEach { append(it.length).append(':').append(it) }
             }.encodeUtf8().sha256().hex()
             if (plan.confirmedMembership != membership) {
-                if (plan.confirmedMembership != null) return plan.result("targetChanged")
+                if (plan.confirmedMembership != null) return plan.result(PlaylistOutcome.TARGET_CHANGED)
                 val guarded = plan.copy(confirmedMembership = membership)
-                return guarded.result("confirmationRequired") {
+                return guarded.result(PlaylistOutcome.CONFIRMATION_REQUIRED) {
                     put("matchingCount", urls.size)
-                    filter?.finished?.let { put("finished", it) }
-                    filter?.titleContains?.let { put("titleContains", it.take(200)) }
-                    filter?.format?.let { put("format", it.name) }
-                    filter?.addedFrom?.let { put("addedFrom", it) }
-                    filter?.addedBefore?.let { put("addedBefore", it) }
-                    filter?.feedUrl?.let { url ->
-                        contents.media.firstOrNull { it.feedUrl == url }?.feedTitle?.let {
-                            put("sourceTitle", it.take(200))
-                        }
-                    }
                 }.copy(
                     confirmation = PlaylistConfirmation(plan = guarded),
                     playlist = list,
@@ -316,11 +317,14 @@ internal class PlaylistOperations(
                     expectedUrls = urls.toSet()
                 )
             ) {
-                return plan.result("applied") { put("removed", urls.size) }.copy(openLibrary = true)
+                return plan.result(PlaylistOutcome.APPLIED) { put("removed", urls.size) }
+                    .copy(openLibrary = true)
             }
         } else {
             when (val result = edit(plan, PlaylistEdit.Remove(urls = urls, filter = filter))) {
-                is PlaylistEditResult.Applied -> return plan.result("applied") { counts(result.changes) }
+                is PlaylistEditResult.Applied -> return plan.result(PlaylistOutcome.APPLIED) {
+                    counts(result.changes)
+                }
                     .copy(
                         playlist = list?.id?.let { repository.playlist(it) },
                         queue = contents.queue,
@@ -331,7 +335,7 @@ internal class PlaylistOperations(
                 else -> return failure(plan = plan, contents = contents, result = result)
             }
         }
-        return plan.result("targetChanged")
+        return plan.result(PlaylistOutcome.TARGET_CHANGED)
     }
 
     private suspend fun failure(
@@ -339,7 +343,7 @@ internal class PlaylistOperations(
         contents: PlaylistContents,
         result: PlaylistEditResult
     ): PlaylistCard = when (result) {
-        is PlaylistEditResult.SourceApplied -> plan.result("sourceUpdated") {
+        is PlaylistEditResult.SourceApplied -> plan.result(PlaylistOutcome.SOURCE_UPDATED) {
             counts(changes = result.changes, includeArticleIds = true)
             put("queueUpdated", false)
         }.copy(
@@ -348,11 +352,11 @@ internal class PlaylistOperations(
             shuffled = contents.shuffled
         )
 
-        PlaylistEditResult.EmptyQueue -> plan.result("emptyQueue")
+        PlaylistEditResult.EmptyQueue -> plan.result(PlaylistOutcome.EMPTY_QUEUE)
         PlaylistEditResult.NothingPlayable -> unavailable(plan)
-        PlaylistEditResult.AmbiguousQueue -> plan.result("duplicateQueueEntries")
-        PlaylistEditResult.UnsupportedOrder -> plan.result("unsupportedSortOrder")
-        else -> plan.result("targetChanged")
+        PlaylistEditResult.AmbiguousQueue -> plan.result(PlaylistOutcome.DUPLICATE_QUEUE_ENTRIES)
+        PlaylistEditResult.UnsupportedOrder -> plan.result(PlaylistOutcome.UNSUPPORTED_SORT_ORDER)
+        else -> plan.result(PlaylistOutcome.TARGET_CHANGED)
     }
 
     private suspend fun edit(plan: PlaylistPlan, edit: PlaylistEdit) = if (plan.queueTarget) {
@@ -387,7 +391,7 @@ internal class PlaylistOperations(
         }
     }
 
-    private fun unavailable(plan: PlaylistPlan) = plan.result("nothingPlayable") {
+    private fun unavailable(plan: PlaylistPlan) = plan.result(PlaylistOutcome.NOTHING_PLAYABLE) {
         val skipped = PlaylistChanges(
             skipped = plan.episodes.map { it.title } + plan.sourceRows.map { it.title },
             skippedArticleIds = (plan.episodes.map { it.articleId } + plan.sourceRows.mapNotNull { it.articleId }).distinct(),
@@ -413,7 +417,7 @@ internal fun PlaylistContents.listing(
         targetName = playlist?.name,
         queueTarget = queue != null,
     ),
-) = plan.result("found") { put("count", media.size) }.copy(
+) = plan.result(PlaylistOutcome.FOUND) { put(PlaylistFactKey.COUNT, media.size) }.copy(
     playlist = playlist,
     queue = queue,
     media = media,
@@ -427,7 +431,7 @@ internal fun PlaylistPlan.preparePlayback(
 ): PlaylistCard {
     val list = checkNotNull(contents.playlist)
     if (contents.media.isEmpty() && !unavailableStart && !missingStart && startUrl == null && startArticle == null) {
-        return result("emptyPlaylist").copy(playlist = list)
+        return result(PlaylistOutcome.EMPTY_PLAYLIST).copy(playlist = list)
     }
     val row = when {
         unavailableStart || missingStart -> null
@@ -436,7 +440,7 @@ internal fun PlaylistPlan.preparePlayback(
         else -> contents.media.first()
     }
     if (row == null) {
-        return result("requestedStartUnavailable") {
+        return result(PlaylistOutcome.REQUESTED_START_UNAVAILABLE) {
             put("availableStartCount", contents.media.size)
         }.copy(playlist = list)
     }

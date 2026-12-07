@@ -13,6 +13,7 @@ import com.skyd.podaura.nano.model.repository.conversation.ConversationCapabilit
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
 import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
 import com.skyd.podaura.nano.model.repository.conversation.retrySavedReceipts
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -34,6 +35,7 @@ internal class PlaylistConversation(
             currentTurnId = currentTurnId,
             currentCards = tools.resumed.allParts().filterIsInstance<PlaylistCard>(),
             execute = edits::execute,
+            trackedEdit = edits::trackedEdit,
             choose = edits::choose,
         )
     }
@@ -46,19 +48,28 @@ internal class PlaylistConversation(
         private val pending = mutableMapOf<String, PlaylistCard>()
         private var latest: PlaylistCard? = null
 
-        suspend fun execute(plan: PlaylistPlan): PlaylistCard {
-            val previous = latest?.takeIf { it.confirmation == null }
+        private val actions = PlaylistActionHistory(tools = tools, recover = ::interrupted)
+
+        suspend fun trackedEdit(call: PlaylistToolCall, resolve: suspend () -> PlaylistPlan) =
+            actions.execute(call = call, resolve = resolve, apply = ::execute)
+
+        suspend fun execute(plan: PlaylistPlan): PlaylistStep {
+            val previous = latest?.let(actions::current)?.takeIf {
+                it.phase == PlaylistPhase.FINISHED && it.confirmation == null
+            }
             val marker = PlaylistCard(
                 resultId = previous?.resultId ?: Uuid.random().toString(),
                 facts = previous?.facts.orEmpty(),
+                actions = previous?.actions.orEmpty() + listOfNotNull(plan.action?.copy(firstFact = previous?.facts.orEmpty().size)),
+                pendingActionKey = plan.action?.key,
                 phase = PlaylistPhase.APPLYING,
                 usesTurnReply = true,
             )
-            tools.checkpoint(checkNotNull(marker.resultId), marker)
-            return finish(plan, marker)
+            actions.save(marker)
+            return finish(plan = plan, marker = marker, priorFacts = marker.facts)
         }
 
-        suspend fun choose(choice: PlaylistChoice): PlaylistCard {
+        suspend fun choose(choice: PlaylistChoice): PlaylistStep {
             val origin = if (choice.turn == turnId) null else history.turn(choice.turn)
             val selected = if (choice.turn == turnId) {
                 pending[choice.token]?.selection(choice)
@@ -69,29 +80,81 @@ internal class PlaylistConversation(
             val marker = selected.marker().copy(usesTurnReply = true)
             val slot = checkNotNull(marker.resultId)
             if (origin == null) {
-                tools.checkpoint(slot, marker)
+                actions.save(marker)
             } else {
                 tools.save(slot, marker, origin.id) { current ->
                     current.selection(choice)?.consumed()
                         ?: throw AssistantException(AssistantError.STALE_INPUT)
                 }
             }
+            actions.remember(marker)
             pending.remove(choice.token)
-            return finish(selected.plan, marker)
+            return finish(
+                plan = selected.plan,
+                marker = marker,
+                priorFacts = if (origin == null) selected.card.facts else emptyList(),
+            )
         }
 
-        private suspend fun finish(plan: PlaylistPlan?, marker: PlaylistCard): PlaylistCard {
+        private suspend fun finish(
+            plan: PlaylistPlan?,
+            marker: PlaylistCard,
+            priorFacts: List<JsonObject>
+        ): PlaylistStep {
             val slot = checkNotNull(marker.resultId)
-            val result = prepareCard(plan = plan, marker = marker) { checkpoint ->
-                tools.checkpoint(slot, checkpoint)
-                true
-            } ?: throw AssistantException(AssistantError.CONVERSATION_STORAGE)
+            fun record(card: PlaylistCard, facts: List<JsonObject>): PlaylistCard {
+                val action = marker.actions.lastOrNull { it.key == plan?.action?.key }
+                    ?: return card.copy(actions = marker.actions)
+                val updated = action.copy(
+                    facts = facts,
+                    target = card.playlist,
+                    candidates = card.lists,
+                    articles = plan?.acceptedArticles(facts).orEmpty(),
+                )
+                return card.copy(
+                    actions = marker.actions.map { if (it.key == action.key) updated else it },
+                    pendingActionKey = action.key.takeIf { card.phase != PlaylistPhase.FINISHED },
+                )
+            }
+
+            val result = if (plan == null) {
+                marker
+            } else {
+                val outcome = operations.executePlan(plan) { checkpoint ->
+                    val card = record(checkpoint, checkpoint.facts).copy(resultId = slot)
+                    actions.save(
+                        card.checkedCheckpoint(marker.facts).withConfirmationOrigin(turnId)
+                    )
+                }
+                val prepared = resultCard(
+                    outcome = record(outcome, outcome.facts).withPrior(marker.facts),
+                    plan = plan,
+                    marker = marker,
+                ).withConfirmationOrigin(turnId)
+                actions.save(prepared.playbackCheckpoint())
+                prepared
+            }.withConfirmationOrigin(turnId)
             val card = if (result.phase == PlaylistPhase.OPENING) {
-                operations.awaitPlayback(result).also { tools.checkpoint(slot, it) }
+                val played = operations.awaitPlayback(result)
+                val playback = listOfNotNull(played.facts.lastOrNull())
+                val step =
+                    result.actions.lastOrNull { it.key == plan?.action?.key }?.facts.orEmpty()
+                record(played, step + playback).also { actions.save(it) }
             } else result
             card.confirmation?.let { pending[it.token] = card }
             latest = card
-            return card
+            val recorded = card.actions.lastOrNull { it.key == plan?.action?.key }
+            val facts = recorded?.facts ?: if (card.facts.take(priorFacts.size) == priorFacts) {
+                card.facts.drop(priorFacts.size)
+            } else {
+                card.facts
+            }
+            return PlaylistStep(
+                display = card,
+                receipt = card.copy(facts = facts),
+                articles = recorded?.articles ?: plan?.acceptedArticles(facts).orEmpty(),
+                targetId = card.playlist?.id ?: plan?.id,
+            )
         }
     }
 
@@ -113,7 +176,8 @@ internal class PlaylistConversation(
             val prior = if (origin == null) card.facts else prior(origin)
             val slot = if (origin == null) checkNotNull(card.resultId) else Uuid.random().toString()
             val result = if (plan == null) {
-                checkNotNull(card.confirmation).plan.result("cancelled").withPrior(prior)
+                checkNotNull(card.confirmation).plan.result(PlaylistOutcome.CANCELLED)
+                    .withPrior(prior)
             } else {
                 val saved = prior.any { "chosenBy" !in it }
                 PlaylistCard(
@@ -121,7 +185,12 @@ internal class PlaylistConversation(
                     phase = if (saved) PlaylistPhase.SAVED else PlaylistPhase.APPLYING
                 )
             }
-            return result.copy(resultId = slot, playlist = card.playlist, queue = card.queue)
+            return result.copy(
+                resultId = slot,
+                playlist = card.playlist,
+                queue = card.queue,
+                actions = if (origin == null) card.actions else emptyList(),
+            )
         }
 
         private fun prior(origin: AssistantSessionTurn): List<JsonObject> {
@@ -143,7 +212,13 @@ internal class PlaylistConversation(
         choice: PlaylistChoice,
         origin: AssistantSessionTurn? = null
     ): Selection? {
-        if (confirmation?.token != choice.token || isConversationPreview) return null
+        val pending = confirmation ?: return null
+        if (pending.token != choice.token ||
+            pending.originTurnId != choice.turn ||
+            isConversationPreview
+        ) {
+            return null
+        }
         return Selection(origin = origin, card = this, option = choice.option)
     }
 
@@ -163,20 +238,6 @@ internal class PlaylistConversation(
             val current = conversation.refresh(turn)
             conversation.retrySavedReceipts(current)
         }
-    }
-
-    private suspend fun prepareCard(
-        plan: PlaylistPlan?,
-        marker: PlaylistCard,
-        save: suspend (PlaylistCard) -> Boolean,
-    ): PlaylistCard? {
-        if (plan == null) return marker
-        val outcome = operations.prepare(plan) { checkpoint ->
-            save(checkpoint.copy(resultId = marker.resultId).checkedCheckpoint(marker.facts))
-        }
-        val result =
-            resultCard(outcome = outcome.withPrior(marker.facts), plan = plan, marker = marker)
-        return result.takeIf { save(it.playbackCheckpoint()) }
     }
 
     private fun PlaylistCard.checkedCheckpoint(prior: List<JsonObject>): PlaylistCard {
@@ -205,18 +266,21 @@ internal class PlaylistConversation(
 
         val last = result.facts.lastOrNull()
         val summary = buildJsonObject {
-            put("operation", last?.get("operation") ?: JsonPrimitive(plan.operation.name))
             put(
-                "outcome",
-                if (result.confirmation != null) JsonPrimitive("actionTooLarge")
-                else last?.get("outcome") ?: JsonPrimitive("actionTooLarge")
+                PlaylistFactKey.OPERATION,
+                last?.get(PlaylistFactKey.OPERATION) ?: JsonPrimitive(plan.operation.name)
+            )
+            val outcome = last?.get(PlaylistFactKey.OUTCOME)?.takeIf { result.confirmation == null }
+            put(
+                PlaylistFactKey.OUTCOME,
+                outcome ?: JsonPrimitive(PlaylistOutcome.ACTION_TOO_LARGE.name)
             )
             put("detailsTruncated", true)
         }
         val facts = if (result.phase == PlaylistPhase.OPENING) {
             listOf(summary, buildJsonObject {
-                put("operation", PlaylistOperation.PLAY.name)
-                put("outcome", "playbackNotRequested")
+                put(PlaylistFactKey.OPERATION, PlaylistOperation.PLAY.name)
+                put(PlaylistFactKey.OUTCOME, PlaylistOutcome.PLAYBACK_NOT_REQUESTED.name)
             })
         } else {
             listOf(summary)
@@ -225,6 +289,7 @@ internal class PlaylistConversation(
             resultId = result.resultId,
             usesTurnReply = result.usesTurnReply,
             facts = facts,
+            actions = result.actions,
             openLibrary = result.openLibrary,
         )
     }
@@ -232,18 +297,81 @@ internal class PlaylistConversation(
     private fun AssistantSessionTurn.cardForResult(resultId: String): PlaylistCard? =
         content.allParts().filterIsInstance<PlaylistCard>().singleOrNull { it.resultId == resultId }
 
-    private fun interrupted(card: PlaylistCard): PlaylistCard {
+    private suspend fun interrupted(card: PlaylistCard): PlaylistCard {
+        val action = card.actions.lastOrNull { it.key == card.pendingActionKey }
+        if (action != null) {
+            val create = action.operation == PlaylistOperation.CREATE
+            var target = action.target
+            var targetLookup: String? = null
+            if (create && target == null && action.targetId != null) {
+                try {
+                    target = operations.createdPlaylist(action.targetId)
+                    if (target == null) targetLookup = PlaylistOutcome.PLAYLIST_MISSING.name
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    targetLookup = PlaylistQueryError.READ_FAILED.name
+                }
+            }
+            val prior = action.facts
+            val facts = prior.toMutableList()
+            if (create && prior.isEmpty()) {
+                facts += buildJsonObject {
+                    put(PlaylistFactKey.OPERATION, PlaylistOperation.CREATE.name)
+                    put("targetId", action.targetId)
+                    val outcome =
+                        if (target == null) PlaylistOutcome.EDIT_OUTCOME_UNKNOWN else PlaylistOutcome.APPLIED
+                    put(PlaylistFactKey.OUTCOME, outcome.name)
+                    targetLookup?.let { put(PlaylistFactKey.TARGET_LOOKUP, it) }
+                    put("detailsUnavailable", true)
+                    if (target != null) put("created", true)
+                }
+            }
+            if (!create || action.play && (target != null || prior.isNotEmpty())) {
+                val playback = if (card.phase == PlaylistPhase.OPENING) {
+                    PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN
+                } else {
+                    PlaylistOutcome.PLAYBACK_NOT_REQUESTED
+                }
+                facts += card.facts.lastOrNull()?.takeIf {
+                    it.playlistOperation == PlaylistOperation.PLAY && it.playlistOutcome == playback
+                } ?: buildJsonObject {
+                    put(PlaylistFactKey.OPERATION, PlaylistOperation.PLAY.name)
+                    put("targetId", action.targetId)
+                    put(PlaylistFactKey.OUTCOME, playback.name)
+                }
+            }
+            val prefix = card.facts.take(action.firstFact)
+            val updated = action.copy(
+                facts = facts,
+                target = target,
+                recovery = if (facts.any { it.playlistOutcome?.isUnknown == true }) {
+                    PlaylistRecovery.UNKNOWN
+                } else {
+                    PlaylistRecovery.CONFIRMED
+                },
+            )
+            return card.copy(
+                phase = PlaylistPhase.FINISHED,
+                playlist = target,
+                playback = null,
+                replyError = AssistantError.STREAM_INTERRUPTED,
+                facts = prefix + facts,
+                actions = card.actions.map { if (it.key == action.key) updated else it },
+                pendingActionKey = null,
+            )
+        }
         val outcome = when (card.phase) {
-            PlaylistPhase.APPLYING -> "editOutcomeUnknown"
-            PlaylistPhase.SAVED -> "playbackNotRequested"
-            PlaylistPhase.OPENING -> "playbackOutcomeUnknown"
+            PlaylistPhase.APPLYING -> PlaylistOutcome.EDIT_OUTCOME_UNKNOWN
+            PlaylistPhase.SAVED -> PlaylistOutcome.PLAYBACK_NOT_REQUESTED
+            PlaylistPhase.OPENING -> PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN
             PlaylistPhase.FINISHED -> return card
         }
         val checkpoint = card.facts.lastOrNull()?.takeIf {
-            card.phase == PlaylistPhase.OPENING && it["outcome"] == JsonPrimitive(outcome)
+            card.phase == PlaylistPhase.OPENING && it.playlistOutcome == outcome
         }
         val receipt = checkpoint
-            ?: buildJsonObject { put("outcome", outcome) }
+            ?: buildJsonObject { put(PlaylistFactKey.OUTCOME, outcome.name) }
         return card.copy(
             text = "",
             phase = PlaylistPhase.FINISHED,

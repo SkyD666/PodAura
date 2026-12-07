@@ -23,7 +23,7 @@ data class Playlist(
 
 /**
  * One media URL in a saved playlist or the current playback queue.
- * Adding both the audio and video versions of an episode gives each version its own entry.
+ * A row captured by the application retains its local-file association after the source queue changes.
  */
 @Serializable
 data class PlaylistEntry(
@@ -35,6 +35,8 @@ data class PlaylistEntry(
     val feedTitle: String? = null,
     val format: MediaFormat = MediaFormat.ALL,
     val feedUrl: String? = null,
+    /** Original enclosure associated with this local file when the application captured the row. */
+    val enclosureUrl: String? = null,
 )
 
 @Serializable
@@ -42,8 +44,7 @@ enum class MediaFormat { ALL, AUDIO, VIDEO }
 
 /**
  * Groups the attachments chosen from one episode in display order.
- * A single selection can hold both the audio and video URLs. Before adding a [PlaylistEntry],
- * the repository checks that its URL still belongs to [articleId].
+ * The repository checks that the selected media URLs still belong to [articleId] when adding them.
  */
 @Serializable
 data class EpisodeMediaSelection(

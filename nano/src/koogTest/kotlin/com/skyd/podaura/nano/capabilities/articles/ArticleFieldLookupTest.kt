@@ -126,8 +126,42 @@ class ArticleFieldLookupTest {
         history = history.toList(),
     )
 
-    private fun lookupScript(arguments: String) =
-        HttpScript(responsesReply(responsesCall(id = "lookup", arguments = arguments, name = "lookup_article_field")))
+    private fun lookupScript(arguments: String) = HttpScript(
+        responsesReply(responsesCall(id = "lookup", arguments = arguments, name = "lookup_article_field")),
+    ) { request ->
+        val output = request.getValue("input").jsonArray.last { it.jsonObject["type"] == JsonPrimitive("function_call_output") }
+            .jsonObject.getValue("output").jsonPrimitive.content
+        val receipt = runCatching {
+            when (val value = nanoJson.parseToJsonElement(output)) {
+                is JsonPrimitive -> nanoJson.parseToJsonElement(value.content).jsonObject
+                else -> value.jsonObject
+            }
+        }.getOrNull()
+        val candidates = receipt?.get("candidates")?.jsonArray.orEmpty()
+        val (kind, text) = when (receipt?.get("status")?.jsonPrimitive?.content) {
+            "FOUND" -> AssistantAnswerKind.RESULTS to receipt.getValue("value").jsonPrimitive.content
+            "FIELD_MISSING" -> AssistantAnswerKind.RESULTS to "The field is missing."
+            "UNSUPPORTED_FIELD" -> AssistantAnswerKind.UNSUPPORTED to "That field is unavailable."
+            "FIELD_UNSPECIFIED" -> AssistantAnswerKind.CLARIFICATION to "Which field?"
+            "CANDIDATES", "ARTICLE_UNAVAILABLE" -> if (candidates.isEmpty()) {
+                AssistantAnswerKind.RESULTS to "No available item."
+            } else {
+                val labels = candidates.joinToString { entry ->
+                    val item = entry.jsonObject
+                    "${item.getValue("position")}. ${item.getValue("title").jsonPrimitive.content}"
+                }
+                AssistantAnswerKind.CLARIFICATION to "Which item? $labels"
+            }
+            else -> {
+                assertTrue(ArticleSearchError.LOCAL_SEARCH.name in output, output)
+                AssistantAnswerKind.RESULTS to "The database could not be read."
+            }
+        }
+        responsesReply(responsesMessage(buildJsonObject {
+            put("kind", kind.name)
+            put("text", text)
+        }.toString()))
+    }
 
     private suspend fun runLookup(
         request: AssistantTurnRequest,
@@ -139,7 +173,7 @@ class ArticleFieldLookupTest {
             httpClient = script::client,
         )
         val events = runtime.run(request = request, connection = astra()).toList()
-        assertEquals(listOf("/v1/responses"), script.paths)
+        assertTrue(script.paths.all { it == "/v1/responses" })
         return events
     }
 
@@ -172,28 +206,28 @@ class ArticleFieldLookupTest {
     }
 
     private fun lookupSnapshot(script: HttpScript): JsonObject {
-        val snapshot = script.requests.single().getValue("input").jsonArray.last().jsonObject
+        val snapshot = script.requests.first().getValue("input").jsonArray.last().jsonObject
             .getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content
             .substringAfter('\n')
         return nanoJson.parseToJsonElement(snapshot).jsonObject.getValue("articles").jsonObject.getValue("lookup").jsonObject
     }
 
     @Test
-    fun geminiFunctionCallReturnsTheLocalFieldInOneRequest() = runTest {
+    fun geminiReturnsTheVerifiedFieldToTheModelForItsReply() = runTest {
         withContext(Dispatchers.Default) {
             val parts = """[{"functionCall":{"name":"lookup_article_field","args":{"articleId":"b","articleField":"SOURCE"}}}]"""
             val script = NativeScript(
                 protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
-                replies = listOf(HttpReply(gemini(parts))),
+                replies = listOf(HttpReply(gemini(parts)), HttpReply(gemini("""[{"text":"It is from Fresh podcast."}]"""))),
             )
             val runtime = KoogAssistantRuntime(
                 capabilities = testCapabilities(source, emptyFeedSource()),
                 httpClient = script::client,
             )
             val events = runtime.run(request = request("Which podcast?", history("b")), connection = script.connection).toList()
-            assertEquals("Fresh podcast", content(events).text)
-            assertEquals(listOf("/gateway/v1beta/models/native-model:generateContent"), script.paths)
-            val declarations = script.requests.single().getValue("tools").jsonArray.single().jsonObject
+            assertEquals("It is from Fresh podcast.", content(events).text)
+            assertTrue(script.requests.last().toString().contains("Fresh podcast"))
+            val declarations = script.requests.first().getValue("tools").jsonArray.single().jsonObject
                 .getValue("functionDeclarations").jsonArray
             val lookup = declarations.map { it.jsonObject }.single { it["name"] == JsonPrimitive("lookup_article_field") }
             val parameters = lookup.getValue("parameters").jsonObject
@@ -280,7 +314,7 @@ class ArticleFieldLookupTest {
     }
 
     @Test
-    fun copiedEntrySelectsTheItemAndAsksForTheFieldLocally() = runTest {
+    fun aMissingFieldCanBeClarifiedByTheModel() = runTest {
         withContext(Dispatchers.Default) {
             val answer = select(request("2. Beta", pending("Alpha", "Beta", pendingField = null)), "b")
             val references = assertIs<ArticleReferences>(answer.reference)
@@ -318,7 +352,7 @@ class ArticleFieldLookupTest {
             val model = content(runLookup(prose, lookupScript("""{"articleId":"b","articleField":"KEEP"}""")))
 
             for (answer in listOf(numbered, model)) {
-                assertEquals(AssistantAnswerKind.NO_MATCH, answer.kind)
+                assertEquals("No available item.", answer.text)
                 val references = assertIs<ArticleReferences>(answer.reference)
                 assertFalse(references.needsSelection)
                 assertNull(references.pendingField)
@@ -348,18 +382,19 @@ class ArticleFieldLookupTest {
     }
 
     @Test
-    fun onlyIdsFromTheActiveRecommendationsCanBeRead() = runTest {
+    fun explicitArticleIdsCanBeReadWithoutPriorRecommendations() = runTest {
         withContext(Dispatchers.Default) {
-            val request = request("Which podcast made it?", history("old"), history("a", "b"))
-            for (id in listOf("old", "invented")) {
-                val answer = content(runLookup(request, lookupScript("""{"articleId":"$id","articleField":"SOURCE"}""")))
-                assertEquals(AssistantAnswerKind.CLARIFICATION, answer.kind)
-                assertNull(assertIs<ArticleReferences>(answer.reference).selectedId)
-            }
-            assertTrue(queries.isEmpty())
-            val answer = content(runLookup(request, lookupScript("""{"articleId":"b","articleField":"SOURCE"}""")))
+            val request = request("Which podcast made this episode?")
+            val result = runLookup(request, lookupScript("""{"articleId":"b","articleField":"SOURCE"}"""))
+            val answer = content(result)
             assertEquals("Fresh podcast", answer.text)
-            assertEquals(listOf("b"), queries.single().withinArticleIds)
+            val followup = lookupScript("""{"articleId":"b","articleField":"DATE"}""")
+            val next = request("When did it come out?", restored(request.question, answer))
+            assertEquals(date, content(runLookup(next, followup)).text)
+            assertEquals("b", lookupSnapshot(followup).getValue("selectedId").jsonPrimitive.content)
+            val absent = runLookup(request, lookupScript("""{"articleId":"old","articleField":"SOURCE"}"""))
+            assertEquals("No available item.", content(absent).text)
+            assertEquals(listOf("b", "b", "old"), queries.map { it.withinArticleIds?.single() })
         }
     }
 
@@ -500,7 +535,7 @@ class ArticleFieldLookupTest {
             assertEquals(listOf(JsonPrimitive(2), JsonPrimitive(3)), items.map { it["position"] })
             assertEquals(listOf("c"), lookup.getValue("choiceIds").jsonArray.map { it.jsonPrimitive.content })
             assertEquals(JsonPrimitive("DATE"), lookup["pendingField"])
-            assertFalse(script.requests.single().toString().contains("retired", ignoreCase = true))
+            assertFalse(script.requests.first().toString().contains("retired", ignoreCase = true))
             assertEquals(listOf("b"), queries.single().withinArticleIds)
         }
     }
@@ -570,6 +605,104 @@ class ArticleFieldLookupTest {
     }
 
     @Test
+    fun aPlainTextQuestionKeepsTheFieldForTheNextTurn() = runTest {
+        withContext(Dispatchers.Default) {
+            val question = "Which date?"
+            val script = HttpScript(
+                responsesReply(responsesCall(id = "date", name = "lookup_article_field", arguments = """{"articleField":"DATE"}""")),
+                responsesReply(responsesMessage("Which episode do you mean?")),
+            )
+            val reply = content(runLookup(request(question, history("a", "b")), script))
+            val next = request("The second", restored(question, reply))
+            assertEquals(listOf("a", "b"), latestArticleReferences(next)?.choiceIds)
+            assertEquals(date, select(next, "b").text)
+        }
+    }
+
+    @Test
+    fun comparingTwoEpisodesDoesNotFocusTheLastOneRead() = runTest {
+        withContext(Dispatchers.Default) {
+            val question = "Compare A and B and recommend one."
+            val calls = listOf("a", "b").map { id ->
+                responsesCall(id = id, name = "lookup_article_field", arguments = """{"articleId":"$id","articleField":"DATE"}""")
+            }
+            for (unreadable in listOf(null, "a", "b")) {
+                val reads = mutableListOf<String>()
+                val catalog = LocalArticleSearchRepository(object : IArticleRepository {
+                    override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery): List<ArticleRecord> {
+                        val id = checkNotNull(query.withinArticleIds).single()
+                        reads += id
+                        if (id == unreadable) error("Temporary read failure")
+                        return listOf(checkNotNull(row).copy(articleId = id))
+                    }
+                })
+                val script = HttpScript(
+                    responsesReply(*calls.toTypedArray()),
+                    responsesReply(responsesMessage(if (unreadable == null) "I recommend A." else "One date is unavailable.")),
+                )
+                val shown = if (unreadable == null) listOf("a", "b") else listOf("b", "c")
+                val turn = request(question, history(*shown.toTypedArray())).copy(
+                    context = ArticleSearchContext(ArticleSearchScope.Restricted(articleIds = setOf("a", "b"))),
+                )
+                val reply = content(runLookup(request = turn, script = script, catalog = catalog))
+                val references = assertNotNull(latestArticleReferences(request("Download it", restored(question, reply))))
+                assertEquals(listOf("a", "b"), reads)
+                assertEquals(shown, references.items.map { it.id })
+                assertNull(references.selectedId)
+            }
+        }
+    }
+
+    @Test
+    fun aFinalClarificationKeepsTheDisplayedOrderAndAnAbandonedLookupEnds() = runTest {
+        val request = request("Which date?", history("a", "b"))
+        val capability = assertNotNull(ArticleSearchCapability.create(source = source, request = request))
+        capability.prepare()
+        capability.tools.filterIsInstance<ArticleFieldLookup>().single().execute(ArticleFieldRequest(articleField = LookupField.DATE))
+        val displayed = ArticleSearchContent.recommendations(ValidatedAssistantAnswer(
+            kind = AssistantAnswerKind.RESULTS,
+            text = "",
+            articles = articleSearchHistory(listOf(history("b", "a"))).single().articles,
+        ))
+        val kind = AssistantAnswerKind.CLARIFICATION
+        val reply = AssistantReplyContent(
+            parts = listOf(displayed),
+            kind = kind,
+            text = "**Which** of these episodes?",
+            reference = capability.replyReference(kind = kind, displayed = displayed),
+        )
+        val saved = restored("Which date?", reply)
+        val next = assertNotNull(latestArticleReferences(request("The second", saved)))
+        assertEquals(listOf("b", "a"), next.choiceIds)
+        assertEquals(ArticleField.DATE, next.pendingField)
+        val ended = assertNotNull(capability.replyReference(kind = AssistantAnswerKind.RESULTS, displayed = null))
+        assertNull(ended.pendingField)
+        assertFalse(ended.needsSelection)
+    }
+
+    @Test
+    fun anExplicitLookupRechecksTheScopeAfterATransientReadFailure() = runTest {
+        withContext(Dispatchers.Default) {
+            val reads = mutableListOf<Int>()
+            val catalog = LocalArticleSearchRepository(object : IArticleRepository {
+                override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery): List<ArticleRecord> {
+                    reads += query.limit
+                    if (reads.size == 1) error("temporary failure")
+                    return listOfNotNull(row)
+                }
+            })
+            val request = AssistantTurnRequest(
+                question = "Which podcast?",
+                context = ArticleSearchContext(ArticleSearchScope.Restricted(feedUrls = setOf("subscribed"))),
+                latestLocalSnapshot = history("b").content,
+            )
+            val script = lookupScript("""{"articleId":"b","articleField":"SOURCE"}""")
+            assertEquals("Fresh podcast", content(runLookup(request = request, script = script, catalog = catalog)).text)
+            assertEquals(listOf(ArticleSearchLimits.SEARCH_RESULTS, 1), reads)
+        }
+    }
+
+    @Test
     fun unavailableFeedScopeOnlyFailsARequestedLookup() = runTest {
         withContext(Dispatchers.Default) {
             val catalog = LocalArticleSearchRepository(object : IArticleRepository {
@@ -590,7 +723,7 @@ class ArticleFieldLookupTest {
 
             val lookup = lookupScript("""{"articleId":"b","articleField":"DATE"}""")
             val failed = runLookup(request = request.copy(question = "Publication date?"), script = lookup, catalog = catalog)
-            assertEquals(AssistantRunEvent.Failed(ArticleSearchError.LOCAL_SEARCH), failed.last())
+            assertEquals("The database could not be read.", content(failed).text)
         }
     }
 
@@ -616,11 +749,11 @@ class ArticleFieldLookupTest {
             assertNotNull(missing.reference)
             row = row?.copy(articleId = "outside")
             val unavailable = content(runLookup(question = "Publication date?", json = lookup, history = last))
-            assertEquals(AssistantAnswerKind.NO_MATCH, unavailable.kind)
+            assertEquals("No available item.", unavailable.text)
             assertTrue(missing.text != unavailable.text)
             fail = true
             val failed = runLookup(question = "Publication date?", json = lookup, history = last)
-            assertEquals(AssistantRunEvent.Failed(ArticleSearchError.LOCAL_SEARCH), failed.last())
+            assertEquals("The database could not be read.", content(failed).text)
             assertEquals(List(3) { listOf("b") }, queries.map { it.withinArticleIds })
         }
     }

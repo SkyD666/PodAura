@@ -1,7 +1,5 @@
 package com.skyd.podaura.app
 
-import com.skyd.podaura.di.articleQueryModule
-import com.skyd.podaura.di.feedQueryModule
 import com.skyd.podaura.nano.capabilities.articles.articleSearchModule
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchAction
 import com.skyd.podaura.nano.capabilities.articles.ui.rememberArticleHistoryOpener
@@ -13,7 +11,7 @@ import com.skyd.podaura.ui.screen.read.ReadRoute
 
 internal val articleSearchPlugin = NanoPlugin(
     id = "articles",
-    modules = arrayOf(articleSearchModule, articleQueryModule),
+    modules = arrayOf(articleSearchModule),
 ) { _, navigate ->
     val open = rememberArticleHistoryOpener(onOpen = { navigate(ReadRoute(articleId = it)) })
     return@NanoPlugin { _, action ->
@@ -23,7 +21,7 @@ internal val articleSearchPlugin = NanoPlugin(
 
 internal val feedSearchPlugin = NanoPlugin(
     id = "feeds",
-    modules = arrayOf(feedSearchModule, feedQueryModule),
+    modules = arrayOf(feedSearchModule),
 ) { _, navigate ->
     val open = rememberFeedHistoryOpener(onOpen = { navigate(ArticleRoute(feedUrls = listOf(it))) })
     return@NanoPlugin { _, action ->

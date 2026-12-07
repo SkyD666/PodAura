@@ -21,11 +21,13 @@ import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.core.CompactHistoryContent
+import com.skyd.podaura.nano.model.bean.AttachedContent
 import com.skyd.podaura.nano.model.bean.SavedToolContent
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.uuid.Uuid
@@ -63,12 +65,14 @@ internal data class PlaylistPlan(
     val confirmedMembership: String? = null,
     val editOptions: PlaylistEditOptions = PlaylistEditOptions(),
     val ifNameAbsent: Boolean = false,
+    @Transient val action: PlaylistRecordedAction? = null,
 )
 
 internal data class PlaylistChoice(val turn: Long, val token: String, val option: PlaylistDecision)
 
-internal enum class PlaylistQueryError :
-    AssistantFailure { READ_FAILED, TARGET_CHANGED, ROW_NOT_IN_REFERENCE }
+internal enum class PlaylistQueryError : AssistantFailure {
+    READ_FAILED, SNAPSHOT_UNAVAILABLE, TARGET_CHANGED, ROW_NOT_IN_REFERENCE, SOURCE_PLAYLIST_NOT_FOUND, URL_NOT_IN_SOURCE, CONFLICTING_CALL_ID, INVALID_EDIT
+}
 
 data class ViewPlaylist(val id: String?, val queue: QueueIdentity? = null) : AssistantAction
 
@@ -78,9 +82,10 @@ internal enum class PlaylistDecision { CONFIRM, CANCEL }
 internal data class PlaylistConfirmation(
     val plan: PlaylistPlan,
     val token: String = Uuid.random().toString(),
+    val originTurnId: Long? = null,
 ) {
     fun choice(turn: Long, option: PlaylistDecision) =
-        PlaylistChoice(turn = turn, token = token, option = option)
+        PlaylistChoice(turn = originTurnId ?: turn, token = token, option = option)
 }
 
 @Serializable
@@ -93,6 +98,8 @@ internal enum class PlaylistPhase { FINISHED, APPLYING, SAVED, OPENING }
 internal data class PlaylistCard(
     val text: String = "",
     val facts: List<JsonObject> = emptyList(),
+    val actions: List<PlaylistRecordedAction> = emptyList(),
+    val pendingActionKey: String? = null,
     val resultId: String? = null,
     val usesTurnReply: Boolean = false,
     val replyError: AssistantError? = null,
@@ -107,10 +114,40 @@ internal data class PlaylistCard(
     val pageOffset: Int = 0,
     val openLibrary: Boolean = false,
     val total: Int = 0,
+    val snapshotId: String? = null,
     val playback: PlaylistStart? = null,
     val isConversationPreview: Boolean = false,
-) : CompactHistoryContent, SavedToolContent {
+    @Transient val snapshot: PlaylistCard? = null,
+) : CompactHistoryContent, SavedToolContent, AttachedContent {
     override val toolSlot get() = resultId
+
+    override val attachmentId get() = snapshotId
+    override val encodeAttachment
+        get() = snapshot?.let { full ->
+            {
+                PlaylistHistoryCodec.json.encodeToString(full)
+            }
+        }
+
+    fun acceptsSnapshot(snapshot: PlaylistCard): Boolean {
+        val count = maxOf(total, pageOffset + listingSize)
+        return pageOffset >= 0 && !snapshot.isConversationPreview && snapshot.pageOffset == 0 &&
+                snapshot.listingSize == count && (snapshot.total == 0 || snapshot.total == count) &&
+                lists == snapshot.lists.fromOffset(pageOffset).take(lists.size) &&
+                media == snapshot.media.fromOffset(pageOffset).take(media.size)
+    }
+
+    fun withRowsFrom(snapshot: PlaylistCard): PlaylistCard? =
+        if (acceptsSnapshot(snapshot)) {
+            copy(lists = snapshot.lists, media = snapshot.media, pageOffset = 0)
+        } else {
+            null
+        }
+
+    fun withConfirmationOrigin(turn: Long): PlaylistCard {
+        val pending = confirmation?.takeIf { it.originTurnId == null } ?: return this
+        return copy(confirmation = pending.copy(originTurnId = turn))
+    }
 
     override fun savedToolReceipt(turnId: Long, compact: Boolean): JsonObject? {
         if (!usesTurnReply || resultId == null) return null
@@ -119,8 +156,9 @@ internal data class PlaylistCard(
     }
 
     override val keepsPreviousLocalSnapshot: Boolean get() = true
-    override val retainedBytes
-        get() = PlaylistHistoryCodec.json.encodeToString(this).encodeToByteArray().size
+    override val retainedBytes by lazy {
+        PlaylistHistoryCodec.json.encodeToString(this).encodeToByteArray().size
+    }
     override val modelHistoryPreview: PlaylistCard? by lazy {
         val count = maxOf(total, lists.size, media.size)
         if (isConversationPreview || phase != PlaylistPhase.FINISHED || count == 0 ||
@@ -131,6 +169,7 @@ internal data class PlaylistCard(
             PlaylistCard(
                 text = text,
                 facts = facts,
+                actions = actions,
                 resultId = resultId,
                 usesTurnReply = usesTurnReply,
                 replyError = replyError,
@@ -140,6 +179,7 @@ internal data class PlaylistCard(
                 pageOffset = pageOffset,
                 confirmation = confirmation?.copy(plan = PlaylistPlan(operation = confirmation.plan.operation)),
                 total = maxOf(total, count),
+                snapshotId = snapshotId,
                 isConversationPreview = true,
             )
         }
@@ -161,11 +201,11 @@ internal data class PlaylistCard(
         val start = checkNotNull(playback)
         val target = checkNotNull(playlist)
         val fact = buildJsonObject {
-            put("operation", PlaylistOperation.PLAY.name)
+            put(PlaylistFactKey.OPERATION, PlaylistOperation.PLAY.name)
             if (result == null) {
-                put("outcome", "playbackOutcomeUnknown")
+                put(PlaylistFactKey.OUTCOME, PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name)
             } else {
-                put("playback", result.name)
+                put(PlaylistFactKey.PLAYBACK, result.name)
             }
             put("playlist", target.name.take(200))
             if (target.id.length <= 200) put("targetId", target.id)
@@ -187,22 +227,15 @@ internal data class PlaylistCard(
 
 internal data class RetryPlaylistReply(val turn: Long, val resultId: String) : AssistantAction
 
-/** Only checked domain facts go into this record. Model prose is stored separately in text. */
-internal fun PlaylistPlan.result(outcome: String, details: JsonObjectBuilder.() -> Unit = {}) =
-    PlaylistCard(
-        facts = listOf(buildJsonObject {
-            put("operation", operation.name)
-            put("outcome", outcome)
-            if (queueTarget) put("currentQueue", true)
-            targetName?.let { put("playlist", it.take(200)) }
-            newName?.let { put("newName", it.take(200)) }
-            details()
-        }),
-    )
-
 internal object PlaylistHistoryCodec : AssistantHistoryCodec {
     override val capabilityId = "playlists"
     val json = Json { ignoreUnknownKeys = true }
+    fun decodeSnapshot(payload: String): PlaylistCard? = try {
+        json.decodeFromString<PlaylistCard>(payload)
+    } catch (_: SerializationException) {
+        null
+    }
+
     override fun encodeFailure(error: AssistantFailure): String? =
         (error as? PlaylistQueryError)?.let { "$capabilityId:${it.name}" }
 

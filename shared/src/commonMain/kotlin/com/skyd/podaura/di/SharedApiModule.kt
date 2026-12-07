@@ -15,16 +15,10 @@ import org.koin.dsl.onClose
 private val assistantDirectLink = named("assistantDirectLink")
 
 /** Public host capabilities used by independently built features. */
-val feedQueryModule = module {
+internal val sharedApiModule = module {
     single<IFeedRepository> { FeedQueryRepository(get()) }
-}
-
-val articleQueryModule = module {
     single<IArticleRepository> { ArticleQueryRepository(get(), get()) }
-}
 
-val assistantDownloadHostModule = module {
-    includes(feedQueryModule)
     single(assistantDirectLink) {
         HttpClient {
             followRedirects = false

@@ -33,7 +33,7 @@ class SearchArticlesToolTest {
     }
 
     @Test
-    fun capturedZoneHardFiltersAndCandidateProvenanceSurviveRewrites() = runTest {
+    fun dateBoundariesAndExplicitIdsReachTheRepositoryInScope() = runTest {
         val catalog = RecordingCatalog()
         val zone = TimeZone.of("America/New_York")
         val scope = ArticleSearchScope.Restricted(feedUrls = setOf("authorized"))
@@ -47,12 +47,12 @@ class SearchArticlesToolTest {
         assertEquals(listOf("Kotlin"), resolved.keywords)
         assertEquals(LocalDate(2026, 3, 8).atStartOfDayIn(zone).toEpochMilliseconds(), resolved.publishedFromMillis)
         assertEquals(23 * 60 * 60 * 1000L, resolved.publishedBeforeMillis!! - resolved.publishedFromMillis!!)
-        listOf(
-            first.copy(read = null), first.copy(favorite = false),
-            first.copy(publishedFrom = null), first.copy(publishedBefore = "2026-03-10"),
-            first.copy(withinArticleIds = null), first.copy(excludeArticleIds = emptyList()),
-            first.copy(withinArticleIds = listOf("unknown")), first.copy(publishedFrom = "2026-02-30"),
-        ).forEach { assertFailsWith<IllegalArgumentException> { tool.resolve(it) } }
+        val explicit = ArticleSearchQuery(withinArticleIds = listOf("not-seen"), excludeArticleIds = listOf("b"))
+        tool.execute(explicit)
+        assertEquals(explicit.withinArticleIds, catalog.queries.last().withinArticleIds)
+        assertEquals(explicit.excludeArticleIds, catalog.queries.last().excludeArticleIds)
+        assertEquals(scope, catalog.scope)
+        assertFailsWith<IllegalArgumentException> { tool.resolve(first.copy(publishedFrom = "2026-02-30")) }
         val second = first.copy(keywords = listOf("Multiplatform"), withinArticleIds = listOf("a"))
         val page = checkNotNull(tool.execute(second).page)
         assertEquals(page.items.first(), tool.evidence.getValue("a"))

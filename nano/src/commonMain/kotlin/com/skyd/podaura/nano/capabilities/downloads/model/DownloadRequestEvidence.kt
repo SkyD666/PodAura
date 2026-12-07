@@ -12,6 +12,8 @@ import kotlinx.serialization.json.put
 
 internal data class DownloadRequestEvidence(
     val pendingSelections: List<PendingDownloadSelection> = emptyList(),
+    val loadPendingPage: (suspend (offset: Int, limit: Int) -> Unit)? = null,
+    val findPending: (suspend (ids: Set<String>) -> Unit)? = null,
     val currentTurnId: Long? = null,
     val userMessage: (suspend (Long) -> String?)? = null,
     /** Real subscription URLs stay local. The model receives titles and temporary IDs. */

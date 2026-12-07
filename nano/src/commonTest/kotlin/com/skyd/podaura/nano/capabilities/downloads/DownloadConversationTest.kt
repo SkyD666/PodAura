@@ -5,7 +5,10 @@ import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
 import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
+import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOption
+import com.skyd.podaura.nano.capabilities.downloads.model.downloadEvidence
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadHistoryCodec
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmission
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmissionState
@@ -25,7 +28,9 @@ import com.skyd.podaura.nano.model.repository.conversation.ConversationModelRequ
 import com.skyd.podaura.nano.model.repository.conversation.ConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.InMemoryConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.conversationSettings
+import com.skyd.podaura.nano.model.repository.conversation.editDraft
 import com.skyd.podaura.nano.model.repository.conversation.retryLast
+import com.skyd.podaura.nano.model.repository.conversation.sendDraft
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
@@ -36,8 +41,80 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class DownloadConversationTest {
+    @Test
+    fun ordinaryQuestionsReadOnlyRecentDownloadsAndCanStillRecoverOldChoices() = runTest {
+        val memory = InMemoryConversationStore()
+        val pages = mutableListOf<Long>()
+        val tails = mutableListOf<Int>()
+        val reads = mutableListOf<Long>()
+        val store = object : ConversationStore by memory {
+            override suspend fun recentCapabilityTurns(id: Uuid, capabilityId: String, beforeTurnId: Long, limit: Int): List<AssistantSessionTurn> {
+                pages += beforeTurnId
+                return memory.recentCapabilityTurns(id = id, capabilityId = capabilityId, beforeTurnId = beforeTurnId, limit = limit)
+            }
+
+            override suspend fun tail(id: Uuid, limit: Int, throughTurnId: Long): List<AssistantSessionTurn> {
+                tails += limit
+                return memory.tail(id = id, limit = limit, throughTurnId = throughTurnId)
+            }
+
+            override suspend fun turn(id: Uuid, turnId: Long): AssistantSessionTurn? {
+                reads += turnId
+                return memory.turn(id = id, turnId = turnId)
+            }
+        }
+        val metadata = AssistantSessionState(lastTurnId = 120, lastStatus = AssistantTurnStatus.COMPLETED)
+        val turns = (1L..120L).map { id ->
+            val choices = if (id in setOf(1L, 35L, 119L)) {
+                listOf(DownloadChoice(
+                    id = "choose-$id",
+                    title = "File $id",
+                    options = listOf(DownloadOption(id = "audio", title = "Audio", targets = listOf(target))),
+                ))
+            } else emptyList()
+            AssistantSessionTurn(
+                id = id,
+                question = "Download $id",
+                status = AssistantTurnStatus.COMPLETED,
+                content = DownloadContent(choices = choices),
+            )
+        }
+        memory.commitTurns(id = metadata.id, turns = turns, metadata = metadata)
+        val runtime = Runtime {
+            emit(AssistantRunEvent.ReplyDelta("Episode title"))
+            emit(AssistantRunEvent.Completed)
+        }
+        val repo = AssistantConversationRepository(
+            modelRequests = ConversationModelRequests(runtime = runtime, settings = conversationSettings()),
+            capabilities = listOf(DownloadConversation(TestAssistantDownloadQueue())),
+            store = store,
+            scope = backgroundScope,
+        )
+        runCurrent()
+        repo.editDraft("What is the title?")
+        assertTrue(repo.sendDraft())
+        runCurrent()
+        val evidence = runtime.requests.single().downloadEvidence
+        assertEquals(emptyList(), pages)
+        assertTrue(tails.isNotEmpty() && tails.all { it <= 40 })
+        assertEquals(listOf(119L), evidence.pendingSelections.map { it.originTurnId })
+        val loadPage = checkNotNull(evidence.loadPendingPage)
+        reads.clear()
+        assertEquals("Download 1", checkNotNull(evidence.userMessage)(1L))
+        assertEquals(listOf(1L), reads)
+        assertTrue(pages.isEmpty())
+        assertEquals(listOf(target), evidence.pendingSelections.first().choices.single().options.single().targets)
+        loadPage(0, 20)
+        assertEquals(listOf(1L, 35L, 119L), evidence.pendingSelections.map { it.originTurnId })
+        val fetched = pages.toList()
+        assertTrue(fetched.isNotEmpty())
+        loadPage(0, 20)
+        assertEquals(fetched, pages)
+    }
+
     @Test
     fun historyWritesShortTargetNamesAndPreservesUnknownTargets() {
         val payload = """

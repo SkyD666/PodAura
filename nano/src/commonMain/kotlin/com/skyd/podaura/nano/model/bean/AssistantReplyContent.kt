@@ -45,8 +45,10 @@ data class AssistantReplyContent(
             summary = text.ifBlank { kind.name }.take(AssistantLimits.HISTORY_REPLY_CHARS),
             payload = Json.encodeToString(
                 allParts().mapNotNull(project) + listOfNotNull(
-                    reference?.let(project)
-                        ?.copy(summary = "$REFERENCE_KIND_PREFIX${kind.name}")
+                    reference?.let(project)?.let { snapshot ->
+                        if (kind == AssistantAnswerKind.RESULTS) snapshot
+                        else snapshot.copy(summary = "$REFERENCE_KIND_PREFIX${kind.name}")
+                    }
                 )
             )
         )
@@ -105,13 +107,19 @@ internal fun List<AssistantContent>.asReply(): AssistantContent =
         text = ""
     )
 
-internal fun AssistantHistorySnapshot?.forCapability(id: String): AssistantHistorySnapshot? = when {
-    this == null -> null
-    capabilityId == id -> this
-    capabilityId == "assistant" -> runCatching {
-        Json.decodeFromString<List<AssistantHistorySnapshot>>(payload)
-            .firstOrNull { it.capabilityId == id }
-    }.getOrNull()
+internal fun AssistantHistorySnapshot?.snapshotsFor(id: String): List<AssistantHistorySnapshot> =
+    when {
+        this == null -> emptyList()
+        capabilityId == id -> listOf(this)
+        capabilityId == "assistant" -> runCatching {
+            Json.decodeFromString<List<AssistantHistorySnapshot>>(payload)
+                .filter { it.capabilityId == id }
+        }.getOrDefault(emptyList())
 
-    else -> null
-}
+        else -> emptyList()
+    }
+
+internal fun AssistantHistorySnapshot?.forCapability(id: String) = snapshotsFor(id).firstOrNull()
+
+/** Shared with the renderer so stored display facts identify the same content part. */
+internal fun contentPartKey(parent: String, index: Int) = "$parent-part-$index"

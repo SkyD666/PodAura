@@ -45,7 +45,7 @@ import org.koin.core.context.stopKoin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -65,7 +65,7 @@ class NanoPluginTest {
                 "type":"com.skyd.podaura.api.model.bean.AssistantDownloadTarget.DirectLink",
                 "url":"https://media.test/bonus.mp3"
             }]}]
-        }]}
+        }],"submissions":[{"id":"turn:2","messageId":2,"requestedCount":1,"state":"INTERRUPTED"}]}
         """.trimIndent(),
     )
 
@@ -84,11 +84,6 @@ class NanoPluginTest {
                 app.koin.declare<IArticleRepository>(TestArticles)
                 app.koin.declare<IFeedRepository>(TestFeeds)
                 val enabled = testDownloadPlugin in plugins
-                if (enabled) {
-                    app.koin.declare<IAssistantDownloadRepository>(TestDownloads())
-                } else {
-                    assertNull(app.koin.getOrNull<IAssistantDownloadRepository>())
-                }
                 val ids = app.koin.getAll<AssistantHistoryCodec>().map { it.capabilityId }.toSet()
                 assertEquals(plugins.map { it.id }.toSet(), ids)
                 val codec = app.koin.get<ConversationRecordCodec>()
@@ -145,14 +140,16 @@ class NanoPluginTest {
     fun runtimeOffersOnlyInstalledFeaturesAndChecksDirectLinksWithoutSearch() = runBlocking {
         val link = "https://media.test/file.mp3"
         for (plugins in listOf(builtInNanoPlugins, builtInNanoPlugins - downloadPlugin, listOf(downloadPlugin))) {
-            val app = initKoin { modules(nanoAppModule(plugins)) }
+            val app = initKoin()
             val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
             try {
                 val enabled = downloadPlugin in plugins
                 val downloads = TestDownloads()
-                if (enabled) app.koin.declare<IAssistantDownloadRepository>(downloads)
-                if (articleSearchPlugin in plugins) app.koin.declare<IArticleRepository>(TestArticles)
+                app.koin.declare<IAssistantDownloadRepository>(downloads)
+                app.koin.declare<IArticleRepository>(TestArticles)
                 app.koin.declare<IFeedRepository>(TestFeeds)
+                app.koin.loadModules(modules = listOf(nanoAppModule(plugins)), allowOverride = false)
+                assertSame(downloads, app.koin.get<IAssistantDownloadRepository>())
                 val question = if (enabled) "Download $link" else "Find local articles and subscriptions. Download $link"
                 val requests = mutableListOf<String>()
                 val download = """{"directLinks":[{"url":"$link","before":"Download "}]}"""
@@ -208,6 +205,7 @@ class NanoPluginTest {
                 }.toSet()
                 assertEquals(articleSearchPlugin in plugins, "search_articles" in tools)
                 assertEquals(feedSearchPlugin in plugins, "search_feeds" in tools)
+                assertEquals(enabled, "submit_download" in tools)
                 if (!enabled) {
                     val toolResults = Json.parseToJsonElement(requests[1]).jsonObject.getValue("messages").jsonArray
                         .map { it.jsonObject }.filter { it["role"]?.jsonPrimitive?.content == "tool" }

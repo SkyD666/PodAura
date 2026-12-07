@@ -61,6 +61,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
@@ -148,6 +149,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Image
 import kotlin.test.Test
@@ -542,6 +544,44 @@ class NanoScreenTest {
         }
 
     @Test
+    fun rejectionDialogsBelongToTheSelectedConversation() =
+        runDesktopComposeUiTest(width = 1100, height = 820) {
+            val a = AssistantSessionState(draft = "A draft", editorId = "a", draftRevision = 1)
+            val b = AssistantSessionState(draft = "B draft", editorId = "b", draftRevision = 1)
+            val memory = InMemoryConversationStore()
+            memory.commit(metadata = a, workspace = ConversationWorkspace(selectedId = a.id))
+            memory.commit(metadata = b)
+            val staleA = NanoIntent.Send(conversationId = a.id, editorId = a.editorId, revision = 0)
+            val sendB = NanoIntent.Send(conversationId = b.id, editorId = b.editorId, revision = b.draftRevision)
+            val staleInput = hasText(getString(Res.string.nano_error_stale_input))
+            fun composerDraft(text: String) = hasTestTag("nano_composer") and
+                    SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(text))
+
+            Fixture(conversationStore = memory).use { fixture ->
+                val model = fixture.viewModel
+                setContent { fixture.Screen() }
+                waitUntilExactlyOneExists(composerDraft(a.draft), timeoutMillis = 5_000)
+                model.processIntent(staleA)
+                waitUntilExactlyOneExists(staleInput, timeoutMillis = 5_000)
+
+                model.processIntent(NanoIntent.Select(b.id))
+                waitUntilExactlyOneExists(composerDraft(b.draft), timeoutMillis = 5_000)
+                onNode(staleInput).assertDoesNotExist()
+
+                model.processIntent(staleA)
+                model.processIntent(sendB)
+                // B's draft clears only after the screen has consumed A's earlier rejection.
+                waitUntilExactlyOneExists(composerDraft(""), timeoutMillis = 5_000)
+                onNode(staleInput).assertDoesNotExist()
+
+                waitUntil(timeoutMillis = 5_000) { fixture.repository.state.value.runningIds.isEmpty() }
+                model.processIntent(sendB.copy(revision = 0))
+                waitUntilExactlyOneExists(staleInput, timeoutMillis = 5_000)
+                onNode(staleInput).assertIsDisplayed()
+            }
+        }
+
+    @Test
     fun delayedAcceptanceKeepsNewInputAndSelection() =
         runDesktopComposeUiTest(width = 390, height = 844) {
             val memory = InMemoryConversationStore()
@@ -796,8 +836,12 @@ class NanoScreenTest {
                 waitUntil(timeoutMillis = 5_000) { fixture.repository.state.value.selected.turns.lastOrNull()?.progress == SampleProgress }
                 onNodeWithText(fixture.preparingLabel).assertIsDisplayed()
                 fixture.assistant.nextChunk.trySend(Unit)
-                waitUntil(timeoutMillis = 5_000) { fixture.repository.state.value.selected.turns.lastOrNull()?.content is SampleContent }
-                onNodeWithText("Synthetic capability result", useUnmergedTree = true).assertIsDisplayed()
+                val result = hasText("Synthetic capability result")
+                waitUntil(timeoutMillis = 5_000) {
+                    fixture.repository.state.value.selected.turns.lastOrNull()?.content is SampleContent &&
+                            onAllNodes(result, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                }
+                onNode(result, useUnmergedTree = true).assertIsDisplayed()
                 onNodeWithTag("nano_messages").performScrollToNode(hasText("Synthetic reply"))
                 onNodeWithText("Synthetic reply").assertIsDisplayed()
                 capture("desktop-unknown-capability-streaming")

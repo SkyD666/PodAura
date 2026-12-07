@@ -61,7 +61,7 @@ fun NanoScreen(
     var input by editor.input
     val editorId = editor.id
     var inputRevision by editor.revision
-    var error by remember { mutableStateOf<AssistantFailure?>(null) }
+    var error by remember(state.id) { mutableStateOf<AssistantFailure?>(null) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -95,7 +95,7 @@ fun NanoScreen(
             }
 
             is NanoEvent.Rejected -> {
-                if (event.error != AssistantError.CONVERSATION_STORAGE) {
+                if (event.conversationId == state.id && event.error != AssistantError.CONVERSATION_STORAGE) {
                     error = event.error
                 }
             }
@@ -126,7 +126,7 @@ fun NanoScreen(
         dispatch(
             NanoIntent.UpdatePosition(
                 conversationId = state.id,
-                position = ConversationPosition()
+                position = ConversationPosition(),
             )
         )
         if (state.hasAfter) {
@@ -170,17 +170,23 @@ fun NanoScreen(
                     ConversationStorageState.SAVE_FAILED,
                 )
             ) {
-                NanoMessageList(
-                    uiState = uiState,
-                    listState = editor.list,
-                    followLatest = followLatest,
-                    onFollowLatest = { followLatest = it },
-                    keyboardVisible = keyboardVisible,
-                    onHideKeyboard = ::hideKeyboard,
-                    formatDate = formatDate,
-                    dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
-                )
+                NanoCardHost(
+                    conversationId = state.id,
+                    turns = state.turns,
+                    viewModel = viewModel
+                ) {
+                    NanoMessageList(
+                        uiState = uiState,
+                        listState = editor.list,
+                        followLatest = followLatest,
+                        onFollowLatest = { followLatest = it },
+                        keyboardVisible = keyboardVisible,
+                        onHideKeyboard = ::hideKeyboard,
+                        formatDate = formatDate,
+                        dispatch = dispatch,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 NanoInputArea(
                     uiState = uiState,
                     input = input,

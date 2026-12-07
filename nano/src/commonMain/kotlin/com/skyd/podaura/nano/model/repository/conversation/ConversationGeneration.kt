@@ -28,9 +28,10 @@ internal class ConversationGeneration {
         val next = when (event) {
             is AssistantRunEvent.Progress -> turn.copy(progress = event.progress)
             is AssistantRunEvent.ContentReady -> {
-                event.content.requireStoredSize()
+                val content = event.content.withSavedResults(checkpoints.values)
+                content.requireStoredSize()
                 selectedContent = event.content
-                return null
+                turn.copy(content = content)
             }
 
             is AssistantRunEvent.ReplyDelta -> {
@@ -45,11 +46,15 @@ internal class ConversationGeneration {
                 )
             }
 
-            AssistantRunEvent.Completed -> turn.copy(
-                status = AssistantTurnStatus.COMPLETED,
-                progress = null,
-                content = selectedContent?.withSavedResults(checkpoints.values) ?: turn.content,
-            )
+            AssistantRunEvent.Completed -> {
+                val content = selectedContent?.withSavedResults(checkpoints.values) ?: turn.content
+                content?.requireStoredSize()
+                turn.copy(
+                    status = AssistantTurnStatus.COMPLETED,
+                    progress = null,
+                    content = content,
+                )
+            }
 
             is AssistantRunEvent.Failed -> {
                 event.content?.requireStoredSize()
@@ -84,7 +89,8 @@ internal class ConversationGeneration {
                     when {
                         snapshot != null -> AssistantHistoryTurn(
                             question = turn.question,
-                            reply = snapshot.summary.take(AssistantLimits.HISTORY_REPLY_CHARS),
+                            reply = turn.reply.ifBlank { snapshot.summary }
+                                .take(AssistantLimits.HISTORY_REPLY_CHARS),
                             content = snapshot
                         )
 

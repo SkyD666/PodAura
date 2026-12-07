@@ -10,6 +10,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,22 +19,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_next_page
-import com.skyd.nano.resources.nano_playlist_applied
-import com.skyd.nano.resources.nano_playlist_cancelled
 import com.skyd.nano.resources.nano_playlist_candidate
 import com.skyd.nano.resources.nano_playlist_changed
 import com.skyd.nano.resources.nano_playlist_confirm_clear
 import com.skyd.nano.resources.nano_playlist_confirm_delete
 import com.skyd.nano.resources.nano_playlist_current_queue
-import com.skyd.nano.resources.nano_playlist_empty_playlist
 import com.skyd.nano.resources.nano_playlist_empty_queue
-import com.skyd.nano.resources.nano_playlist_missing
-import com.skyd.nano.resources.nano_playlist_not_completed
-import com.skyd.nano.resources.nano_playlist_playback_ended
-import com.skyd.nano.resources.nano_playlist_playback_started
-import com.skyd.nano.resources.nano_playlist_playback_unknown
 import com.skyd.nano.resources.nano_playlist_read_failed
 import com.skyd.nano.resources.nano_playlist_result_saved
+import com.skyd.nano.resources.nano_playlist_status_applied
+import com.skyd.nano.resources.nano_playlist_status_cancelled
+import com.skyd.nano.resources.nano_playlist_status_changed
+import com.skyd.nano.resources.nano_playlist_status_missing
+import com.skyd.nano.resources.nano_playlist_status_moved
+import com.skyd.nano.resources.nano_playlist_status_no_items
+import com.skyd.nano.resources.nano_playlist_status_not_applied
+import com.skyd.nano.resources.nano_playlist_status_not_started
+import com.skyd.nano.resources.nano_playlist_status_order_unchanged
+import com.skyd.nano.resources.nano_playlist_status_sort_conflict
+import com.skyd.nano.resources.nano_playlist_status_source_updated
+import com.skyd.nano.resources.nano_playlist_status_started
+import com.skyd.nano.resources.nano_playlist_status_unknown
+import com.skyd.nano.resources.nano_playlist_status_unverified
 import com.skyd.nano.resources.nano_playlist_target_changed
 import com.skyd.nano.resources.nano_playlist_view
 import com.skyd.nano.resources.nano_playlist_visible_range
@@ -44,6 +51,7 @@ import com.skyd.podaura.api.model.bean.playlist.Playlist
 import com.skyd.podaura.api.model.bean.playlist.PlaylistContents
 import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
 import com.skyd.podaura.api.model.bean.playlist.playlistMediaFileName
+import com.skyd.podaura.api.model.repository.PlaylistPlayResult
 import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantFailure
@@ -51,22 +59,21 @@ import com.skyd.podaura.nano.ui.AssistantCapabilityUi
 import com.skyd.podaura.nano.ui.LocalNanoCardViewport
 import com.skyd.podaura.nano.ui.NanoMarkdown
 import com.skyd.podaura.nano.ui.nanoErrorText
+import com.skyd.podaura.nano.ui.screen.chat.WithNanoAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import org.jetbrains.compose.resources.stringResource
-
-private const val PLAYLIST_PAGE_SIZE = 50
+import kotlin.time.Clock
 
 internal object PlaylistUi : AssistantCapabilityUi {
-    private fun PlaylistCard.itemKey(turnId: String) =
-        confirmation?.let { "$turnId-playlist-${it.token}" } ?: "$turnId-playlist"
-
     override fun supports(content: AssistantContent) = content is PlaylistCard
 
     @Composable
     override fun failureText(error: AssistantFailure): String? = when (error) {
-        PlaylistQueryError.READ_FAILED -> stringResource(Res.string.nano_playlist_read_failed)
+        PlaylistQueryError.READ_FAILED,
+        PlaylistQueryError.SNAPSHOT_UNAVAILABLE -> stringResource(Res.string.nano_playlist_read_failed)
+
         PlaylistQueryError.TARGET_CHANGED -> stringResource(Res.string.nano_playlist_target_changed)
         else -> null
     }
@@ -84,13 +91,21 @@ internal object PlaylistUi : AssistantCapabilityUi {
     ) {
         if (content !is PlaylistCard) return
         item(content.itemKey(turnId)) {
-            CardContent(
-                turnId = turnId,
-                content = content,
-                showFallbackText = showFallbackText,
-                formatDate = formatDate,
-                onAction = onAction,
-            )
+            WithNanoAttachment(
+                id = content.snapshotId,
+                snapshot = content.snapshot,
+                decode = PlaylistHistoryCodec::decodeSnapshot,
+                validate = { it is PlaylistCard && content.acceptsSnapshot(it) },
+            ) { snapshot ->
+                CardContent(
+                    turnId = turnId,
+                    content = content,
+                    snapshot = snapshot as? PlaylistCard,
+                    showFallbackText = showFallbackText,
+                    formatDate = formatDate,
+                    onAction = onAction,
+                )
+            }
         }
     }
 
@@ -98,42 +113,60 @@ internal object PlaylistUi : AssistantCapabilityUi {
     private fun CardContent(
         turnId: String,
         content: PlaylistCard,
+        snapshot: PlaylistCard?,
         showFallbackText: Boolean,
         formatDate: (Long) -> String,
         onAction: (AssistantAction) -> Unit,
     ) {
-        val confirmation = content.confirmation
-        val range = content.listingRange
-        val count = range.count()
+        val card = snapshot?.let(content::withRowsFrom) ?: content
+        val confirmation = card.confirmation
+        val count = card.listingSize
         val lastPage = (count - 1).coerceAtLeast(0) / PLAYLIST_PAGE_SIZE
-        val itemKey = content.itemKey(turnId)
+        val itemKey = card.itemKey(turnId)
         val viewport = LocalNanoCardViewport.current
-        var localPage by remember(itemKey) { mutableStateOf(0) }
+        var localPage by remember(itemKey) { mutableStateOf(content.pageOffset / PLAYLIST_PAGE_SIZE) }
         val currentPage = (viewport?.pages?.get(itemKey) ?: localPage).coerceIn(0, lastPage)
-        val start = currentPage * PLAYLIST_PAGE_SIZE
-        val end = start + minOf(PLAYLIST_PAGE_SIZE, count - start)
+        val range = card.displayRange(currentPage)
+        val start = range.first - card.pageOffset - 1
+        val end = start + range.count()
+        val visible = viewport?.isVisible(itemKey) == true
+        DisposableEffect(keys = arrayOf(viewport, itemKey, range, visible)) {
+            if (visible && !range.isEmpty()) {
+                viewport.recordView(
+                    itemKey,
+                    PlaylistDisplay(
+                        turn = turnId.substringBefore('-').toLong(),
+                        first = range.first,
+                        last = range.last,
+                        shownAt = Clock.System.now().toEpochMilliseconds(),
+                    ).record()
+                )
+            }
+            onDispose { }
+        }
         Column {
-            if (content.text.isNotBlank()) {
-                NanoMarkdown(text = content.text)
-            } else if (content.replyError != null && content.resultId != null && content.usesTurnReply) {
-                Text(text = nanoErrorText(content.replyError))
-                if (content.facts.isNotEmpty()) {
+            if (card.text.isNotBlank()) {
+                NanoMarkdown(text = card.text)
+            } else if (card.replyError != null && card.resultId != null && card.usesTurnReply) {
+                Text(text = nanoErrorText(card.replyError))
+                if (card.facts.isNotEmpty()) {
                     Text(stringResource(Res.string.nano_playlist_result_saved))
                 }
                 TextButton(onClick = {
                     onAction(
                         RetryPlaylistReply(
                             turn = turnId.substringBefore('-').toLong(),
-                            resultId = content.resultId
+                            resultId = card.resultId
                         )
                     )
                 }) {
                     Text(stringResource(Res.string.nano_retry))
                 }
-            } else if (content.phase != PlaylistPhase.FINISHED) {
+            } else if (card.phase != PlaylistPhase.FINISHED) {
                 Text(text = stringResource(Res.string.nano_processing))
-            } else if (showFallbackText && confirmation == null) {
-                content.outcomeText()?.let { Text(text = it) }
+            }
+            if (showFallbackText && card.text.isBlank() && card.phase == PlaylistPhase.FINISHED && confirmation == null) {
+                PlaylistReceiptStatus(card)
             }
             if (confirmation != null) {
                 val operation = when (confirmation.plan.operation) {
@@ -143,24 +176,24 @@ internal object PlaylistUi : AssistantCapabilityUi {
                 }
                 val target = if (confirmation.plan.queueTarget) {
                     stringResource(Res.string.nano_playlist_current_queue)
-                } else content.playlist?.name ?: confirmation.plan.targetName.orEmpty()
+                } else card.playlist?.name ?: confirmation.plan.targetName.orEmpty()
                 val count =
-                    (content.facts.lastOrNull()?.get("matchingCount") as? JsonPrimitive)?.intOrNull
+                    (card.facts.lastOrNull()?.get("matchingCount") as? JsonPrimitive)?.intOrNull
                         ?: 0
                 if (operation != null) {
                     Text(stringResource(operation, target, count))
                 }
             }
-            PlaylistRangeNotice(total = maxOf(content.total, content.listingSize), range = range)
-            for (index in start until minOf(end, content.lists.size)) {
-                val list = content.lists[index]
+            PlaylistRangeNotice(total = maxOf(card.total, card.listingSize), range = range)
+            for (index in start until minOf(end, card.lists.size)) {
+                val list = card.lists[index]
                 TextButton(onClick = { onAction(ViewPlaylist(list.id)) }) {
-                    Text("${content.pageOffset + index + 1}. " + list.label(formatDate))
+                    Text("${card.pageOffset + index + 1}. " + list.label(formatDate))
                 }
             }
-            for (index in start until minOf(end, content.media.size)) {
-                val row = content.media[index]
-                Text("${content.pageOffset + index + 1}. ${row.title} · ${playlistMediaFileName(row.url)}")
+            for (index in start until minOf(end, card.media.size)) {
+                val row = card.media[index]
+                Text("${card.pageOffset + index + 1}. ${row.title} · ${playlistMediaFileName(row.url)}")
             }
             if (lastPage > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -185,12 +218,12 @@ internal object PlaylistUi : AssistantCapabilityUi {
                     }
                 }
             }
-            if (content.playlist != null || content.openLibrary || content.queue != null) {
+            if (card.playlist != null || card.openLibrary || card.queue != null) {
                 TextButton(onClick = {
                     onAction(
                         ViewPlaylist(
-                            id = content.playlist?.id,
-                            queue = content.queue
+                            id = card.playlist?.id,
+                            queue = card.queue
                         )
                     )
                 }) {
@@ -204,36 +237,49 @@ internal object PlaylistUi : AssistantCapabilityUi {
     private fun Playlist.label(formatDate: (Long) -> String) =
         stringResource(Res.string.nano_playlist_candidate, name, count, formatDate(createdAt))
 
-    @Composable
-    private fun PlaylistCard.outcomeText(): String? {
-        val fact = facts.lastOrNull() ?: return null
-        val playback = (fact["playback"] as? JsonPrimitive)?.content
-        val outcome = (fact["outcome"] as? JsonPrimitive)?.content
-        val message = when {
-            playback == "STARTED" -> Res.string.nano_playlist_playback_started
-            playback == "ENDED_BEFORE_START" -> Res.string.nano_playlist_playback_ended
-            playback == "UNAVAILABLE" -> Res.string.nano_playlist_not_completed
-            outcome == "playbackOutcomeUnknown" -> Res.string.nano_playlist_playback_unknown
-            outcome == "applied" || outcome == "sourceUpdated" -> Res.string.nano_playlist_applied
-            outcome == "cancelled" -> Res.string.nano_playlist_cancelled
-            outcome == "emptyQueue" -> Res.string.nano_playlist_empty_queue
-            outcome == "playlistMissing" -> Res.string.nano_playlist_missing
-            outcome == "emptyPlaylist" -> Res.string.nano_playlist_empty_playlist
-            outcome == "targetChanged" -> Res.string.nano_playlist_target_changed
-            outcome in setOf(
-                "actionTooLarge",
-                "duplicateQueueEntries",
-                "nothingPlayable",
-                "playbackNotRequested",
-                "requestedStartUnavailable",
-                "sortConflict",
-                "unsupportedSortOrder",
-            ) -> Res.string.nano_playlist_not_completed
+}
 
-            else -> return null
+@Composable
+private fun PlaylistReceiptStatus(card: PlaylistCard) {
+    val fact = card.facts.lastOrNull() ?: return
+    val label = if (fact[PlaylistFactKey.PLAYBACK] is JsonPrimitive) {
+        when (fact.playlistPlayback) {
+            PlaylistPlayResult.STARTED -> Res.string.nano_playlist_status_started
+            PlaylistPlayResult.ENDED_BEFORE_START, PlaylistPlayResult.UNAVAILABLE ->
+                Res.string.nano_playlist_status_not_started
+
+            PlaylistPlayResult.REQUESTED, null -> Res.string.nano_playlist_status_unknown
         }
-        return stringResource(message)
+    } else {
+        when (fact.playlistOutcome) {
+            PlaylistOutcome.EMPTY_PLAYLIST, PlaylistOutcome.REQUESTED_START_UNAVAILABLE,
+            PlaylistOutcome.PLAYBACK_NOT_REQUESTED -> Res.string.nano_playlist_status_not_started
+
+            PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN -> Res.string.nano_playlist_status_unverified
+            PlaylistOutcome.APPLIED -> Res.string.nano_playlist_status_applied
+            PlaylistOutcome.SOURCE_UPDATED -> Res.string.nano_playlist_status_source_updated
+            PlaylistOutcome.MOVED -> Res.string.nano_playlist_status_moved
+            PlaylistOutcome.UNCHANGED -> Res.string.nano_playlist_status_order_unchanged
+            PlaylistOutcome.CANCELLED -> Res.string.nano_playlist_status_cancelled
+            PlaylistOutcome.PLAYLIST_MISSING -> Res.string.nano_playlist_status_missing
+            PlaylistOutcome.TARGET_CHANGED, PlaylistOutcome.CHANGED -> Res.string.nano_playlist_status_changed
+            PlaylistOutcome.SORT_CONFLICT -> Res.string.nano_playlist_status_sort_conflict
+            PlaylistOutcome.EMPTY_QUEUE -> Res.string.nano_playlist_empty_queue
+            PlaylistOutcome.ACTION_TOO_LARGE, PlaylistOutcome.DUPLICATE_QUEUE_ENTRIES,
+            PlaylistOutcome.NOTHING_PLAYABLE, PlaylistOutcome.UNSUPPORTED_SORT_ORDER ->
+                Res.string.nano_playlist_status_not_applied
+
+            PlaylistOutcome.FOUND -> if ((fact[PlaylistFactKey.COUNT] as? JsonPrimitive)?.intOrNull == 0) {
+                Res.string.nano_playlist_status_no_items
+            } else null
+
+            PlaylistOutcome.MULTIPLE_MATCHES -> null
+            PlaylistOutcome.EDIT_OUTCOME_UNKNOWN, PlaylistOutcome.CONFIRMATION_REQUIRED, null ->
+                Res.string.nano_playlist_status_unknown
+        }
     }
+    if (card.listingSize == 0 && card.playlist != null) Text(card.playlist.name)
+    if (label != null) Text(stringResource(label))
 }
 
 @Composable

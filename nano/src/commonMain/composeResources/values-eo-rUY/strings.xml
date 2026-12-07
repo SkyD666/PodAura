@@ -5,8 +5,6 @@
     <string name="nano_description">Priskribu temon kaj kondiĉojn. Nano serĉos por vi lokajn artikolojn kaj aldonitajn abonfluojn.</string>
     <string name="nano_memory_notice">Ĉi tiu konversacio restas nur en memoro ĝis la aplikaĵo fermiĝas. Demandoj, rilataj artikolaj eltiraĵoj kaj priskriboj de abonfluoj estas sendataj al via agordita servo.</string>
     <string name="nano_unranked">Lokaj kandidatoj — ankoraŭ ne ordigitaj de la modelo</string>
-    <string name="nano_no_matching_articles">Neniu artikolo kongruis kun la serĉkondiĉoj.</string>
-    <string name="nano_no_suitable_recommendations">Kandidatoj estis trovitaj, sed neniu estis elektita por rekomendo.</string>
     <string name="nano_preparing">Preparante peton…</string>
     <string name="nano_searching">Serĉante lokajn artikolojn · %1$d kandidatoj</string>
     <string name="nano_ranking">Elektante artikolojn · %1$d kandidatoj</string>
@@ -68,7 +66,6 @@
     <string name="nano_feed_label">Aldonita abonfluo</string>
     <string name="nano_feed_muted">Aldonita abonfluo · silentigita</string>
     <string name="nano_feed_untitled">Sentitola abonfluo</string>
-    <string name="nano_no_matching_feeds">Neniu aldonita abonfluo kongruis kun la serĉkondiĉoj.</string>
     <string name="nano_error_feed_search">Ne eblis serĉi aldonitajn abonfluojn. Bonvolu reprovi.</string>
     <string name="nano_error_feeds_changed">Iuj abonfluoj ŝanĝiĝis aŭ estis forigitaj. Nur la ceteraj kontrolitaj rezultoj povas esti montrataj. Bonvolu reprovi se neniu karto restas.</string>
     <string name="nano_history">Konversacia historio</string>
@@ -134,9 +131,7 @@
     <string name="nano_create_profile">Krei profilon</string>
     <string name="nano_save_changes">Konservi ŝanĝojn</string>
     <string name="nano_create_and_use">Krei kaj uzi</string>
-    <string name="nano_article_field_choose">Kiun rekomendon vi celas? Skribu la listnumeron (ekzemple 1 aŭ 2) aŭ la titolon.</string>
-    <string name="nano_article_field_missing">La loka rikordo ne enhavas tiun informon.</string>
-    <string name="nano_article_reference_unavailable">La artikolo ne troviĝas en la nuna serĉamplekso.</string>
-    <string name="nano_article_choose_field">Ĉu vi volas la titolon, la nomon de la podkasto aŭ la publikigdaton?</string>
-    <string name="nano_article_field_unsupported">Mi povas serĉi la titolon, la nomon de la podkasto kaj la publikigdaton de la rekomendo.</string>
+    <string name="nano_playlist_confirm_delete">Forigi la ludliston “%1$s” (eroj: %2$d)</string>
+    <string name="nano_playlist_confirm_clear">Malplenigi “%1$s” (eroj: %2$d)</string>
+    <string name="nano_playlist_current_queue">Aktuala ludvico</string>
 </resources>

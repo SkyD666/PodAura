@@ -11,8 +11,10 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchConte
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
+import com.skyd.podaura.nano.capabilities.articles.model.bean.forArticlePrompt
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.core.AssistantAnswerKind
+import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
@@ -35,19 +37,39 @@ import org.koin.dsl.module
 internal class ArticleSearchCapability private constructor(
     private val tool: SearchArticlesTool,
     private val historyEvidence: ArticleHistoryEvidence,
-    override val lookupTool: ArticleFieldLookup?,
+    private val lookupTool: ArticleFieldLookup,
 ) : KoogCapability, ArticleTargetSource {
     override val id = ArticleSearchContent.CAPABILITY_ID
-    override val tools = listOfNotNull(tool, lookupTool)
+    override val tools = listOf(tool, lookupTool)
+    override fun replyReference(
+        kind: AssistantAnswerKind?,
+        displayed: AssistantContent?
+    ): ArticleReferences? {
+        val state = lookupTool.reference ?: return null
+        if (state.needsSelection && (kind == null || kind == AssistantAnswerKind.CLARIFICATION)) {
+            val shown = ArticleReferences.from(displayed?.historySnapshot()) ?: return state
+            return state.copy(
+                items = shown.items,
+                selectedId = null,
+                choiceIds = shown.items.map { it.id }
+            )
+        }
+        if (displayed != null) return null
+        return if (state.needsSelection) {
+            state.copy(pendingField = null, needsSelection = false, choiceIds = emptyList())
+        } else state
+    }
+
+    override suspend fun prepare() = lookupTool.prepare()
     override val selectionSchema = JsonStructure.create<ArticleSelection>().schema.schema
     override val instructions =
-        """Use search_articles for local articles and podcast episodes. Search episode topics in content. Set withinArticleIds only when the user wants to search among specific earlier results. For additional recommendations, search the authorized scope and use excludeArticleIds for requested exclusions."""
+        "search_articles searches local articles and podcast episodes in the authorized scope. " +
+                "withinArticleIds and excludeArticleIds filter by article ID."
     override val selectionInstructions =
-        """Select and rank local articles already retrieved for this turn. Match the requested breadth using titles and partial snippets. A mention can satisfy a request for mentions, but cannot establish a whole article's focus.
-Display a search result with {"articles":[{"articleId":"…"}]}. Each item may include a reason of up to ${ArticleSearchLimits.REASON_CHARS} characters."""
+        """An optional article card takes {"articles":[{"articleId":"…"}]} using current search results, in the specified order. Snippets are excerpts. Each item may include a reason of up to ${ArticleSearchLimits.REASON_CHARS} characters."""
 
     override fun admit(call: MessagePart.Tool.Call) =
-        if (call.tool == lookupTool?.name) lookupTool.admit(call) else tool.admit(call)
+        if (call.tool == lookupTool.name) lookupTool.admit(call) else tool.admit(call)
 
     override val recentArticleIds get() = historyEvidence.recentTitles.keys.toList()
     override val rememberedArticles get() = historyEvidence.rememberedTitles
@@ -63,7 +85,16 @@ Display a search result with {"articles":[{"articleId":"…"}]}. Each item may i
         put("candidates", buildJsonArray {
             tool.evidence.values.forEach { evidence ->
                 add(buildJsonObject {
-                    put("hit", nanoJson.encodeToJsonElement(evidence.bounded(textLimit)))
+                    val hit = if (textLimit == 0) {
+                        evidence.copy(
+                            title = evidence.title.forArticlePrompt(80),
+                            sourceName = evidence.sourceName.forArticlePrompt(40),
+                            snippet = "",
+                        )
+                    } else {
+                        evidence.bounded(textLimit)
+                    }
+                    put("hit", nanoJson.encodeToJsonElement(hit))
                     put(
                         "queryIndex",
                         tool.records.indexOfLast { evidence.articleId in it.resultIds }
@@ -75,7 +106,7 @@ Display a search result with {"articles":[{"articleId":"…"}]}. Each item may i
 
     override fun toolSnapshot(textLimit: Int, lookupTitleLimit: Int) = buildJsonObject {
         snapshot(textLimit).forEach { (key, value) -> put(key, value) }
-        lookupTool?.let { put("lookup", it.snapshot(lookupTitleLimit)) }
+        put("lookup", lookupTool.snapshot(lookupTitleLimit))
     }
 
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) =
@@ -132,13 +163,11 @@ Display a search result with {"articles":[{"articleId":"…"}]}. Each item may i
                     historyIds = knownIds,
                 ),
                 historyEvidence = articleHistoryEvidence(latest = references, history = history),
-                lookupTool = references?.takeIf { it.items.isNotEmpty() }?.let {
-                    ArticleFieldLookup(
-                        source = source,
-                        scope = scope,
-                        references = it,
-                    )
-                },
+                lookupTool = ArticleFieldLookup(
+                    source = source,
+                    scope = scope,
+                    references = references ?: ArticleReferences(items = emptyList()),
+                ),
             )
         }
     }

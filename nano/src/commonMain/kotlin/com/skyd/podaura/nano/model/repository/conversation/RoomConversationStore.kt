@@ -1,5 +1,8 @@
 package com.skyd.podaura.nano.model.repository.conversation
 
+import androidx.room3.withWriteTransaction
+import com.skyd.podaura.nano.model.bean.TurnAttachments
+import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
@@ -8,15 +11,15 @@ import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageExceptio
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
-import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.db.CONVERSATION_DATABASE_VERSION
 import com.skyd.podaura.nano.model.db.ConversationDatabase
 import com.skyd.podaura.nano.model.db.ConversationDatabaseLock
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
-import com.skyd.podaura.nano.model.db.ConversationTurnRecord
-import com.skyd.podaura.nano.model.db.ConversationWorkspaceRecord
 import com.skyd.podaura.nano.model.db.builder
 import com.skyd.podaura.nano.model.db.conversationDatabasePath
+import com.skyd.podaura.nano.model.db.dao.update
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
+import com.skyd.podaura.nano.model.db.entity.ConversationWorkspaceRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -35,6 +38,10 @@ class RoomConversationStore(
     private var lock: ConversationDatabaseLock? = null
     private val dao get() = checkNotNull(database).conversationDao()
 
+    override suspend fun attachment(conversationId: Uuid, id: String): String? =
+        checkNotNull(database).conversationAttachmentDao()
+            .content(conversationId = conversationId.toString(), attachmentId = id)
+
     override suspend fun open() = withContext(Dispatchers.IO) {
         if (database != null) return@withContext
         val location = path()
@@ -43,7 +50,6 @@ class RoomConversationStore(
         var opened: ConversationDatabase? = null
         try {
             opened = build(location)
-            // Forces opening/migration while exclusively owned, before recovering old runs.
             opened.conversationDao().recover()
             database = opened
             lock = acquired
@@ -99,6 +105,15 @@ class RoomConversationStore(
         dao.turn(id = id.toString(), turnId = turnId)?.let(codec::decode)
     }
 
+    override suspend fun cardViewsByTurn(id: Uuid, throughTurnId: Long, limit: Int, afterTurnId: Long) =
+        dao.cardViewsByTurn(
+            id = id.toString(),
+            throughTurnId = throughTurnId,
+            limit = limit,
+            afterTurnId = afterTurnId,
+        )
+            .associate { it.turnId to codec.cardViews(it.cardViews) }
+
     override suspend fun recentCapabilityTurns(
         id: Uuid,
         capabilityId: String,
@@ -110,7 +125,12 @@ class RoomConversationStore(
         val pageSize = 50
         var before = beforeTurnId
         while (matches.size < limit && before > Long.MIN_VALUE) {
-            val page = dao.before(id = id.toString(), anchor = before - 1, limit = pageSize)
+            val page = dao.capabilityBefore(
+                id = id.toString(),
+                capabilityId = capabilityId,
+                anchor = before - 1,
+                limit = pageSize,
+            )
             if (page.isEmpty()) {
                 break
             }
@@ -159,13 +179,36 @@ class RoomConversationStore(
         metadata: AssistantSessionState?,
         turn: AssistantSessionTurn?,
         workspace: ConversationWorkspace?,
-    ) = withContext(Dispatchers.IO) {
+    ) {
         require(turn == null || metadata != null)
-        dao.commit(
-            metadata = metadata?.let(codec::encode),
-            turns = listOfNotNull(turn?.let { codec.encode(id = metadata!!.id, value = it) }),
-            workspace = workspace?.record(),
+        persist(
+            id = metadata?.id,
+            metadata = metadata,
+            turns = listOfNotNull(turn),
+            workspace = workspace
         )
+    }
+
+    private suspend fun persist(
+        id: Uuid?,
+        metadata: AssistantSessionState?,
+        turns: List<AssistantSessionTurn>,
+        workspace: ConversationWorkspace?,
+    ) = withContext(Dispatchers.IO) {
+        val records = turns.map { codec.encode(id = checkNotNull(id), value = it) }
+        val attachments = turns.associate { it.id to TurnAttachments(it.content) }
+        val db = checkNotNull(database)
+        db.withWriteTransaction {
+            dao.commit(
+                metadata = metadata?.let(codec::encode),
+                turns = records,
+                workspace = workspace?.record(),
+            )
+            if (attachments.isNotEmpty()) {
+                db.conversationAttachmentDao()
+                    .update(conversationId = checkNotNull(id).toString(), turns = attachments)
+            }
+        }
     }
 
     override suspend fun delete(
@@ -182,13 +225,7 @@ class RoomConversationStore(
         id: Uuid,
         turns: List<AssistantSessionTurn>,
         metadata: AssistantSessionState?,
-    ) = withContext(Dispatchers.IO) {
-        dao.commit(
-            metadata = metadata?.let(codec::encode),
-            turns = turns.map { codec.encode(id = id, value = it) },
-            workspace = null,
-        )
-    }
+    ) = persist(id = id, metadata = metadata, turns = turns, workspace = null)
 
     override suspend fun close() = withContext(Dispatchers.IO) {
         try {

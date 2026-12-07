@@ -8,6 +8,8 @@ import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * One capability instance per turn. It owns its tools, evidence and output schema.
@@ -21,7 +23,11 @@ internal interface KoogCapability {
     val selectionInstructions: String
     val selectionSchema: JsonObject
 
-    val lookupTool: ReplyLookupTool? get() = null
+    fun replyReference(
+        kind: AssistantAnswerKind?,
+        displayed: AssistantContent?
+    ): AssistantContent? = null
+
     suspend fun prepare() = Unit
 
     /** Check raw arguments before Koog decodes them. The runtime owns the shared call budget. */
@@ -35,14 +41,14 @@ internal interface KoogCapability {
 }
 
 /** Retain this tool's receipt when the provider repeats a call ID in the same turn. */
-internal interface AppActionTool
+internal interface AppActionTool {
+    /** A tool with its own receipts must also see repeated provider calls. */
+    fun handlesReplay(arguments: String): Boolean = false
+}
 
-/** A standalone lookup can publish its locally checked result immediately. */
-internal interface ReplyLookupTool {
-    val name: String
-    val instructions: String
-    val reply: ValidatedAssistantReply?
-    suspend fun prepare() = Unit
+internal class AppToolCall(val id: String?, val repairGeneration: Int = 0) :
+    AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<AppToolCall>
 }
 
 internal data class CapabilityResult(

@@ -123,12 +123,26 @@ val repositoryModule = module {
 
     factory { PlaylistController(get()) }
 
-    factory { PlaylistContentsEditor(get(), get(), get(), get()) }
+    factory {
+        PlaylistContentsEditor(
+            database = get(),
+            preferences = get(),
+            members = get(),
+            additions = get(),
+            getDownloads = { get<IDownloadManager>().getAllDownloadTasks() },
+        )
+    }
 
     single { AppPlayerController(get()) } binds arrayOf(IPlayerController::class)
 
     factory {
-        PlaylistRepository(get(), get(), get(), get())
+        PlaylistRepository(
+            database = get(),
+            preferences = get(),
+            editor = get(),
+            pagingConfig = get(),
+            currentQueue = { get<IPlayerController>().currentQueue() },
+        )
     } binds arrayOf(IPlaylistRepository::class)
 
     factory {

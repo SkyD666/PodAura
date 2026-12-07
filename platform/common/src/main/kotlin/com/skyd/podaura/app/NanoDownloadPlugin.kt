@@ -7,7 +7,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
-import com.skyd.podaura.di.assistantDownloadHostModule
 import com.skyd.podaura.nano.capabilities.downloads.OpenDownloads
 import com.skyd.podaura.nano.capabilities.downloads.downloadModule
 import com.skyd.podaura.ui.screen.download.DownloadBottomSheet
@@ -31,7 +30,7 @@ internal fun createDownloadPlugin(
     sheet: @Composable Scope.(request: DownloadSheetRequest, onDismiss: () -> Unit) -> Unit,
 ) = NanoPlugin(
     id = "downloads",
-    modules = arrayOf(downloadModule, assistantDownloadHostModule),
+    modules = arrayOf(downloadModule),
 ) { scope, _ ->
     var request by rememberSaveable(stateSaver = DownloadSheetRequest.Saver) {
         mutableStateOf(null)

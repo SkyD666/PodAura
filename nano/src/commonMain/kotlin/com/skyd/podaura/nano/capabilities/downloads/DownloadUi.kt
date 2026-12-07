@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_download_choices_on_origin
-import com.skyd.nano.resources.nano_download_choose
 import com.skyd.nano.resources.nano_download_clarification_required
 import com.skyd.nano.resources.nano_download_failed
 import com.skyd.nano.resources.nano_download_file_link_required
@@ -98,7 +97,7 @@ internal object DownloadUi : AssistantCapabilityUi {
             item(key = "$turnId-download-choice-${choice.id}") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = stringResource(Res.string.nano_download_choose, choice.title),
+                        text = choice.title,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     choice.options.forEach { option ->

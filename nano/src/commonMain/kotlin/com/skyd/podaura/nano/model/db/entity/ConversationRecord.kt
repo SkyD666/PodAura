@@ -1,4 +1,4 @@
-package com.skyd.podaura.nano.model.db
+package com.skyd.podaura.nano.model.db.entity
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
@@ -69,6 +69,7 @@ data class ConversationTurnRecord(
     @ColumnInfo(name = CONVERSATION_ID_COLUMN) val conversationId: String,
     @ColumnInfo(name = TURN_ID_COLUMN) val turnId: Long,
     @ColumnInfo(name = QUESTION_COLUMN) val question: String,
+    @ColumnInfo(name = CARD_VIEWS_COLUMN, defaultValue = "'[]'") val cardViews: String = "[]",
     @ColumnInfo(name = CREATED_AT_COLUMN) val createdAt: Long,
     @ColumnInfo(name = SOURCE_COLUMN) val source: String? = null,
     @ColumnInfo(name = REPLY_COLUMN) val reply: String = "",
@@ -81,6 +82,7 @@ data class ConversationTurnRecord(
         const val CONVERSATION_ID_COLUMN = "conversationId"
         const val TURN_ID_COLUMN = "turnId"
         const val QUESTION_COLUMN = "question"
+        const val CARD_VIEWS_COLUMN = "cardViews"
         const val CREATED_AT_COLUMN = "createdAt"
         const val SOURCE_COLUMN = "source"
         const val REPLY_COLUMN = "reply"

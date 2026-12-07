@@ -22,17 +22,7 @@ internal data class AssistantOutput(
     val kind: AssistantAnswerKind,
     val text: String,
     val outputs: Map<String, JsonObject> = emptyMap(),
-) {
-    val isExplanation: Boolean
-        get() = kind == AssistantAnswerKind.CLARIFICATION || kind == AssistantAnswerKind.UNSUPPORTED
-
-    fun explanationOrNull(): ValidatedAssistantReply? {
-        if (!isExplanation || outputs.isNotEmpty() || text.isBlank() || text.length > AssistantLimits.REPLY_CHARS) {
-            return null
-        }
-        return ValidatedAssistantReply(kind = kind, text = text, results = emptyMap())
-    }
-}
+)
 
 internal fun modelReply(raw: String, active: List<KoogCapability>): ValidatedAssistantReply {
     val selection = try {
@@ -45,22 +35,32 @@ internal fun modelReply(raw: String, active: List<KoogCapability>): ValidatedAss
         AssistantError.INVALID_OUTPUT
     )
     return ValidatedAssistantReply(
-        kind = AssistantAnswerKind.RESULTS,
+        kind = null,
         text = raw,
         results = emptyMap()
     )
 }
 
 internal data class ValidatedAssistantReply(
-    val kind: AssistantAnswerKind,
+    /** Free text does not declare whether the model answered or asked a question. */
+    val kind: AssistantAnswerKind?,
     val text: String,
     val results: Map<String, CapabilityResult>,
-    val reference: AssistantContent? = null,
 ) {
-    fun content(): AssistantContent {
+    fun content(reference: AssistantContent? = null): AssistantContent {
         val parts = results.values.flatMap { it.content.parts() }
-        return parts.singleOrNull() ?: AssistantReplyContent(
-            parts = parts, kind = kind, text = text, reference = reference,
+        if (reference == null && parts.size == 1 && kind in setOf(
+                AssistantAnswerKind.RESULTS,
+                AssistantAnswerKind.NO_MATCH
+            )
+        ) {
+            return parts.single()
+        }
+        return AssistantReplyContent(
+            parts = parts,
+            kind = kind ?: AssistantAnswerKind.RESULTS,
+            text = text,
+            reference = reference,
         )
     }
 }
@@ -106,12 +106,10 @@ internal fun validateOutput(
     selection: AssistantOutput,
     capabilities: List<KoogCapability>,
 ): ValidatedAssistantReply {
-    if (selection.isExplanation) {
-        return selection.explanationOrNull()
-            ?: throw AssistantException(AssistantError.INVALID_OUTPUT)
-    }
-    val textOnly =
-        selection.kind == AssistantAnswerKind.RESULTS && selection.outputs.isEmpty() && selection.text.isNotBlank()
+    val explanation =
+        selection.kind == AssistantAnswerKind.CLARIFICATION || selection.kind == AssistantAnswerKind.UNSUPPORTED
+    val cardKind = if (explanation) AssistantAnswerKind.RESULTS else selection.kind
+    val textOnly = selection.outputs.isEmpty() && selection.text.isNotBlank()
     val invalid = selection.text.length > AssistantLimits.REPLY_CHARS ||
             (selection.outputs.isEmpty() && !textOnly) ||
             selection.outputs.keys.any { id -> capabilities.none { it.id == id } }
@@ -119,7 +117,13 @@ internal fun validateOutput(
 
     val results = selection.outputs.mapValues { (id, output) ->
         try {
-            capabilities.first { it.id == id }.validate(selection.kind, output)
+            val capability = capabilities.first { it.id == id }
+            val checked = capability.validate(cardKind, output)
+            if (cardKind == AssistantAnswerKind.RESULTS && checked.itemCount == 0) {
+                capability.validate(AssistantAnswerKind.NO_MATCH, output)
+            } else {
+                checked
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (expected: AssistantException) {
@@ -131,7 +135,7 @@ internal fun validateOutput(
     val count = results.values.sumOf { it.itemCount }
     val invalidCount =
         results.values.any { it.itemCount !in 0..AssistantLimits.RESULT_ITEMS } || count > AssistantLimits.RESULT_ITEMS ||
-                (selection.kind == AssistantAnswerKind.RESULTS && count == 0 && !textOnly) ||
+                (selection.text.isBlank() && results.values.none { it.content != null }) ||
                 (selection.kind == AssistantAnswerKind.NO_MATCH && count != 0)
     if (invalidCount) {
         throw AssistantException(AssistantError.INVALID_OUTPUT)

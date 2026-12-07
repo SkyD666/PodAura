@@ -13,6 +13,8 @@ import androidx.navigation3.runtime.NavKey
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.downloader.Status
+import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.podaura.api.model.bean.playlist.MediaFilter
 import com.skyd.podaura.api.model.bean.playlist.MediaFormat
 import com.skyd.podaura.api.model.bean.playlist.MediaPosition
@@ -20,6 +22,7 @@ import com.skyd.podaura.api.model.bean.playlist.Placement
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEdit
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEditOptions
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEditResult
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEntry
 import com.skyd.podaura.api.model.bean.playlist.PlaylistMediaSort
 import com.skyd.podaura.api.model.bean.playlist.PlaylistSort
 import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
@@ -38,6 +41,9 @@ import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.instance
+import com.skyd.podaura.model.download.ArticleDownloadSource
+import com.skyd.podaura.model.download.DownloadInfoBean
+import com.skyd.podaura.model.repository.download.IDownloadManager
 import com.skyd.podaura.ui.player.AppPlayerController
 import com.skyd.podaura.ui.player.PlaybackStartRequests
 import com.skyd.podaura.ui.player.PlayerNavDisplay
@@ -52,6 +58,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.koin.core.context.stopKoin
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -72,6 +79,7 @@ class PlaylistManagementTest {
     private val audio = "https://example.test/talk.mp3"
     private val video = "https://example.test/talk.mp4"
     private val other = "https://example.test/other.m4a"
+    private var downloads = emptyList<DownloadInfoBean>()
 
     @BeforeTest
     fun setUp() = runTest {
@@ -82,6 +90,16 @@ class PlaylistManagementTest {
         }
         app.koin.declare(db)
         app.koin.declare<DataStore<Preferences>>(preferences)
+        app.koin.declare<IDownloadManager>(object : IDownloadManager {
+            override suspend fun getAllDownloadTasks() = downloads
+            override suspend fun download(
+                url: String,
+                path: String,
+                fileName: String?,
+                articleDownloadSource: ArticleDownloadSource?,
+                constraints: DownloadConstraints,
+            ): String = error("Unused")
+        })
         repository = app.koin.get()
         db.feedDao().setFeed(FeedBean(url = feed))
         for (id in listOf("ep1", "ep2", "ep3", "note")) {
@@ -151,6 +169,221 @@ class PlaylistManagementTest {
         assertFails { repository.create(id = "rollback", name = "Rollback", episodes = episodes) }
         assertNull(repository.contents("rollback"))
         assertEquals(urls, repository.contents("id")!!.media.map { it.url })
+    }
+
+    @Test
+    fun copyingChecksTheFileAndArticleTogetherForBothCreateAndEdit() = runTest {
+        repository.create(id = "source", name = "Source", episodes = emptyList())
+        val file = "/downloads/talk.mp3"
+        db.playlistItemDao().appendPlaylistMedia(playlistId = "source", url = file, articleId = "ep1", createTime = 1)
+        val original = checkNotNull(repository.contents("source")).media.single()
+        val mismatched = listOf(
+            original.copy(articleId = "ep2"),
+            original.copy(articleId = null),
+            original.copy(url = other),
+        )
+
+        val rejected = repository.create(id = "copy", name = "Copy", episodes = emptyList(), entries = mismatched)
+        assertEquals(PlaylistEditResult.NothingPlayable, rejected)
+        assertNull(repository.contents("copy"))
+
+        repository.create(id = "copy", name = "Copy", episodes = emptyList())
+        val edit = PlaylistEdit.Add(episodes = emptyList(), entries = mismatched)
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.edit(id = "copy", edit = edit))
+        assertTrue(checkNotNull(repository.contents("copy")).media.isEmpty())
+
+        val mixed = edit.copy(entries = mismatched + original)
+        val changes = assertIs<PlaylistEditResult.Applied>(repository.edit(id = "copy", edit = mixed)).changes
+        assertEquals(listOf(file), changes.added)
+        assertEquals(mismatched.size, changes.skipped.size)
+        val saved = checkNotNull(repository.contents("copy")).media.single()
+        assertEquals(original.url, saved.url)
+        assertEquals(original.articleId, saved.articleId)
+    }
+
+    @Test
+    fun aCapturedDownloadCanBeCopiedAfterItsQueueIsReplaced() = runTest {
+        val file = "/downloads/talk.mp3"
+        val history = db.mediaPlayHistoryDao()
+        val online = MediaPlayHistoryBean(
+            path = audio, duration = 100, lastPlayPosition = 95_000, lastTime = 0, articleId = "ep1",
+        )
+        history.updateMediaPlayHistory(online)
+        val row = PlaylistMediaWithArticleBean(
+            playlistMediaBean = PlaylistMediaBean(
+                playlistId = "",
+                url = file,
+                articleId = "ep1",
+                orderPosition = 0.0,
+                createTime = 1,
+            ).apply { historyUrl = audio },
+            article = db.articleDao().getArticleWithFeedListByIds(listOf("ep1")).single(),
+        )
+        val editor = app.koin.get<PlaylistContentsEditor>()
+        val queue = QueueRows(
+            identity = QueueIdentity(id = "downloads"),
+            sourcePlaylistId = null,
+            rows = listOf(row),
+            currentUrl = file,
+            shuffled = false,
+        )
+        val captured = editor.readQueueContents(queue).media.single()
+        val saved = Json.decodeFromString<PlaylistEntry>(Json.encodeToString(captured))
+        assertEquals(audio, saved.enclosureUrl)
+        assertEquals(true, saved.finished)
+        editor.readQueueContents(queue.copy(identity = QueueIdentity(id = "replacement"), rows = emptyList()))
+        assertIs<PlaylistEditResult.Applied>(repository.create(
+            id = "copy", name = "Copy", episodes = emptyList(), entries = listOf(saved),
+        ))
+        val firstCopy = repository.contents("copy")!!.media.single()
+        assertEquals(file, firstCopy.url)
+        assertNull(firstCopy.finished)
+        history.updateMediaPlayHistory(online.copy(path = file, lastPlayPosition = 1_000))
+        assertEquals(false, repository.contents("copy")!!.media.single().finished)
+        repository.create(id = "next", name = "Next", episodes = emptyList())
+        assertIs<PlaylistEditResult.Applied>(repository.edit(
+            id = "next",
+            edit = PlaylistEdit.Add(episodes = emptyList(), entries = repository.contents("copy")!!.media),
+        ))
+        val copied = repository.contents("next")!!.media.single()
+        assertEquals(file, copied.url)
+        assertEquals("ep1", copied.articleId)
+        history.updateLastPlayPosition(path = audio, lastPlayPosition = 1_000)
+        history.updateLastPlayPosition(path = file, lastPlayPosition = 95_000)
+        assertEquals(true, repository.contents("copy")!!.media.single().finished)
+        assertEquals(true, repository.contents("next")!!.media.single().finished)
+        assertEquals(1_000L, history.getMediaPlayHistory(audio)!!.lastPlayPosition)
+    }
+
+    @Test
+    fun capturedEnclosuresCannotOverrideACurrentFileAssociation() = runTest {
+        val file = "/downloads/reused.mp3"
+        repository.create(id = "source", name = "Source", episodes = emptyList())
+        db.playlistItemDao().appendPlaylistMedia(
+            playlistId = "source", url = file, articleId = "ep2", createTime = 1,
+        )
+        val captured = PlaylistEntry(
+            url = file, title = "Episode one", articleId = "ep1", addedAt = 0, finished = true, enclosureUrl = audio,
+        )
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.create(
+            id = "copy", name = "Copy", episodes = emptyList(), entries = listOf(captured),
+        ))
+        assertNull(repository.contents("copy"))
+        repository.create(id = "copy", name = "Copy", episodes = emptyList())
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.edit(
+            id = "copy", edit = PlaylistEdit.Add(episodes = emptyList(), entries = listOf(captured)),
+        ))
+        assertTrue(repository.contents("copy")!!.media.isEmpty())
+        db.playlistItemDao().deletePlaylistMedia(playlistId = "source", url = file)
+        downloads = listOf(DownloadInfoBean(
+            id = "download", url = other, path = "/downloads", fileName = "reused.mp3", status = Status.Success,
+            totalBytes = 1, downloadedBytes = 1, speedInBytePerMs = 0f, createTime = 0, failureReason = "",
+            articleDownloadSource = ArticleDownloadSource(articleId = "ep2", feedUrl = feed),
+        ))
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.edit(
+            id = "copy", edit = PlaylistEdit.Add(episodes = emptyList(), entries = listOf(captured)),
+        ))
+        downloads = emptyList()
+        assertIs<PlaylistEditResult.Applied>(repository.edit(
+            id = "copy", edit = PlaylistEdit.Add(episodes = emptyList(), entries = listOf(captured)),
+        ))
+        val copied = repository.contents("copy")!!.media.single()
+        assertEquals(file, copied.url)
+        assertEquals("ep1", copied.articleId)
+    }
+
+    @Test
+    fun downloadUrlsVerifySourcesWhenEpisodeMetadataIsMissing() = runTest {
+        val file = "/downloads/reused.mp3"
+        repository.create(id = "stale", name = "Stale", episodes = emptyList())
+        db.playlistItemDao().appendPlaylistMedia(
+            playlistId = "stale", url = file, articleId = "ep1", createTime = 1,
+        )
+        downloads = listOf(DownloadInfoBean(
+            id = "legacy", url = other, path = "/downloads", fileName = "reused.mp3", status = Status.Success,
+            totalBytes = 1, downloadedBytes = 1, speedInBytePerMs = 0f, createTime = 0, failureReason = "",
+        ))
+        val old = PlaylistEntry(
+            url = file, title = "Episode one", articleId = "ep1", addedAt = 0, finished = null, enclosureUrl = audio,
+        )
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.create(
+            id = "wrong", name = "Wrong", episodes = emptyList(), entries = listOf(old),
+        ))
+        assertNull(repository.contents("wrong"))
+        repository.create(id = "append", name = "Append", episodes = emptyList())
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.edit(
+            id = "append", edit = PlaylistEdit.Add(episodes = emptyList(), entries = listOf(old)),
+        ))
+        assertTrue(repository.contents("append")!!.media.isEmpty())
+        assertIs<PlaylistEditResult.Applied>(repository.create(
+            id = "verified", name = "Verified", episodes = emptyList(),
+            entries = listOf(old.copy(articleId = "ep2", enclosureUrl = other)),
+        ))
+        assertEquals("ep2", repository.contents("verified")!!.media.single().articleId)
+        val current = old.copy(articleId = "ep2", enclosureUrl = other)
+        assertIs<PlaylistEditResult.Applied>(repository.edit(
+            id = "append", edit = PlaylistEdit.Add(episodes = emptyList(), entries = listOf(current)),
+        ))
+        assertEquals("ep2", repository.contents("append")!!.media.single().articleId)
+        assertEquals("ep1", repository.contents("stale")!!.media.single().articleId)
+        downloads = listOf(downloads.single().copy(
+            articleDownloadSource = ArticleDownloadSource(articleId = "ep2", feedUrl = feed),
+        ))
+        assertIs<PlaylistEditResult.Applied>(repository.create(
+            id = "metadata", name = "Metadata", episodes = emptyList(), entries = listOf(current),
+        ))
+        assertEquals("ep2", repository.contents("metadata")!!.media.single().articleId)
+
+        // A URL can belong to several episodes; membership is sufficient, with no arbitrary choice.
+        downloads = listOf(downloads.single().copy(url = audio, fileName = "shared.mp3", articleDownloadSource = null))
+        assertIs<PlaylistEditResult.Applied>(repository.create(
+            id = "shared", name = "Shared", episodes = emptyList(),
+            entries = listOf(old.copy(url = "/downloads/shared.mp3")),
+        ))
+        assertEquals("ep1", repository.contents("shared")!!.media.single().articleId)
+    }
+
+    @Test
+    fun conflictingCurrentDownloadsDoNotChooseAnEpisodeByTaskOrder() = runTest {
+        val file = "/downloads/reused.mp3"
+        val second = DownloadInfoBean(
+            id = "second", url = other, path = "/downloads", fileName = "reused.mp3", status = Status.Success,
+            totalBytes = 1, downloadedBytes = 1, speedInBytePerMs = 0f, createTime = 0, failureReason = "",
+        )
+        val first = second.copy(id = "first", url = audio)
+        for ((order, tasks) in listOf(listOf(first, second), listOf(second, first)).withIndex()) {
+            downloads = tasks
+            for ((articleId, enclosure) in listOf("ep1" to audio, "ep2" to other)) {
+                val id = "$order-$articleId"
+                assertEquals(PlaylistEditResult.NothingPlayable, repository.create(
+                    id = id, name = id, episodes = emptyList(),
+                    entries = listOf(PlaylistEntry(
+                        url = file, title = articleId, articleId = articleId, addedAt = 0,
+                        finished = null, enclosureUrl = enclosure,
+                    )),
+                ))
+                assertNull(repository.contents(id))
+            }
+        }
+    }
+
+    @Test
+    fun anUnknownDownloadSourceDoesNotInventAnEpisodeAssociation() = runTest {
+        val file = "/downloads/unlinked.mp3"
+        downloads = listOf(DownloadInfoBean(
+            id = "unknown", url = "https://outside.test/file.mp3", path = "/downloads",
+            fileName = "unlinked.mp3", status = Status.Success, totalBytes = 1, downloadedBytes = 1,
+            speedInBytePerMs = 0f, createTime = 0, failureReason = "",
+        ))
+        val row = PlaylistEntry(url = file, title = "File", articleId = null, addedAt = 0, finished = null)
+        assertEquals(PlaylistEditResult.NothingPlayable, repository.create(
+            id = "guessed", name = "Guessed", episodes = emptyList(), entries = listOf(row.copy(articleId = "ep1")),
+        ))
+        assertIs<PlaylistEditResult.Applied>(repository.create(
+            id = "unlinked", name = "Unlinked", episodes = emptyList(), entries = listOf(row),
+        ))
+        assertEquals(file, repository.contents("unlinked")!!.media.single().url)
+        assertNull(repository.contents("unlinked")!!.media.single().articleId)
     }
 
     @Test

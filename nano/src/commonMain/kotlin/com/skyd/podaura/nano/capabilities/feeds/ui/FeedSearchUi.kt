@@ -17,8 +17,6 @@ import com.skyd.nano.resources.nano_error_feed_search
 import com.skyd.nano.resources.nano_error_feeds_changed
 import com.skyd.nano.resources.nano_feed_results
 import com.skyd.nano.resources.nano_missing_feeds
-import com.skyd.nano.resources.nano_no_matching_feeds
-import com.skyd.nano.resources.nano_no_suitable_recommendations
 import com.skyd.nano.resources.nano_ok
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchAction
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchContent
@@ -40,13 +38,7 @@ fun LazyListScope.feedSearchContent(
 ) {
     item(key = "$turnId-feed-summary") {
         Text(
-            stringResource(
-                when {
-                    content.feeds.isNotEmpty() -> Res.string.nano_feed_results
-                    content.hadCandidates -> Res.string.nano_no_suitable_recommendations
-                    else -> Res.string.nano_no_matching_feeds
-                }, content.feeds.size
-            ),
+            stringResource(Res.string.nano_feed_results, content.feeds.size),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

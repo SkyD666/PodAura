@@ -7,16 +7,20 @@ import com.skyd.podaura.api.model.bean.playlist.playlistMediaFileName
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantRequestEvidence
+import com.skyd.podaura.nano.core.CapabilityRecord
+import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.allParts
+import com.skyd.podaura.nano.model.bean.contentPartKey
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.parts
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -48,7 +52,9 @@ internal data class PlaylistDataForAssistant(
     val pageable: Boolean = true,
     val preview: Boolean = false,
     val cardId: String? = null,
-    val cardRange: IntRange? = null,
+    val initialCardRange: IntRange? = null,
+    val lastShown: PlaylistDisplay? = null,
+    val snapshotId: String? = null,
 ) {
     fun choice(position: Int): PlaylistChoice {
         val decision = when (position) {
@@ -74,12 +80,13 @@ internal data class PlaylistDataForAssistant(
         ref?.let { put("reference", it) }
         cardId?.let { put("cardId", it) }
         put("total", total)
-        if (cardRange != null && !cardRange.isEmpty()) {
-            put("cardRange", buildJsonArray {
-                add(cardRange.first)
-                add(cardRange.last)
+        if (initialCardRange != null && !initialCardRange.isEmpty()) {
+            put("initialCardRange", buildJsonArray {
+                add(initialCardRange.first)
+                add(initialCardRange.last)
             })
         }
+        lastShown?.let { put("lastShown", PlaylistHistoryCodec.json.encodeToJsonElement(it)) }
         if (preview) {
             put("readTurnId", turn)
             put("nextOffset", 0)
@@ -139,19 +146,24 @@ internal data class PlaylistDataForAssistant(
     }
 }
 
-internal fun PlaylistCard.toAssistantData(turn: Long? = null, offset: Int = pageOffset) =
+internal fun PlaylistCard.toAssistantData(
+    turn: Long? = null,
+    offset: Int = pageOffset,
+    initialCardRange: IntRange? = if (isConversationPreview) null else initialDisplayRange,
+) =
     PlaylistDataForAssistant(
         preview = isConversationPreview,
         cardId = resultId,
+        snapshotId = snapshotId,
         lists = lists.fromOffset(offset - pageOffset),
         playlist = playlist,
-        cardRange = if (isConversationPreview) null else listingRange,
+        initialCardRange = initialCardRange,
         media = media.fromOffset(offset - pageOffset),
         queue = queue,
         queueLookup = queue != null,
         currentUrl = currentUrl,
         emptyQueue = (media.isEmpty() && total == 0).takeIf {
-            queue != null && facts.lastOrNull()?.get("operation") == JsonPrimitive("VIEW")
+            queue != null && facts.lastOrNull()?.playlistOperation == PlaylistOperation.VIEW
         },
         shuffled = confirmation?.plan?.editOptions?.expectedShuffleEnabled
             ?: shuffled.takeIf { media.isNotEmpty() || isConversationPreview },
@@ -161,7 +173,7 @@ internal fun PlaylistCard.toAssistantData(turn: Long? = null, offset: Int = page
         facts = facts,
         offset = maxOf(offset, pageOffset),
         total = maxOf(total, pageOffset + lists.size, pageOffset + media.size),
-        pageable = pageOffset == 0 && maxOf(lists.size, media.size) >= total,
+        pageable = snapshotId != null || pageOffset == 0 && maxOf(lists.size, media.size) >= total,
     )
 
 /** Keep the outcome of every step when row and title details exceed the narration budget. */
@@ -176,12 +188,103 @@ internal fun JsonObject.compactPlaylistReceipt() = JsonObject(
 
 internal fun <T> List<T>.fromOffset(offset: Int) = subList(offset.coerceIn(0, size), size)
 
+internal const val PLAYLIST_PAGE_SIZE = 50
+
+internal fun PlaylistCard.itemKey(turnId: String) =
+    confirmation?.let { "$turnId-playlist-${it.token}" } ?: "$turnId-playlist"
+
+internal fun PlaylistCard.displayRange(page: Int): IntRange {
+    val lastPage = (listingSize - 1).coerceAtLeast(0) / PLAYLIST_PAGE_SIZE
+    val start = page.coerceIn(0, lastPage) * PLAYLIST_PAGE_SIZE
+    return (pageOffset + start + 1)..(pageOffset + minOf(start + PLAYLIST_PAGE_SIZE, listingSize))
+}
+
+internal val PlaylistCard.initialDisplayRange: IntRange?
+    get() {
+        val full = if (snapshotId == null) this else snapshot?.let(::withRowsFrom) ?: return null
+        return full.displayRange(pageOffset / PLAYLIST_PAGE_SIZE)
+    }
+
+@Serializable
+internal data class PlaylistDisplay(
+    val turn: Long,
+    val first: Int,
+    val last: Int,
+    val shownAt: Long,
+) {
+    fun record() = CapabilityRecord(
+        capabilityId = PlaylistHistoryCodec.capabilityId,
+        version = 1,
+        payload = PlaylistHistoryCodec.json.encodeToString(this),
+        fallback = "",
+    )
+}
+
+/** Request-local cache of the latest display facts, read only through the question's turn. */
+internal class PlaylistDisplayHistory(
+    private val history: ConversationHistory,
+    questionTurnId: Long,
+) {
+    private val views = linkedMapOf<String, PlaylistDisplay>()
+    private var through = questionTurnId
+
+    /** Default context reads one page; explicit tool lookups can continue through older records. */
+    suspend fun recent(count: Int): List<Pair<String, PlaylistDisplay>> {
+        if (views.isEmpty() && through > 0) {
+            loadPage()
+        }
+        return views.entries.take(count).map { it.key to it.value }
+    }
+
+    suspend fun page(offset: Int, count: Int): List<Pair<String, PlaylistDisplay>> {
+        while (through > 0 && views.size.toLong() < offset.toLong() + count) {
+            loadPage()
+        }
+        return views.entries.drop(offset).take(count).map { it.key to it.value }
+    }
+
+    suspend fun find(key: String, afterTurnId: Long): PlaylistDisplay? {
+        while (key !in views && through > afterTurnId) {
+            loadPage(afterTurnId)
+        }
+        return views[key]
+    }
+
+    private suspend fun loadPage(afterTurnId: Long = 0) {
+        val pageSize = 50
+        val page = history.cardViewsByTurn(
+            throughTurnId = through,
+            limit = pageSize,
+            afterTurnId = afterTurnId,
+        )
+        for ((turnId, records) in page.entries.sortedByDescending { it.key }) {
+            for ((key, record) in records.asReversed()) {
+                if (key in views || record.capabilityId != PlaylistHistoryCodec.capabilityId || record.version != 1) {
+                    continue
+                }
+                val view = runCatching {
+                    PlaylistHistoryCodec.json.decodeFromString<PlaylistDisplay>(record.payload)
+                }.getOrNull() ?: continue
+                if (view.turn in 1 until turnId && view.first > 0 && view.last >= view.first) {
+                    views[key] = view
+                }
+            }
+        }
+        // This lookup ends at its lower bound; an older-card lookup can continue from there.
+        through = if (page.size < pageSize) afterTurnId else page.keys.min() - 1
+    }
+}
+
 internal class PlaylistEvidence(
     val recent: Map<Long, List<PlaylistCard>>,
-    val execute: (suspend (PlaylistPlan) -> PlaylistCard)? = null,
-    val currentTurnId: Long? = null,
-    val choose: (suspend (PlaylistChoice) -> PlaylistCard)? = null,
-    private val read: suspend (Long) -> List<PlaylistCard>,
+    val currentTurnId: Long,
+    private val conversation: ConversationHistory,
+    private val turns: MutableMap<Long, AssistantSessionTurn>,
+    private val displayHistory: PlaylistDisplayHistory,
+    val displayed: Map<Long, Map<String, PlaylistDisplay>>,
+    val execute: (suspend (PlaylistPlan) -> PlaylistStep)? = null,
+    val trackedEdit: (suspend (PlaylistToolCall, suspend () -> PlaylistPlan) -> PlaylistStep)? = null,
+    val choose: (suspend (PlaylistChoice) -> PlaylistStep)? = null,
 ) : AssistantRequestEvidence, ArticleTargetSource {
     val verifiedArticles = mutableMapOf<String, String>()
     override fun currentArticles(): Map<String, String> = verifiedArticles
@@ -189,52 +292,107 @@ internal class PlaylistEvidence(
     private val snapshots =
         recent.filterValues { cards -> cards.none { it.isConversationPreview } }.toMutableMap()
 
-    suspend fun cards(turn: Long): List<PlaylistCard> = snapshots.getOrPut(turn) { read(turn) }
+    suspend fun readAttachment(id: String) = conversation.attachment(id)
 
-    suspend fun snapshot(turn: Long, cardId: String? = null): PlaylistCard? {
-        val cards = cards(turn)
-        if (cardId == null) return cards.singleOrNull()
-        val index = cardId.toIntOrNull()
-        return if (index == null) {
-            cards.singleOrNull { it.resultId == cardId }
+    private suspend fun fullTurn(id: Long): AssistantSessionTurn? =
+        turns[id]?.takeUnless { saved ->
+            saved.content.allParts().any { it is PlaylistCard && it.isConversationPreview }
+        } ?: conversation.turn(id)?.also { turns[id] = it }
+
+    private suspend fun displayKeys(turn: Long) = fullTurn(turn)?.playlistDisplayKeys().orEmpty()
+
+    suspend fun cards(turn: Long): List<PlaylistCard> = snapshots.getOrPut(turn) {
+        if (turn in 1 until currentTurnId) {
+            fullTurn(turn)?.playlistHistoryCards().orEmpty()
         } else {
-            cards.getOrNull(index - 1)
+            emptyList()
         }
     }
+
+    /** History enumeration returns display keys as opaque card IDs. */
+    suspend fun snapshot(turn: Long, cardId: String? = null): PlaylistCard? {
+        val cards = cards(turn)
+        if (cardId == null || cards.isEmpty()) return cards.singleOrNull()
+        fun find(id: String) = when (val index = id.toIntOrNull()) {
+            null -> cards.singleOrNull { it.resultId == id }
+            else -> cards.getOrNull(index - 1)
+        }
+        return find(cardId) ?: displayKeys(turn).entries.singleOrNull { it.value == cardId }
+            ?.key?.let(::find)
+    }
+
+    suspend fun lastShown(turn: Long, cardId: String?): PlaylistDisplay? {
+        val cards = cards(turn)
+        val card = snapshot(turn, cardId) ?: return null
+        val id = card.resultId ?: (cards.indexOfFirst { it === card } + 1).toString()
+        displayed[turn]?.get(id)?.let { return it }
+        val key = displayKeys(turn)[id] ?: return null
+        return displayHistory.find(key = key, afterTurnId = turn)
+    }
+
+    suspend fun displayPage(offset: Int, count: Int): List<Pair<String, PlaylistDisplay>> =
+        displayHistory.page(offset = offset, count = count)
 }
 
 internal suspend fun ConversationHistory.playlistEvidence(
     history: List<AssistantSessionTurn>,
     currentTurnId: Long,
     currentCards: List<PlaylistCard> = emptyList(),
-    execute: (suspend (PlaylistPlan) -> PlaylistCard)? = null,
-    choose: (suspend (PlaylistChoice) -> PlaylistCard)? = null,
+    execute: (suspend (PlaylistPlan) -> PlaylistStep)? = null,
+    trackedEdit: (suspend (PlaylistToolCall, suspend () -> PlaylistPlan) -> PlaylistStep)? = null,
+    choose: (suspend (PlaylistChoice) -> PlaylistStep)? = null,
 ): PlaylistEvidence {
-    val playlistTurns = recentCapabilityTurns(
-        capabilityId = PlaylistHistoryCodec.capabilityId,
-        beforeTurnId = currentTurnId,
-        limit = AssistantLimits.HISTORY_TURNS,
-    )
-    val recent = (playlistTurns + history.filter { it.id < currentTurnId })
+    val playlistTurns = recentTurns(
+        limit = AssistantLimits.CAPABILITY_HISTORY_TURNS,
+        throughTurnId = currentTurnId - 1,
+    ).filter { it.playlistHistoryCards().isNotEmpty() }.takeLast(AssistantLimits.HISTORY_TURNS)
+    val displayHistory = PlaylistDisplayHistory(history = this, questionTurnId = currentTurnId)
+    val views = displayHistory.recent(count = AssistantLimits.HISTORY_TURNS).toMap()
+    val turns = (playlistTurns + history.filter { it.id < currentTurnId }).associateBy { it.id }
+        .toMutableMap()
+    for (id in views.values.map { it.turn }.distinct()) {
+        if (id !in turns) turn(id)?.let { turns[id] = it }
+    }
+    val displayed = turns.mapValues { (_, turn) ->
+        turn.playlistDisplayKeys().mapNotNull { (id, key) -> views[key]?.let { id to it } }.toMap()
+    }
+    val cardsByTurn = turns.values
         .associate { turn ->
             turn.id to turn.playlistHistoryCards().map { it.modelHistoryPreview ?: it }
         }.let { turns ->
             if (currentCards.isEmpty()) turns else turns + (currentTurnId to currentCards)
         }.filterValues { it.isNotEmpty() }
-        .entries
-        .sortedBy { it.key }
-        .takeLast(AssistantLimits.HISTORY_TURNS)
-        .associate { it.key to it.value }
+    val retainedTurns = cardsByTurn.keys.sorted().takeLast(AssistantLimits.HISTORY_TURNS).toSet() +
+            views.values.map(PlaylistDisplay::turn)
     return PlaylistEvidence(
-        recent = recent,
-        execute = execute,
+        recent = cardsByTurn.filterKeys { it in retainedTurns }.entries.sortedBy { it.key }
+            .associate { it.key to it.value },
         currentTurnId = currentTurnId,
-        choose = choose
-    ) { id ->
-        if (id in 1 until currentTurnId) {
-            turn(id)?.playlistHistoryCards().orEmpty()
-        } else {
-            emptyList()
+        conversation = this,
+        turns = turns,
+        displayHistory = displayHistory,
+        displayed = displayed,
+        execute = execute,
+        trackedEdit = trackedEdit,
+        choose = choose,
+    )
+}
+
+private fun AssistantSessionTurn.playlistDisplayKeys(): Map<String, String> {
+    val cards = content.allParts().filterIsInstance<PlaylistCard>()
+    return buildMap {
+        content.parts().forEachIndexed { index, part ->
+            val card = part as? PlaylistCard ?: return@forEachIndexed
+            val prefix = if (content is AssistantReplyContent) {
+                contentPartKey(parent = id.toString(), index = index)
+            } else {
+                id.toString()
+            }
+            val cardIndex =
+                cards.indexOfFirst { it === card || it.resultId != null && it.resultId == card.resultId }
+            if (cardIndex >= 0) {
+                put(card.resultId ?: (cardIndex + 1).toString(), card.itemKey(prefix))
+            }
         }
     }
 }

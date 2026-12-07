@@ -65,12 +65,12 @@ import com.skyd.nano.resources.nano_stopped
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.ui.LocalCapabilityUis
 import com.skyd.podaura.nano.ui.LocalNanoCardViewport
 import com.skyd.podaura.nano.ui.NanoCardViewport
 import com.skyd.podaura.nano.ui.NanoMarkdown
-import com.skyd.podaura.nano.ui.NanoReplyText
 import com.skyd.podaura.nano.ui.NanoWelcome
 import com.skyd.podaura.nano.ui.nanoContent
 import com.skyd.podaura.nano.ui.nanoContentKeys
@@ -148,10 +148,19 @@ internal fun NanoMessageList(
         pages.putAll(state.position.cardPages)
         NanoCardViewport(
             pages = pages,
+            isVisible = { key -> listState.layoutInfo.visibleItemsInfo.any { it.key == key } },
+            recordView = { key, record ->
+                dispatch(
+                    NanoIntent.RecordCardView(
+                        conversationId = state.id,
+                        view = ConversationCardView(key = key, record = record),
+                    )
+                )
+            },
             showPage = { key, page ->
                 jumpToEnd = false
                 currentOnFollowLatest(false)
-                if (page == 0) pages.remove(key) else pages[key] = page
+                pages[key] = page
                 val index = currentKeys.indexOf(key)
                 if (index >= 0) listState.requestScrollToItem(index)
             },
@@ -204,12 +213,7 @@ internal fun NanoMessageList(
                 itemKey = key,
                 offset = listState.firstVisibleItemScrollOffset,
                 followLatest = currentFollow,
-                cardPages = buildMap {
-                    for (item in visible) {
-                        val cardKey = item.key as? String ?: continue
-                        viewport.pages[cardKey]?.let { put(cardKey, it) }
-                    }
-                },
+                cardPages = viewport.pages.toMap(),
             )
             position to listState.isScrollInProgress
         }.collect { (position, scrolling) ->
@@ -483,7 +487,7 @@ private fun AssistantReply(turn: AssistantSessionTurn) {
             }
         }
         if (turn.reply.isNotEmpty()) {
-            NanoReplyText(text = turn.reply, content = turn.content)
+            NanoMarkdown(text = turn.reply)
         }
     }
 }

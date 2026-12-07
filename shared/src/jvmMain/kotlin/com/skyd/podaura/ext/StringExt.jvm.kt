@@ -5,7 +5,8 @@ import java.io.File
 
 actual fun String.isLocalFile(): Boolean = startsWith("/") ||
         startsWith("fd://") ||
-        startsWith("file:")
+        startsWith("file:") ||
+        File(this).isAbsolute
 
 actual fun String.asPlatformFile(): PlatformFile = PlatformFile(this)
 

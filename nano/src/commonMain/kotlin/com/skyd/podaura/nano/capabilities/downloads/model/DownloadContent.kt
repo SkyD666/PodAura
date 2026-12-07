@@ -100,7 +100,8 @@ internal data class DownloadContent(
         summary = "Download request. Pending choices or clarifications: ${availablePendingIds.size}. " +
                 "Added: ${submissions.sumOf { it.receipt?.added ?: 0 }}. " +
                 "Already queued: ${submissions.sumOf { it.receipt?.existing ?: 0 }}. " +
-                "Failed: ${submissions.sumOf { it.receipt?.failed ?: 0 }}.",
+                "Failed: ${submissions.sumOf { it.receipt?.failed ?: 0 }}. " +
+                "Submissions without a final receipt: ${submissions.count { it.receipt == null }}.",
         payload = "",
     )
 }

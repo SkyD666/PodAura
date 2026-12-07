@@ -9,6 +9,7 @@ import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.forCapability
+import com.skyd.podaura.nano.model.bean.snapshotsFor
 import kotlinx.serialization.Serializable
 
 internal data class ArticleHistoryEvidence(
@@ -20,7 +21,7 @@ internal data class ArticleHistoryEvidence(
 internal fun latestArticleReferences(request: AssistantTurnRequest): ArticleReferences? =
     ArticleReferences.from(
         (request.latestLocalSnapshot ?: request.history.lastOrNull()?.content)
-            .forCapability(ArticleSearchContent.CAPABILITY_ID),
+            .snapshotsFor(ArticleSearchContent.CAPABILITY_ID).lastOrNull(),
     )
 
 internal fun articleHistoryEvidence(

@@ -1,18 +1,26 @@
-package com.skyd.podaura.nano.model.db
+package com.skyd.podaura.nano.model.db.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.ACTIVITY_AT_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.CONVERSATION_ID_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.CREATED_AT_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.LAST_STATUS_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.RETAINED_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationRecord.Companion.TITLE_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.ERROR_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.STATUS_COLUMN
-import com.skyd.podaura.nano.model.db.ConversationTurnRecord.Companion.TURN_ID_COLUMN
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TURN_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_WORKSPACE_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.ACTIVITY_AT_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.CONVERSATION_ID_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.CREATED_AT_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.LAST_STATUS_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.RETAINED_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.TITLE_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.CARD_VIEWS_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.CONTENT_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.ERROR_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.STATUS_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.TURN_ID_COLUMN
+import com.skyd.podaura.nano.model.db.entity.ConversationWorkspaceRecord
 
 /** List projections intentionally exclude drafts, contexts, reply bodies and cards. */
 data class ConversationSummaryRecord(
@@ -23,6 +31,8 @@ data class ConversationSummaryRecord(
     val lastStatus: String?,
     val retained: Boolean,
 )
+
+data class ConversationCardViewsRecord(val turnId: Long, val cardViews: String)
 
 @Dao
 abstract class ConversationDao {
@@ -41,11 +51,23 @@ abstract class ConversationDao {
     @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN <= :anchor ORDER BY $TURN_ID_COLUMN DESC LIMIT :limit")
     abstract suspend fun before(id: String, anchor: Long, limit: Int): List<ConversationTurnRecord>
 
+    /** Candidate filter; the store checks decoded capability membership. */
+    @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN <= :anchor AND instr($CONTENT_COLUMN, :capabilityId) > 0 ORDER BY $TURN_ID_COLUMN DESC LIMIT :limit")
+    abstract suspend fun capabilityBefore(
+        id: String,
+        capabilityId: String,
+        anchor: Long,
+        limit: Int,
+    ): List<ConversationTurnRecord>
+
     @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN > :anchor ORDER BY $TURN_ID_COLUMN ASC LIMIT :limit")
     abstract suspend fun after(id: String, anchor: Long, limit: Int): List<ConversationTurnRecord>
 
     @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN = :turnId")
     abstract suspend fun turn(id: String, turnId: Long): ConversationTurnRecord?
+
+    @Query("SELECT $TURN_ID_COLUMN, $CARD_VIEWS_COLUMN FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN > :afterTurnId AND $TURN_ID_COLUMN <= :throughTurnId AND $CARD_VIEWS_COLUMN != '[]' ORDER BY $TURN_ID_COLUMN DESC LIMIT :limit")
+    abstract suspend fun cardViewsByTurn(id: String, throughTurnId: Long, limit: Int, afterTurnId: Long): List<ConversationCardViewsRecord>
 
     @Upsert
     abstract suspend fun putMetadata(record: ConversationRecord)

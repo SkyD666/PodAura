@@ -159,6 +159,12 @@ interface PlaylistMediaDao {
     )
     suspend fun getPlaylistMediaList(playlistId: String): List<PlaylistMediaWithArticleBean>
 
+    @Query(
+        "SELECT DISTINCT ${PlaylistMediaBean.URL_COLUMN}, ${PlaylistMediaBean.ARTICLE_ID_COLUMN} " +
+                "FROM $PLAYLIST_MEDIA_TABLE_NAME WHERE ${PlaylistMediaBean.URL_COLUMN} IN (:urls)"
+    )
+    suspend fun copySources(urls: List<String>): List<MediaUrlWithArticleIdBean>
+
     // One query observes both membership and this playlist's sorting rule, including deletion
     // of the playlist itself. A transaction keeps relation loading in the same snapshot.
     @Transaction

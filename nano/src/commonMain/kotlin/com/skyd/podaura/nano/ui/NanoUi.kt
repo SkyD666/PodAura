@@ -1,9 +1,7 @@
 package com.skyd.podaura.nano.ui
 
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.skyd.nano.resources.Res
@@ -17,13 +15,17 @@ import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantPhase
 import com.skyd.podaura.nano.core.AssistantProgress
+import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.core.UnreadableContent
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
+import com.skyd.podaura.nano.model.bean.contentPartKey
 import org.jetbrains.compose.resources.stringResource
 
 internal class NanoCardViewport(
     val pages: Map<String, Int>,
     val showPage: (String, Int) -> Unit,
+    val isVisible: (String) -> Boolean = { false },
+    val recordView: (String, CapabilityRecord) -> Unit = { _, _ -> },
 )
 
 internal val LocalNanoCardViewport = staticCompositionLocalOf<NanoCardViewport?> { null }
@@ -47,15 +49,6 @@ fun nanoFailureText(error: AssistantFailure): String {
     return nanoErrorText(error as? AssistantError ?: AssistantError.INVALID_OUTPUT)
 }
 
-@Composable
-internal fun NanoReplyText(text: String, content: AssistantContent?) {
-    if (content is AssistantReplyContent && content.reference != null) {
-        SelectionContainer { Text(text) }
-    } else {
-        NanoMarkdown(text = text)
-    }
-}
-
 fun LazyListScope.nanoContent(
     turnId: Long, content: AssistantContent, showFallbackText: Boolean,
     formatDate: (Long) -> String, onAction: (AssistantAction) -> Unit,
@@ -65,7 +58,7 @@ fun LazyListScope.nanoContent(
     if (content is AssistantReplyContent) {
         if (showFallbackText && content.text.isNotBlank()) {
             item(key = "$keyPrefix-reply-summary") {
-                NanoReplyText(text = content.text, content = content)
+                NanoMarkdown(text = content.text)
             }
         }
         content.parts.forEachIndexed { index, part ->
@@ -76,7 +69,7 @@ fun LazyListScope.nanoContent(
                 formatDate = formatDate,
                 onAction = onAction,
                 uis = uis,
-                keyPrefix = "$keyPrefix-part-$index",
+                keyPrefix = contentPartKey(parent = keyPrefix, index = index),
             )
         }
     } else {
@@ -121,7 +114,7 @@ internal fun nanoContentKeys(
                         content = part,
                         showFallbackText = showFallbackText,
                         uis = uis,
-                        keyPrefix = "$keyPrefix-part-$index"
+                        keyPrefix = contentPartKey(parent = keyPrefix, index = index)
                     )
                 )
             }
