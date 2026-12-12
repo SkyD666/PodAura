@@ -16,7 +16,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
-import kotlin.uuid.Uuid
 
 @Serializable
 internal data class PlaylistLookup(
@@ -81,8 +80,10 @@ internal class ReadPlaylistsTool(
     private suspend fun PlaylistCard.withSnapshotRows(): PlaylistCard {
         val id = snapshotId ?: return this
         val full = snapshot ?: snapshotsById.getOrPut(id) {
-            read { evidence?.readAttachment(id)?.let(PlaylistHistoryCodec::decodeSnapshot) }
-                ?: throw AssistantException(PlaylistQueryError.SNAPSHOT_UNAVAILABLE)
+            read {
+                evidence?.readAttachment(id)
+                    ?.let { PlaylistHistoryCodec.decodeSnapshot(payload = it, id = id) }
+            } ?: throw AssistantException(PlaylistQueryError.SNAPSHOT_UNAVAILABLE)
         }
         return withRowsFrom(full)?.copy(snapshot = full)
             ?: throw AssistantException(PlaylistQueryError.SNAPSHOT_UNAVAILABLE)
@@ -223,7 +224,7 @@ internal class ReadPlaylistsTool(
         }
         val stored =
             if (card.snapshotId == null && card.retainedBytes > AssistantLimits.CONTENT_BYTES) {
-                card.copy(snapshotId = Uuid.random().toString(), snapshot = card)
+                card.withSnapshot()
             } else {
                 card
             }

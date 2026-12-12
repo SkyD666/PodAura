@@ -30,7 +30,7 @@ internal class ConversationGeneration {
             is AssistantRunEvent.ContentReady -> {
                 val content = event.content.withSavedResults(checkpoints.values)
                 content.requireStoredSize()
-                selectedContent = event.content
+                selectedContent = content
                 turn.copy(content = content)
             }
 

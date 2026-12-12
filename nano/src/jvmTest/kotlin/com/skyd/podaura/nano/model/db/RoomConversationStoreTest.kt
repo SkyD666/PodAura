@@ -299,34 +299,35 @@ class RoomConversationStoreTest {
         val path = directory.resolve("history.db").path
         val store = RoomConversationStore(codec = codec, path = { path })
         val metadata = AssistantSessionState()
-        fun record(capabilityId: String): String = Json.encodeToString(CapabilityRecord(
-            capabilityId = capabilityId,
-            version = 1,
-            payload = "{}",
-            fallback = "",
-        ))
+        val capabilityId = PlaylistHistoryCodec.capabilityId
+        val card = PlaylistCard(text = "Saved playlist")
+        val unrelated = AssistantReplyContent(parts = emptyList(), kind = AssistantAnswerKind.RESULTS, text = capabilityId)
+        val unknown = Json.encodeToString(CapabilityRecord(capabilityId = capabilityId, version = 99, payload = "{}", fallback = ""))
+        val contents = listOf(
+            card,
+            unrelated,
+            unrelated.copy(savedResults = listOf(card)),
+            UnreadableContent(raw = unknown, fallback = ""),
+            UnreadableContent(raw = "{invalid $capabilityId", fallback = ""),
+            null,
+        )
         try {
             store.open()
             store.commit(metadata = metadata)
             store.commitTurns(
                 id = metadata.id,
-                turns = listOf(record("example"), record("other"), record("example"), "{invalid", null)
-                    .mapIndexed { index, raw ->
-                        AssistantSessionTurn(
-                            id = index + 1L,
-                            question = "Question $index",
-                            content = raw?.let { UnreadableContent(raw = it, fallback = "") },
-                        )
-                    },
+                turns = contents.mapIndexed { index, content ->
+                    AssistantSessionTurn(id = index + 1L, question = "Question $index", content = content)
+                },
             )
             assertEquals(listOf(1L, 3L), store.recentCapabilityTurns(
                 id = metadata.id,
-                capabilityId = "example",
+                capabilityId = capabilityId,
                 limit = 2,
             ).map { it.id })
             assertEquals(listOf(3L), store.recentCapabilityTurns(
                 id = metadata.id,
-                capabilityId = "example",
+                capabilityId = capabilityId,
                 limit = 1,
             ).map { it.id })
         } finally {

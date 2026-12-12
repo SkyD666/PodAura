@@ -138,6 +138,8 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -561,21 +563,23 @@ class NanoScreenTest {
                 val model = fixture.viewModel
                 setContent { fixture.Screen() }
                 waitUntilExactlyOneExists(composerDraft(a.draft), timeoutMillis = 5_000)
-                model.processIntent(staleA)
+                withContext(Dispatchers.Main.immediate) { model.processIntent(staleA) }
                 waitUntilExactlyOneExists(staleInput, timeoutMillis = 5_000)
 
-                model.processIntent(NanoIntent.Select(b.id))
+                withContext(Dispatchers.Main.immediate) { model.processIntent(NanoIntent.Select(b.id)) }
                 waitUntilExactlyOneExists(composerDraft(b.draft), timeoutMillis = 5_000)
                 onNode(staleInput).assertDoesNotExist()
 
-                model.processIntent(staleA)
-                model.processIntent(sendB)
+                withContext(Dispatchers.Main.immediate) {
+                    model.processIntent(staleA)
+                    model.processIntent(sendB)
+                }
                 // B's draft clears only after the screen has consumed A's earlier rejection.
                 waitUntilExactlyOneExists(composerDraft(""), timeoutMillis = 5_000)
                 onNode(staleInput).assertDoesNotExist()
 
                 waitUntil(timeoutMillis = 5_000) { fixture.repository.state.value.runningIds.isEmpty() }
-                model.processIntent(sendB.copy(revision = 0))
+                withContext(Dispatchers.Main.immediate) { model.processIntent(sendB.copy(revision = 0)) }
                 waitUntilExactlyOneExists(staleInput, timeoutMillis = 5_000)
                 onNode(staleInput).assertIsDisplayed()
             }

@@ -13,7 +13,9 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.CoreFoundation.CFDictionaryRef
+import platform.CoreFoundation.CFDictionarySetValue
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.kCFBooleanTrue
 import platform.Foundation.NSCopyingProtocol
 import platform.Foundation.NSData
 import platform.Foundation.NSMutableDictionary
@@ -70,9 +72,10 @@ class AppleCredentialStore : CredentialStore {
             key(kSecClass) to value(kSecClassGenericPassword),
             key(kSecAttrService) to SERVICE,
             key(kSecAttrAccount) to id,
-            key(kSecReturnData) to true,
             key(kSecMatchLimit) to value(kSecMatchLimitOne),
         )
+        // Security accepts CFBoolean here. A boxed Kotlin Boolean is rejected with errSecParam.
+        CFDictionarySetValue(query.asCFDictionary(), kSecReturnData, kCFBooleanTrue)
         val status = SecItemCopyMatching(
             query.asCFDictionary(),
             result.ptr,

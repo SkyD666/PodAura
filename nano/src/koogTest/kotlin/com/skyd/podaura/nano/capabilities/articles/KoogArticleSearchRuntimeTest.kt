@@ -10,6 +10,7 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.runtime.emptyFeedSource
+import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantError
@@ -180,7 +181,7 @@ class KoogArticleSearchRuntimeTest {
     fun multipleCallsInOneResponseAreSequentialAndCannotBypassBudget() = runTest { withContext(Dispatchers.Default) {
         val catalog = RecordingCatalog()
         val script = HttpScript(
-            toolCalls("bad" to "{", "valid" to "{}", "unknown" to "{\"withinArticleIds\":[\"invented\"]}", "excess" to "{}"),
+            toolCalls(*((1 until AssistantLimits.MODEL_CALLS).map { "bad-$it" to "{" } + listOf("valid" to "{}", "excess" to "{}")).toTypedArray()),
             selection("a", text = "Found one."),
         )
         val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()

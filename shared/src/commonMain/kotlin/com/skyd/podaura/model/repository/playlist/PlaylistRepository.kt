@@ -93,7 +93,7 @@ class PlaylistRepository(
     }
 
     override suspend fun playlist(id: String): Playlist? = playlistDao.getPlaylistView(id)?.let {
-        it.playlist.toPlaylist(count = it.itemCount, preferences = preferences)
+        toPlaylist(bean = it.playlist, count = it.itemCount, preferences = preferences)
     }
 
     override suspend fun playlists() = preferences.flowOf(
@@ -101,7 +101,7 @@ class PlaylistRepository(
     ).first().let { (by, asc) ->
         playlistDao.readPlaylists(
             playlistDao.playlistListQuery(sortColumn(by), by == MANUAL || asc)
-        ).map { it.playlist.toPlaylist(it.itemCount, preferences) }
+        ).map { toPlaylist(bean = it.playlist, count = it.itemCount, preferences = preferences) }
     }
 
     override suspend fun sortPlaylists(sortBy: PlaylistSort, ascending: Boolean?) {

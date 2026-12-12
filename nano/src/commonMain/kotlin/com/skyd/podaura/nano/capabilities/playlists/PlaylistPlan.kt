@@ -30,6 +30,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okio.ByteString.Companion.encodeUtf8
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -94,6 +95,8 @@ internal data class PlaylistStart(val url: String, val title: String)
 @Serializable
 internal enum class PlaylistPhase { FINISHED, APPLYING, SAVED, OPENING }
 
+private const val BOUND_SNAPSHOT_PREFIX = "playlist-snapshot-"
+
 @Serializable
 internal data class PlaylistCard(
     val text: String = "",
@@ -129,9 +132,41 @@ internal data class PlaylistCard(
             }
         }
 
+    override fun compactForStorage(): PlaylistCard {
+        if (listingSize == 0 || resultId != null || confirmation != null || phase != PlaylistPhase.FINISHED) return this
+        if (snapshot != null && !acceptsSnapshot(snapshot)) return this
+        val attached = when {
+            snapshotId?.startsWith(BOUND_SNAPSHOT_PREFIX) == true -> this
+            snapshot != null -> withSnapshot(snapshot)
+            pageOffset == 0 && total <= listingSize -> withSnapshot()
+            else -> return this
+        }
+        return attached.copy(
+            lists = emptyList(),
+            media = emptyList(),
+            total = maxOf(total, pageOffset + listingSize),
+        )
+    }
+
+    fun withSnapshot(full: PlaylistCard = this): PlaylistCard {
+        val id = "$BOUND_SNAPSHOT_PREFIX${Uuid.random()}-${full.rowIdentity}"
+        return copy(snapshotId = id, snapshot = full)
+    }
+
+    // These identities survive changes to display metadata and include the original row order.
+    private val rowIdentity by lazy {
+        val rows = listOf(lists.map { it.id }, media.map { it.url }, media.map { it.articleId })
+        PlaylistHistoryCodec.json.encodeToString(rows).encodeUtf8().sha256().hex()
+    }
+
+    fun matchesSnapshotId(id: String?) =
+        id?.startsWith(BOUND_SNAPSHOT_PREFIX) != true || id.endsWith(rowIdentity)
+
     fun acceptsSnapshot(snapshot: PlaylistCard): Boolean {
         val count = maxOf(total, pageOffset + listingSize)
         return pageOffset >= 0 && !snapshot.isConversationPreview && snapshot.pageOffset == 0 &&
+                snapshot.matchesSnapshotId(snapshotId) &&
+                playlist?.id == snapshot.playlist?.id && queue == snapshot.queue &&
                 snapshot.listingSize == count && (snapshot.total == 0 || snapshot.total == count) &&
                 lists == snapshot.lists.fromOffset(pageOffset).take(lists.size) &&
                 media == snapshot.media.fromOffset(pageOffset).take(media.size)
@@ -162,7 +197,7 @@ internal data class PlaylistCard(
     override val modelHistoryPreview: PlaylistCard? by lazy {
         val count = maxOf(total, lists.size, media.size)
         if (isConversationPreview || phase != PlaylistPhase.FINISHED || count == 0 ||
-            (count <= AssistantLimits.RESULT_ITEMS && retainedBytes <= AssistantLimits.PROMPT_BYTES)
+            (listingSize == count && count <= AssistantLimits.RESULT_ITEMS && retainedBytes <= AssistantLimits.PROMPT_BYTES)
         ) {
             null
         } else {
@@ -230,8 +265,8 @@ internal data class RetryPlaylistReply(val turn: Long, val resultId: String) : A
 internal object PlaylistHistoryCodec : AssistantHistoryCodec {
     override val capabilityId = "playlists"
     val json = Json { ignoreUnknownKeys = true }
-    fun decodeSnapshot(payload: String): PlaylistCard? = try {
-        json.decodeFromString<PlaylistCard>(payload)
+    fun decodeSnapshot(payload: String, id: String? = null): PlaylistCard? = try {
+        json.decodeFromString<PlaylistCard>(payload).takeIf { it.matchesSnapshotId(id) }
     } catch (_: SerializationException) {
         null
     }

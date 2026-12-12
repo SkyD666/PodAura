@@ -539,6 +539,24 @@ class PlaylistDataForAssistantTest {
     }
 
     @Test
+    fun attachmentOnlyListingStartsAtZeroAndRejectsAnotherSnapshotOfTheSameSize() {
+        val owner = Playlist(id = "jazz", name = "Jazz", count = 12, createdAt = 0, mediaSort = PlaylistMediaSort.MANUAL)
+        val rows = (1..12).map { PlaylistEntry(url = "$it.mp3", title = "Track $it", articleId = null, addedAt = 0, finished = null) }
+        val list = PlaylistCard(playlist = owner, media = rows)
+        val header = list.compactForStorage()
+        val payload = checkNotNull(header.encodeAttachment).invoke()
+        val stored = checkNotNull(PlaylistHistoryCodec.decodeSnapshot(payload = payload, id = header.snapshotId))
+        assertEquals(rows, header.withRowsFrom(stored)?.media)
+        assertNull(header.withRowsFrom(stored.copy(playlist = owner.copy(id = "other"))))
+        val other = list.copy(media = rows.reversed()).compactForStorage()
+        assertNull(header.withRowsFrom(checkNotNull(other.snapshot)))
+        assertNull(PlaylistHistoryCodec.decodeSnapshot(payload = payload, id = other.snapshotId))
+        val preview = assertNotNull(header.modelHistoryPreview).toAssistantData(turn = 5).describe(limit = 80, count = 8)
+        assertEquals(JsonPrimitive(5), preview["readTurnId"])
+        assertEquals(JsonPrimitive(0), preview["nextOffset"])
+    }
+
+    @Test
     fun readingMediaKeepsOriginalPositionsAndAttachmentDetails() {
         val media = listOf("first.mp3", "speech.m4a", "film.mp4").map { file ->
             PlaylistEntry(

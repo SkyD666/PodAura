@@ -163,7 +163,7 @@ class DownloadConversationTest {
         runCurrent()
         assertEquals(1, repo.content().submissions.first().receipt?.added)
         assertEquals(DownloadSubmissionState.INTERRUPTED, repo.content().submissions.last().state)
-        assertTrue(repo.retryLast())
+        assertFalse(repo.retryLast())
         runCurrent()
         assertTrue(queue.calls.isEmpty())
         assertTrue(assistant.requests.isEmpty())

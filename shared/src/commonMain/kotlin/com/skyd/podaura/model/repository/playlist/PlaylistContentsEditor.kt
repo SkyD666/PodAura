@@ -45,12 +45,13 @@ import io.github.vinceglb.filekit.path
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 
-internal suspend fun PlaylistBean.toPlaylist(
+internal suspend fun toPlaylist(
+    bean: PlaylistBean,
     count: Int,
     preferences: DataStore<Preferences>
 ): Playlist {
     // Reading a legacy row must not initialize preferences or write to the library.
-    val (by, asc) = mediaSortBy?.let { it to mediaSortAsc } ?: preferences.flowOf(
+    val (by, asc) = bean.mediaSortBy?.let { it to bean.mediaSortAsc } ?: preferences.flowOf(
         PlaylistMediaSortByPreference, PlaylistMediaSortAscPreference,
     ).first()
     val order = when {
@@ -59,10 +60,10 @@ internal suspend fun PlaylistBean.toPlaylist(
         else -> PlaylistMediaSort.NEWEST_ADDED
     }
     return Playlist(
-        id = playlistId,
-        name = name,
+        id = bean.playlistId,
+        name = bean.name,
         count = count,
-        createdAt = createTime,
+        createdAt = bean.createTime,
         mediaSort = order,
         mediaSortAscending = asc
     )
@@ -91,7 +92,7 @@ class PlaylistContentsEditor(
         database.withReadTransaction {
             val list = lists.getPlaylist(id) ?: return@withReadTransaction null
             val rows = media.getPlaylistMediaList(id)
-            val playlist = list.toPlaylist(rows.size, preferences)
+            val playlist = toPlaylist(bean = list, count = rows.size, preferences = preferences)
             PlaylistContents(
                 playlist = playlist,
                 media = loadPlaylistEntries(rows.sortedByPlaylistSetting(playlist.mediaSort))
@@ -101,7 +102,9 @@ class PlaylistContentsEditor(
     internal suspend fun readQueueContents(queue: QueueRows): PlaylistContents =
         database.withReadTransaction {
             val playlist = queue.sourcePlaylistId?.let {
-                lists.getPlaylist(it)?.toPlaylist(queue.rows.size, preferences)
+                lists.getPlaylist(it)?.let { bean ->
+                    toPlaylist(bean = bean, count = queue.rows.size, preferences = preferences)
+                }
             }
             PlaylistContents(
                 playlist = playlist,
@@ -427,7 +430,7 @@ class PlaylistContentsEditor(
         val saved = lists.getPlaylist(id) ?: return null
         val rows = media.getPlaylistMediaList(id)
         return EditTarget(
-            playlist = saved.toPlaylist(rows.size, preferences),
+            playlist = toPlaylist(bean = saved, count = rows.size, preferences = preferences),
             manualOrder = rows,
             queue = queue
         )

@@ -10,6 +10,7 @@ import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchContent
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchError
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchQuery
 import com.skyd.podaura.nano.capabilities.feeds.model.repository.LocalFeedSearchRepository
+import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantAnswerKind
@@ -86,13 +87,13 @@ class FeedSearchRuntimeTest {
         val articles = RecordingCatalog()
         val script = HttpScript(
             chatToolCalls("search_articles", "a" to "{}"),
-            chatToolCalls("search_feeds", "f" to "{}", "f2" to "{}", "excess" to "{}"),
+            chatToolCalls("search_feeds", *(1..AssistantLimits.MODEL_CALLS).map { "feed-$it" to "{}" }.toTypedArray()),
             chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matches"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}}}"""),
         )
         val events = runtime(script, feeds, articles).run(AssistantTurnRequest("查找文章和订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertEquals(1, articles.queries.size)
-        assertEquals(2, feeds.queries.size)
+        assertEquals(AssistantLimits.MODEL_CALLS - 1, feeds.queries.size)
         val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as AssistantReplyContent
         assertEquals(2, content.parts.size)
         assertFalse(content.historySnapshot().payload.contains(URL))
@@ -134,18 +135,22 @@ class FeedSearchRuntimeTest {
         assertFalse(empty.hadCandidates)
         assertTrue(empty.feeds.isEmpty())
 
-        val failed = runtime(HttpScript(feedCall()), Feeds(fail = true))
+        val failureScript = HttpScript(feedCall(), chatCompletion("读取订阅失败。"))
+        val failed = runtime(failureScript, Feeds(fail = true))
             .run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantRunEvent.Failed(FeedSearchError.LOCAL_SEARCH), failed.last())
+        assertTrue(FeedSearchError.LOCAL_SEARCH.name in failureScript.requests.last().toString())
+        assertEquals(AssistantRunEvent.Completed, failed.last())
 
     } }
 
     @Test
     fun malformedArgumentsCountBeforeDecodeAndNeverReadTheDatabase() = runTest { withContext(Dispatchers.Default) {
         val feeds = Feeds()
-        val script = HttpScript(chatToolCalls("search_feeds", "1" to "invalid", "2" to "{\"limit\":99}", "3" to "invalid", "4" to "{}"))
+        val calls = (1..AssistantLimits.MODEL_CALLS).map { it.toString() to """{"limit":"invalid"}""" } + ("excess" to "{}")
+        val script = HttpScript(chatToolCalls("search_feeds", *calls.toTypedArray()), chatCompletion("未能完成查询。"))
         val events = runtime(script, feeds).run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantRunEvent.Failed(AssistantError.BUDGET_EXHAUSTED), events.last())
+        assertEquals(AssistantRunEvent.Completed, events.last())
+        assertEquals(2, script.requests.size)
         assertTrue(feeds.queries.isEmpty())
     } }
 
@@ -158,7 +163,10 @@ class FeedSearchRuntimeTest {
         tool.execute(query)
         assertEquals(listOf(URL), feeds.queries.single().withinFeedUrls)
         assertEquals(listOf("Music"), feeds.queries.single().keywords)
-        assertNotNull(tool.admit(MessagePart.Tool.Call("2", "search_feeds", "{}")))
+        assertNull(tool.admit(MessagePart.Tool.Call("2", "search_feeds", "{}")))
+        tool.execute(FeedSearchQuery())
+        assertEquals(listOf(URL), feeds.queries.last().withinFeedUrls)
+        assertEquals(null, feeds.queries.last().muted)
     }
 
     @Test

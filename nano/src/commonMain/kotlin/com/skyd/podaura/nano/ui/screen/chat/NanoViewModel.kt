@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flatMapConcat
@@ -42,20 +43,6 @@ class NanoViewModel(
         // Deliberately omit debugLog: session snapshots contain questions and private content.
         viewState = merge(
             repository.state.map { NanoPartialStateChange.Session(it) },
-            repository.notices.map { notice ->
-                NanoPartialStateChange.Notify(
-                    when (notice) {
-                        is AssistantConversationRepository.Notice.Accepted -> NanoEvent.ClearDraft(
-                            notice.conversationId,
-                            notice.editorId,
-                            notice.revision
-                        )
-
-                        is AssistantConversationRepository.Notice.Rejected ->
-                            NanoEvent.Rejected(notice.conversationId, notice.error)
-                    }
-                )
-            },
             settingsRepository.profiles.map {
                 if (it.readError != null) {
                     NanoPartialStateChange.SettingsUnavailable
@@ -66,8 +53,29 @@ class NanoViewModel(
                 if (failure is CancellationException) throw failure
                 emit(NanoPartialStateChange.SettingsUnavailable)
             },
-            // Process one command at a time before splitting by type. Subscribing each branch
-            // directly to the buffered intentFlow could reorder draft edits, Send and reset.
+        ).scan(initialState) { state, change ->
+            change.reduce(state)
+        }.combine(attachments) { state, entries -> state.copy(attachments = entries) }
+            .toState(initialState)
+        // A command can publish a notice synchronously, including the first command after recreation.
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            repository.notices.collect { notice ->
+                sendEvent(
+                    when (notice) {
+                        is AssistantConversationRepository.Notice.Accepted -> NanoEvent.ClearDraft(
+                            conversationId = notice.conversationId,
+                            editorId = notice.editorId,
+                            revision = notice.revision,
+                        )
+
+                        is AssistantConversationRepository.Notice.Rejected ->
+                            NanoEvent.Rejected(notice.conversationId, notice.error)
+                    }
+                )
+            }
+        }
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Subscribe before returning the new view model so its first intent cannot be lost.
             intentFlow.flatMapConcat { intent ->
                 val target = when (intent) {
                     is NanoIntent.UpdateDraft -> intent.conversationId
@@ -95,11 +103,8 @@ class NanoViewModel(
                         )
                     )
                 }
-            },
-        ).sendSingleEvent().scan(initialState) { state, change ->
-            change.reduce(state)
-        }.combine(attachments) { state, entries -> state.copy(attachments = entries) }
-            .toState(initialState)
+            }.sendSingleEvent().collect()
+        }
     }
 
     internal fun observeAttachment(key: Pair<Uuid, String>): () -> Unit {

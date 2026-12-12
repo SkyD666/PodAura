@@ -9,6 +9,7 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.runtime.emptyFeedSource
+import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
@@ -142,15 +143,6 @@ class ArticleSearchResponsesTest {
             assertEquals(AssistantRunEvent.Completed, events.last(), "requests: ${script.paths}")
             assertEquals(2, script.requests.size)
 
-            fun articleSnapshot(request: JsonObject): JsonObject {
-                val snapshot = request.getValue("input").jsonArray
-                    .map { it.jsonObject }
-                    .filter { it["role"] == JsonPrimitive("user") }
-                    .flatMap { it.getValue("content").jsonArray }
-                    .map { it.jsonObject.getValue("text").jsonPrimitive.content }
-                    .single { it.startsWith("App capability snapshots:") }
-                return nanoJson.parseToJsonElement(snapshot.substringAfter('\n')).jsonObject.getValue("articles").jsonObject
-            }
             val tools = articleSnapshot(script.requests.first())
             val ranking = articleSnapshot(script.requests[1])
             assertEquals(ArticleSearchLimits.RECOMMENDATIONS, tools.getValue("lookup").jsonObject.getValue("items").jsonArray.size)
@@ -214,8 +206,9 @@ class ArticleSearchResponsesTest {
     @Test
     fun rawMalformedArgumentsConsumeTheSameToolBudgetBeforeParsing() = runTest {
         withContext(Dispatchers.Default) {
-            val script = HttpScript(response(call("bad", "not JSON"), call("good"), call("third"), call("excess")),
-                selection())
+            val calls = (1..AssistantLimits.MODEL_CALLS - 2).map { call("bad-$it", "not JSON") } +
+                    listOf(call("good"), call("last"), call("excess"))
+            val script = HttpScript(response(*calls.toTypedArray()), selection())
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
@@ -236,11 +229,11 @@ class ArticleSearchResponsesTest {
             )
             invalid.forEach { body ->
                 val catalog = RecordingCatalog()
-                val script = HttpScript(HttpReply(JsonObject(body).toString()))
+                val script = HttpScript(HttpReply(JsonObject(body).toString()), response(message("Unable to verify.")))
                 val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
-                assertEquals(AssistantRunEvent.Failed(AssistantError.INVALID_OUTPUT), events.last())
+                assertEquals(AssistantRunEvent.Completed, events.last())
                 assertTrue(catalog.queries.isEmpty())
-                assertEquals(1, script.requests.size)
+                assertEquals(2, script.requests.size)
                 assertFalse(events.toString().contains(TEST_KEY))
             }
         }
@@ -251,11 +244,16 @@ class ArticleSearchResponsesTest {
         withContext(Dispatchers.Default) {
             // SDK conversion omits this field; exact item replay must still respect the byte limit.
             val large = JsonObject(call("1") + ("provider_metadata" to JsonPrimitive("x".repeat(65_536))))
-            val script = HttpScript(response(large))
+            val script = HttpScript(response(large), selection())
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
-            assertEquals(AssistantRunEvent.Failed(AssistantError.BUDGET_EXHAUSTED), events.last())
-            assertEquals(1, script.requests.size)
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            assertEquals(2, script.requests.size)
+            val fallback = script.requests.last().getValue("input").jsonArray.map { it.jsonObject }
+            val candidates = articleSnapshot(script.requests.last()).getValue("candidates").jsonArray
+            val hit = candidates.single().jsonObject.getValue("hit").jsonObject
+            assertEquals(JsonPrimitive("a"), hit["articleId"])
+            assertFalse(fallback.any { it["call_id"] == JsonPrimitive("1") || "provider_metadata" in it })
             assertEquals(1, catalog.queries.size)
         }
     }
@@ -280,6 +278,16 @@ class ArticleSearchResponsesTest {
             assertFalse(events.any { it is AssistantRunEvent.Failed || it is AssistantRunEvent.Completed })
         }
     }
+}
+
+private fun articleSnapshot(request: JsonObject): JsonObject {
+    val snapshot = request.getValue("input").jsonArray
+        .map { it.jsonObject }
+        .filter { it["role"] == JsonPrimitive("user") }
+        .flatMap { it.getValue("content").jsonArray }
+        .map { it.jsonObject.getValue("text").jsonPrimitive.content }
+        .single { it.startsWith("App capability snapshots:") }
+    return nanoJson.parseToJsonElement(snapshot.substringAfter('\n')).jsonObject.getValue("articles").jsonObject
 }
 
 private fun JsonObject.developerInstructions(): String = getValue("input").jsonArray

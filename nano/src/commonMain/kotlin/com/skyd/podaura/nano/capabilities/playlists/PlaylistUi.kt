@@ -94,7 +94,9 @@ internal object PlaylistUi : AssistantCapabilityUi {
             WithNanoAttachment(
                 id = content.snapshotId,
                 snapshot = content.snapshot,
-                decode = PlaylistHistoryCodec::decodeSnapshot,
+                decode = {
+                    PlaylistHistoryCodec.decodeSnapshot(payload = it, id = content.snapshotId)
+                },
                 validate = { it is PlaylistCard && content.acceptsSnapshot(it) },
             ) { snapshot ->
                 CardContent(

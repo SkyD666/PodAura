@@ -7,7 +7,8 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.graalvm.nativeimage.**
 -dontwarn org.openjsse.**
--keep class io.ktor.client.engine.okhttp.OkHttpEngineContainer
+# Ktor discovers the packaged engine providers through ServiceLoader at startup.
+-keep class * implements io.ktor.client.HttpClientEngineContainer { public <init>(); }
 
 # ICU4J
 -keep enum com.ibm.icu.text.DateTimePatternGenerator$DTPGflags { *; } # ClassCastException
@@ -16,9 +17,9 @@
 # PrettyTime loads locale bundles dynamically through ResourceBundle.
 -keep class org.ocpsoft.prettytime.i18n.** { *; }
 
-# Database
--keep class com.skyd.podaura.model.db.AppDatabase_Impl # ClassNotFoundError
--keep class com.skyd.downloader.db.DownloadDatabase_Impl # ClassNotFoundError
+# Room finds each generated implementation by its database class name.
+-keepnames class * extends androidx.room3.RoomDatabase
+-keep class **_Impl extends androidx.room3.RoomDatabase { public <init>(); }
 -keep class androidx.sqlite.driver.bundled.** { *; } # Caused by: java.lang.NoSuchMethodError: Method androidx.sqlite.driver.bundled.BundledSQLiteDriverKt.nativeThreadSafeMode()I not found
 -keep class org.sqlite.** { *; }
 

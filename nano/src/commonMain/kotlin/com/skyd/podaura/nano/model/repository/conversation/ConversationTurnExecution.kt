@@ -11,6 +11,7 @@ import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.SavedToolContent
 import com.skyd.podaura.nano.model.bean.allParts
+import com.skyd.podaura.nano.model.bean.compactForStorage
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
 import com.skyd.podaura.nano.model.bean.parts
@@ -170,7 +171,7 @@ internal class ConversationTurnExecution(
                 }
                 val changed = listOfNotNull(
                     earlier?.takeIf { it.id != turn.id },
-                    current.copy(content = reply)
+                    current.copy(content = reply.compactForStorage())
                 )
                 if (!access.updateTurns(changed)) {
                     throw AssistantException(AssistantError.CONVERSATION_STORAGE)

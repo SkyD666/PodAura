@@ -41,6 +41,25 @@ import kotlin.test.assertNull
 
 class NanoViewModelTest {
     @Test
+    fun recreatedViewModelDeliversRejectionOfItsFirstSend() = runBlocking(Dispatchers.Main.immediate) {
+        withTimeout(5_000) {
+            Fixture().use { fixture ->
+                fixture.settings.save(baseUrl = "https://example.test/v1", modelId = "model", apiKey = "key")
+                val session = fixture.model.viewState.first { it.ready }.session
+                fixture.store.clear()
+                val reopened = NanoViewModel(fixture.session, fixture.settings)
+                fixture.store.put("reopened", reopened)
+                reopened.processIntent(NanoIntent.Send(
+                    conversationId = session.id,
+                    editorId = session.editorId,
+                    revision = session.draftRevision + 1,
+                ))
+                assertEquals(NanoEvent.Rejected(session.id, AssistantError.STALE_INPUT), reopened.singleEvent.first())
+            }
+        }
+    }
+
+    @Test
     fun navigationSwitchAndViewModelRecreationKeepGenerationAndIsolateDrafts() = runBlocking(Dispatchers.Main.immediate) {
         withTimeout(5_000) {
             Fixture().use { f ->

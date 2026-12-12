@@ -57,7 +57,7 @@ class AssistantProviderPresetsTest {
     @Test
     fun currentOpenAiToolModelsUseResponsesOnlyAtTheOfficialService() {
         val preset = AssistantProviderPresets.find("openai")!!
-        assertEquals("gpt-6.1-sol", preset.defaultModelId)
+        assertEquals("gpt-6.2-astra", preset.defaultModelId)
         assertTrue("gpt-6.2-astra" in preset.models)
         assertTrue("gpt-6.2-sol" in preset.models)
         assertTrue("gpt-6.1-terra" in preset.models)

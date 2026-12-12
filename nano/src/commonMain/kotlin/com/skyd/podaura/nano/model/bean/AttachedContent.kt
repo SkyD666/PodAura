@@ -5,6 +5,7 @@ import com.skyd.podaura.nano.core.UnreadableContent
 
 /** Only a new attachment supplies an encoder. The store calls it when the payload is missing. */
 internal interface AttachedContent : AssistantContent {
+    fun compactForStorage(): AttachedContent
     val attachmentId: String?
     val encodeAttachment: (() -> String)?
 }

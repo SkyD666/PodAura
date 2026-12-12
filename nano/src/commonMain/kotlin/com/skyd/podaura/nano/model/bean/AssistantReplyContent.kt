@@ -71,17 +71,30 @@ internal fun AssistantContent?.allParts(): List<AssistantContent> = when (this) 
 
 internal fun AssistantContent.withSavedResults(results: Collection<AssistantContent>): AssistantContent {
     val missing = results.filterNot { it in parts() }
-    if (missing.isEmpty()) return this
-    return if (this is AssistantReplyContent) {
-        copy(savedResults = (savedResults + missing).distinct())
-    } else {
-        AssistantReplyContent(
+    val combined = when {
+        missing.isEmpty() -> this
+        this is AssistantReplyContent -> copy(savedResults = (savedResults + missing).distinct())
+        else -> AssistantReplyContent(
             parts = listOf(this),
             kind = AssistantAnswerKind.RESULTS,
             text = "",
             savedResults = missing,
         )
     }
+    return if (combined is AssistantReplyContent) combined.compactForStorage() else combined
+}
+
+internal fun AssistantReplyContent.compactForStorage(): AssistantReplyContent {
+    if (retainedBytes <= AssistantLimits.CONTENT_BYTES) return this
+
+    fun compact(content: AssistantContent) =
+        (content as? AttachedContent)?.compactForStorage() ?: content
+
+    // A continuation can move a previously displayed listing into savedResults.
+    return copy(
+        parts = parts.map(::compact),
+        savedResults = savedResults.map(::compact),
+    )
 }
 
 internal fun AssistantSessionTurn.replacePart(
