@@ -21,7 +21,9 @@ import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageException
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
+import com.skyd.podaura.nano.model.bean.conversation.canBackUpAndStartOver
 import com.skyd.podaura.nano.settings.AssistantSettingsRepository
+import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -121,13 +123,14 @@ class AssistantConversationRepository internal constructor(
         }
     }
 
-    private suspend fun initialize(): Boolean {
+    private suspend fun initialize(open: suspend () -> Unit = store::open): Boolean {
         if (initialized) return true
         stateMutex.withLock {
+            if (closing) return false
             mutableState.value = state.value.copy(storage = ConversationStorageState.LOADING)
         }
         return try {
-            store.open()
+            open()
             workspace = store.workspace()
             val selected = workspace.selectedId?.let { store.metadata(it) }
                 ?: store.summaries(offset = 0, limit = 1).firstOrNull()
@@ -147,13 +150,24 @@ class AssistantConversationRepository internal constructor(
             throw cancelled
         } catch (failure: Exception) {
             initialized = false
+            val storage = (failure as? ConversationStorageException)?.state
+                ?: ConversationStorageState.OPEN_FAILED
             stateMutex.withLock {
+                val unavailable = storage.canBackUpAndStartOver && store !is ConversationBackup
                 mutableState.value = state.value.copy(
-                    storage = (failure as? ConversationStorageException)?.state
-                        ?: ConversationStorageState.OPEN_FAILED
+                    storage = if (unavailable) ConversationStorageState.OPEN_FAILED else storage,
                 )
             }
             false
+        }
+    }
+
+    internal suspend fun backUpAndStartOver(directory: PlatformFile) = writes.withLock {
+        if (store !is ConversationBackup || !state.value.storage.canBackUpAndStartOver) {
+            return@withLock false
+        }
+        withContext(NonCancellable) {
+            initialize { store.backUpAndStartOver(directory) }
         }
     }
 

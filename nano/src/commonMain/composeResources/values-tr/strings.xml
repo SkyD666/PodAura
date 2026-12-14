@@ -98,6 +98,8 @@
     <string name="nano_storage_newer">Bu geçmiş daha yeni bir Nano sürümü gerektiriyor. Uygulamayı güncelleyin.</string>
     <string name="nano_retry_save">Kaydetmeyi yeniden dene</string>
     <string name="nano_retry_open">Açmayı yeniden dene</string>
+    <string name="nano_back_up_and_start_over">Yedekle ve baştan başla</string>
+    <string name="nano_storage_backup_failed">Yedekleme başarısız oldu. Konuşmalarınız korundu. Aynı adlı dosyalar içermeyen, yazılabilir bir klasör seçin.</string>
     <string name="nano_search_context_required">Bu arama koşulları okunamıyor. Göndermeden önce arama kapsamını yeniden ayarlayın.</string>
     <string name="nano_reset_context">Tüm makalelere sıfırla</string>
     <string name="nano_content_unreadable">Bu kayıtlı içerik görüntülenemiyor.</string>

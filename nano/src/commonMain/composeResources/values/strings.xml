@@ -99,6 +99,8 @@
     <string name="nano_storage_newer">This history needs a newer version of Nano. Update the app to open it.</string>
     <string name="nano_retry_save">Retry saving</string>
     <string name="nano_retry_open">Retry opening</string>
+    <string name="nano_back_up_and_start_over">Back up and start over</string>
+    <string name="nano_storage_backup_failed">Backup failed. Your conversations are still here. Choose a writable folder without files of the same name.</string>
     <string name="nano_search_context_required">These search conditions cannot be read. Set the search scope again before sending.</string>
     <string name="nano_reset_context">Reset to all articles</string>
     <string name="nano_content_unreadable">This saved content cannot be displayed.</string>

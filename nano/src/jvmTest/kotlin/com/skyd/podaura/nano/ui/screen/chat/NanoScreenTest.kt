@@ -84,6 +84,8 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.savedstate.serialization.SavedStateConfiguration
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.component.navigation.newNavBackStack
 import com.skyd.compone.local.LocalWindowController
@@ -134,6 +136,7 @@ import com.skyd.nano.resources.nano_open_search
 import com.skyd.nano.resources.nano_preparing
 import com.skyd.nano.resources.nano_retry
 import com.skyd.nano.resources.nano_settings_title
+import io.github.vinceglb.filekit.PlatformFile
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1265,6 +1268,7 @@ class NanoScreenTest {
                 onNodeWithTag("nano_composer").performTextReplacement("keep this unsaved draft")
                 waitUntil(timeoutMillis = 5_000) { fixture.viewModel.viewState.value.conversations.storage == ConversationStorageState.SAVE_FAILED }
                 onNodeWithTag("nano_storage_notice", useUnmergedTree = true).assertIsDisplayed()
+                onNodeWithTag("nano_backup").assertDoesNotExist()
                 onNodeWithTag("nano_send").assertIsNotEnabled()
                 capture("desktop-disk-save-failed")
                 failing = false
@@ -1306,6 +1310,56 @@ class NanoScreenTest {
     }
 
     @Test
+    fun incompatibleHistoryMovesToTheSelectedDirectoryBeforeOpeningAnEmptyChat() =
+        runDesktopComposeUiTest(width = 390, height = 844) {
+            val directory = Files.createTempDirectory("nano-ui-backup").toFile()
+            val history = directory.resolve("history.db")
+            val codec = ConversationRecordCodec(emptyList())
+            val disk = RoomConversationStore(codec = codec, path = { history.path })
+            try {
+                val old = AssistantSessionState(draft = "original draft")
+                disk.open()
+                disk.commit(metadata = old, workspace = ConversationWorkspace(selectedId = old.id))
+                disk.close()
+                BundledSQLiteDriver().open(history.path).use {
+                    it.execSQL("UPDATE room_master_table SET identity_hash = 'incompatible'")
+                }
+                Fixture(conversationStore = disk).use { fixture ->
+                    setContent { fixture.Screen(fontScale = 1.3f) }
+                    waitUntilExactlyOneExists(hasTestTag("nano_backup"), timeoutMillis = 5_000)
+                    val original = history.readBytes()
+                    onNodeWithTag("nano_backup").assertIsDisplayed()
+                    val backup = directory.resolve("chosen").apply { mkdir() }
+                    val conflict = backup.resolve(history.name).apply { writeText("existing backup") }
+                    val intent = NanoIntent.BackUpAndStartOver(PlatformFile(backup.path))
+                    withContext(Dispatchers.Main.immediate) { fixture.viewModel.processIntent(intent) }
+                    waitUntil(timeoutMillis = 5_000) {
+                        fixture.viewModel.viewState.value.conversations.storage == ConversationStorageState.BACKUP_FAILED
+                    }
+                    assertEquals("existing backup", conflict.readText())
+                    assertTrue(original.contentEquals(history.readBytes()))
+                    onNodeWithTag("nano_backup").assertIsDisplayed()
+
+                    assertTrue(conflict.delete())
+                    withContext(Dispatchers.Main.immediate) { fixture.viewModel.processIntent(intent) }
+                    waitUntilExactlyOneExists(hasTestTag("nano_composer"), timeoutMillis = 5_000)
+                    val state = fixture.repository.state.value
+                    assertTrue(original.contentEquals(backup.resolve(history.name).readBytes()))
+                    assertEquals(ConversationStorageState.READY, state.storage)
+                    assertTrue(state.summaries.isEmpty())
+                    assertTrue(state.selected.id != old.id)
+                    assertEquals("", state.selected.draft)
+                    assertEquals(state.selected.id, disk.workspace().selectedId)
+                    onNodeWithTag("nano_composer").assertIsDisplayed()
+                    assertEquals(0, fixture.assistant.requests.get())
+                }
+            } finally {
+                disk.close()
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
     fun loadingAndOccupiedStorageHaveVisibleRecoveryStates() =
         runDesktopComposeUiTest(width = 390, height = 844) {
             val gate = CompletableDeferred<Unit>()
@@ -1322,6 +1376,7 @@ class NanoScreenTest {
                 capture("phone-storage-loading")
                 gate.complete(Unit)
                 waitUntil(timeoutMillis = 5_000) { fixture.repository.state.value.storage == ConversationStorageState.OCCUPIED }
+                onNodeWithTag("nano_backup").assertDoesNotExist()
                 capture("phone-storage-occupied")
                 assertEquals(0, fixture.assistant.requests.get())
             }

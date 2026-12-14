@@ -98,6 +98,8 @@
     <string name="nano_storage_newer">この履歴には新しいバージョンの Nano が必要です。アプリを更新してください。</string>
     <string name="nano_retry_save">保存を再試行</string>
     <string name="nano_retry_open">読み込みを再試行</string>
+    <string name="nano_back_up_and_start_over">バックアップしてやり直す</string>
+    <string name="nano_storage_backup_failed">バックアップに失敗しました。元の会話は保持されています。同名のファイルがない書き込み可能なフォルダを選択してください。</string>
     <string name="nano_search_context_required">検索条件を読み取れません。検索範囲を設定し直してください。</string>
     <string name="nano_reset_context">すべての記事にリセット</string>
     <string name="nano_content_unreadable">この保存済みコンテンツを表示できません。</string>

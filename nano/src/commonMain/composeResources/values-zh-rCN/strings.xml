@@ -98,6 +98,8 @@
     <string name="nano_storage_newer">此历史需要更新版本的 Nano。请升级应用后打开。</string>
     <string name="nano_retry_save">重试保存</string>
     <string name="nano_retry_open">重试打开</string>
+    <string name="nano_back_up_and_start_over">备份并重新开始</string>
+    <string name="nano_storage_backup_failed">备份失败，原会话已保留。请选择可写且没有同名文件的目录。</string>
     <string name="nano_search_context_required">无法读取这些搜索条件，请重新设置搜索范围后发送。</string>
     <string name="nano_reset_context">重设为全部文章</string>
     <string name="nano_content_unreadable">无法显示此已保存的内容。</string>

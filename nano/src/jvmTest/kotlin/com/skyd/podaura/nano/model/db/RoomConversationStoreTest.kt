@@ -17,12 +17,20 @@ import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TURN_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
+import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
+import okio.FileMetadata
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
+import okio.Source
+import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.*
 import kotlin.uuid.Uuid
@@ -380,6 +388,43 @@ class RoomConversationStoreTest {
         }
     }
 
+    private fun withHistoryFiles(
+        build: (String) -> ConversationDatabase = { ConversationDatabase.builder(it).build() },
+        test: suspend (File, File, RoomConversationStore) -> Unit,
+    ) = runBlocking {
+        val directory = Files.createTempDirectory("nano-room-backup").toFile()
+        val history = directory.resolve("history.db")
+        val backup = directory.resolve("backup").apply { mkdir() }
+        val store = RoomConversationStore(codec = codec, path = { history.path }, build = build)
+        try {
+            test(history, backup, store)
+        } finally {
+            store.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aFailedRecoveryWritePreservesReadableHistoryForRetry() =
+        withHistoryFiles { history, _, store ->
+            val driver = BundledSQLiteDriver()
+            store.open()
+            val meta = AssistantSessionState(lastTurnId = 1, lastStatus = AssistantTurnStatus.RUNNING)
+            store.commit(metadata = meta, turn = AssistantSessionTurn(id = 1, question = "active"))
+            store.close()
+            driver.open(history.path).use {
+                it.execSQL(
+                    "CREATE TRIGGER fail_recovery BEFORE UPDATE ON $CONVERSATION_TURN_TABLE_NAME " +
+                            "BEGIN SELECT RAISE(ABORT, 'write failed'); END"
+                )
+            }
+            val failure = assertFailsWith<ConversationStorageException> { store.open() }
+            assertEquals(ConversationStorageState.OPEN_FAILED, failure.state)
+            driver.open(history.path).use { it.execSQL("DROP TRIGGER fail_recovery") }
+            store.open()
+            assertEquals("active", store.tail(id = meta.id, limit = 1).single().question)
+        }
+
     @Test
     fun newerAndDamagedDatabasesAreNotReplaced() = runBlocking {
         val directory = Files.createTempDirectory("nano-room-version").toFile()
@@ -407,7 +452,8 @@ class RoomConversationStoreTest {
             val bytes = "not a SQLite database".toByteArray()
             brokenPath.writeBytes(bytes)
             val broken = RoomConversationStore(codec = codec, path = { brokenPath.path })
-            assertEquals(ConversationStorageState.OPEN_FAILED, assertFailsWith<ConversationStorageException> { broken.open() }.state)
+            val failure = assertFailsWith<ConversationStorageException> { broken.open() }
+            assertEquals(ConversationStorageState.BACKUP_AVAILABLE, failure.state)
             assertContentEquals(bytes, brokenPath.readBytes())
             broken.close()
         } finally {
@@ -415,6 +461,173 @@ class RoomConversationStoreTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun archiveRequiresExclusiveOwnershipAndIncludesOnlyTheFailedDatabaseFiles() =
+        withHistoryFiles(build = { path ->
+            check(!File(path).exists())
+            ConversationDatabase.builder(path).build()
+        }) { history, backup, store ->
+            val names = listOf("", "-wal", "-shm", "-journal").map { history.name + it }
+            names.forEach { history.resolveSibling(it).writeText(it) }
+            val unrelated = history.resolveSibling("history.db.old").apply { writeText("unrelated") }
+            assertFailsWith<ConversationStorageException> { store.open() }
+
+            val destination = PlatformFile(backup)
+            val other = ConversationDatabaseLock(history.path)
+            other.acquire()
+            try {
+                val busy = assertFailsWith<ConversationStorageException> {
+                    store.backUpAndStartOver(destination)
+                }
+                assertEquals(ConversationStorageState.OCCUPIED, busy.state)
+            } finally {
+                other.release()
+            }
+            store.backUpAndStartOver(destination)
+            assertEquals(names.toSet(), backup.list()!!.toSet())
+            names.forEach { assertEquals(it, backup.resolve(it).readText()) }
+            assertEquals("unrelated", unrelated.readText())
+            assertFalse(history.resolveSibling("history.db.move-pending").exists())
+            assertTrue(store.summaries(offset = 0, limit = 1).isEmpty())
+            assertFailsWith<ConversationStorageException> { store.backUpAndStartOver(destination) }
+            assertFailsWith<ConversationStorageException> { other.acquire() }
+        }
+
+    @Test
+    fun emptyDatabaseCannotBeBackedUpAfterMovingTheOriginal() =
+        withHistoryFiles(build = { path ->
+            File(path).createNewFile()
+            error("cannot create tables")
+        }) { history, backup, store ->
+            history.writeText("original")
+            assertFailsWith<ConversationStorageException> { store.open() }
+            val failure = assertFailsWith<ConversationStorageException> {
+                store.backUpAndStartOver(PlatformFile(backup))
+            }
+            assertEquals(ConversationStorageState.OPEN_FAILED, failure.state)
+            assertEquals("original", backup.resolve(history.name).readText())
+            val retry = assertFailsWith<ConversationStorageException> { store.open() }
+            assertEquals(ConversationStorageState.OPEN_FAILED, retry.state)
+        }
+
+    @Test
+    fun missingOrUnreadableFilesOnlyAllowRetryingOpen() =
+        withHistoryFiles(build = { error("open failed") }) { history, _, store ->
+            val missing = assertFailsWith<ConversationStorageException> { store.open() }
+            assertFalse(missing.state.canBackUpAndStartOver)
+            history.writeText("original")
+            assertTrue(history.resolveSibling("history.db-wal").mkdir())
+            val invalidWal = assertFailsWith<ConversationStorageException> { store.open() }
+            assertFalse(invalidWal.state.canBackUpAndStartOver)
+        }
+
+    @Test
+    fun failedCopiesCleanUpOnlyNewFilesAndAllowRetry() = withHistoryFiles { history, backup, _ ->
+        val wal = history.resolveSibling("history.db-wal")
+        history.writeText("original")
+        wal.writeText("journal")
+        val target = backup.resolve(history.name)
+        val copiedWal = backup.resolve(wal.name)
+        val destination = PlatformFile(backup)
+        val files = ConversationDatabaseFiles(history.path)
+        val expected = assertNotNull(files.snapshot())
+
+        suspend fun failCopy(onRead: () -> Unit) {
+            val failing = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+                override fun source(file: Path): Source {
+                    onRead()
+                    return super.source(file)
+                }
+            }
+            assertFailsWith<IOException> {
+                ConversationDatabaseFiles(path = history.path, files = failing)
+                    .archiveIfUnchanged(directory = destination, expected = expected)
+            }
+        }
+
+        failCopy { if (copiedWal.exists()) target.writeText("concurrent backup") }
+        assertEquals("concurrent backup", target.readText())
+        assertFalse(copiedWal.exists())
+        assertTrue(target.delete())
+
+        failCopy { if (target.exists()) throw IOException("copy interrupted") }
+        assertTrue(backup.list()!!.isEmpty())
+
+        failCopy {
+            if (target.exists()) {
+                check(copiedWal.renameTo(backup.resolve("moved-wal")))
+                copiedWal.writeText("another file")
+                throw IOException("copy interrupted")
+            }
+        }
+        assertEquals("another file", copiedWal.readText())
+        assertTrue(copiedWal.delete())
+        assertEquals("original", history.readText())
+        assertEquals("journal", wal.readText())
+        assertTrue(files.archiveIfUnchanged(directory = destination, expected = expected))
+        assertEquals("original", target.readText())
+        assertEquals("journal", copiedWal.readText())
+    }
+
+    @Test
+    fun unreadableWalMetadataStopsTheBackupBeforeAnyMove() = withHistoryFiles { history, _, _ ->
+        val wal = history.resolveSibling("history.db-wal")
+        history.writeText("database")
+        wal.writeText("recent transactions")
+        val failing = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun metadataOrNull(path: Path): FileMetadata? =
+                if (path.name == wal.name) null else super.metadataOrNull(path)
+        }
+        val files = ConversationDatabaseFiles(path = history.path, files = failing)
+        assertNull(files.snapshot())
+        assertEquals("database", history.readText())
+        assertEquals("recent transactions", wal.readText())
+    }
+
+    @Test
+    fun archiveCommitsOnlyWhenTheDatabaseIsMovedAside() = withHistoryFiles { history, backup, store ->
+        val wal = history.resolveSibling("history.db-wal")
+        history.writeText("original")
+        wal.writeText("journal")
+        val failing = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                throw IOException("rename failed")
+            }
+        }
+        val files = ConversationDatabaseFiles(path = history.path, files = failing)
+        assertFailsWith<IOException> {
+            files.archiveIfUnchanged(directory = PlatformFile(backup), expected = assertNotNull(files.snapshot()))
+        }
+        assertEquals("original", history.readText())
+        assertEquals("journal", wal.readText())
+
+        // Simulate a process exit just after the verified database was moved aside.
+        assertEquals("original", backup.resolve(history.name).readText())
+        assertEquals("journal", backup.resolve(wal.name).readText())
+        val pending = history.resolveSibling("history.db.move-pending")
+        assertTrue(history.renameTo(pending))
+        assertNull(files.snapshot())
+        store.open()
+        assertTrue(store.summaries(offset = 0, limit = 1).isEmpty())
+        assertFalse(pending.exists())
+    }
+
+    @Test
+    fun aChangedDatabaseIsNotArchivedAfterPickingADirectory() =
+        withHistoryFiles { history, backup, store ->
+            history.writeText("damaged")
+            assertFailsWith<ConversationStorageException> { store.open() }
+            val modified = history.lastModified()
+            history.writeText("changed")
+            assertTrue(history.setLastModified(modified))
+            val failure = assertFailsWith<ConversationStorageException> {
+                store.backUpAndStartOver(PlatformFile(backup))
+            }
+            assertFalse(failure.state.canBackUpAndStartOver)
+            assertTrue(backup.list()!!.isEmpty())
+            assertEquals("changed", history.readText())
+        }
 
     @Test
     fun operatingSystemLockIsReleasedAfterOwnerProcessIsKilled() {

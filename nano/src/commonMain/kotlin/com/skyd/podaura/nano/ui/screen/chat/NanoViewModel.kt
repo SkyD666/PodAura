@@ -156,6 +156,10 @@ class NanoViewModel(
                 repository.retrySave()
                 NanoPartialStateChange.CommandCompleted
             },
+            filterIsInstance<NanoIntent.BackUpAndStartOver>().map {
+                repository.backUpAndStartOver(it.directory)
+                NanoPartialStateChange.CommandCompleted
+            },
             filterIsInstance<NanoIntent.FlushPending>().map {
                 repository.flushPending()
                 NanoPartialStateChange.CommandCompleted

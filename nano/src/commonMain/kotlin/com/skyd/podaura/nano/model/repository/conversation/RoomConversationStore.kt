@@ -1,5 +1,6 @@
 package com.skyd.podaura.nano.model.repository.conversation
 
+import androidx.room3.useWriterConnection
 import androidx.room3.withWriteTransaction
 import com.skyd.podaura.nano.model.bean.TurnAttachments
 import com.skyd.podaura.nano.model.bean.allParts
@@ -13,6 +14,7 @@ import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
 import com.skyd.podaura.nano.model.db.CONVERSATION_DATABASE_VERSION
 import com.skyd.podaura.nano.model.db.ConversationDatabase
+import com.skyd.podaura.nano.model.db.ConversationDatabaseFiles
 import com.skyd.podaura.nano.model.db.ConversationDatabaseLock
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
 import com.skyd.podaura.nano.model.db.builder
@@ -20,20 +22,25 @@ import com.skyd.podaura.nano.model.db.conversationDatabasePath
 import com.skyd.podaura.nano.model.db.dao.update
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import com.skyd.podaura.nano.model.db.entity.ConversationWorkspaceRecord
+import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
+import okio.ByteString
 import kotlin.uuid.Uuid
 
 /** Owns the database handle and OS lock, with no second mutable conversation cache. */
 class RoomConversationStore(
     private val codec: ConversationRecordCodec,
-    private val path: () -> String = ::conversationDatabasePath,
+    path: () -> String = ::conversationDatabasePath,
     private val build: (String) -> ConversationDatabase = {
         ConversationDatabase.builder(it).build()
     },
-) : ConversationStore {
+) : ConversationStore, ConversationBackup {
+    private val location by lazy(path)
+    private val files by lazy { ConversationDatabaseFiles(location) }
+    private var failedSnapshot: Map<String, ByteString>? = null
     private var database: ConversationDatabase? = null
     private var lock: ConversationDatabaseLock? = null
     private val dao get() = checkNotNull(database).conversationDao()
@@ -42,32 +49,70 @@ class RoomConversationStore(
         checkNotNull(database).conversationAttachmentDao()
             .content(conversationId = conversationId.toString(), attachmentId = id)
 
-    override suspend fun open() = withContext(Dispatchers.IO) {
-        if (database != null) return@withContext
-        val location = path()
-        val acquired = ConversationDatabaseLock(location)
-        acquired.acquire()
-        var opened: ConversationDatabase? = null
-        try {
-            opened = build(location)
-            opened.conversationDao().recover()
-            database = opened
-            lock = acquired
-        } catch (failure: Throwable) {
-            opened?.close()
-            acquired.release()
-            if (failure is CancellationException) throw failure
-            // Room reports an unsupported downgrade before any destructive action. Never fall back.
-            val newer = generateSequence(failure) { it.cause }.any {
-                it.message?.contains("migration from", ignoreCase = true) == true &&
-                        it.message?.contains("to $CONVERSATION_DATABASE_VERSION") == true ||
-                        it.message?.contains("downgrade", ignoreCase = true) == true
+    override suspend fun open() = openDatabase()
+
+    override suspend fun backUpAndStartOver(directory: PlatformFile) {
+        val expected = failedSnapshot
+            ?: throw ConversationStorageException(ConversationStorageState.OPEN_FAILED)
+        openDatabase {
+            val moved = try {
+                files.archiveIfUnchanged(directory = directory, expected = expected)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw ConversationStorageException(ConversationStorageState.BACKUP_FAILED)
             }
-            throw ConversationStorageException(
-                if (newer) ConversationStorageState.NEWER_VERSION else ConversationStorageState.OPEN_FAILED
-            )
+            if (!moved) {
+                failedSnapshot = null
+                throw ConversationStorageException(ConversationStorageState.OPEN_FAILED)
+            }
         }
     }
+
+    private suspend fun openDatabase(beforeOpen: suspend () -> Unit = {}) =
+        withContext(Dispatchers.IO) {
+            if (database != null) return@withContext
+            val acquired = ConversationDatabaseLock(location)
+            acquired.acquire()
+            var opened: ConversationDatabase? = null
+            var openingHistory = false
+            try {
+                beforeOpen()
+                failedSnapshot = null
+                openingHistory = files.prepareForOpen()
+                opened = build(location)
+                // Room opens lazily. A failed recovery write after connecting is retryable.
+                opened.useWriterConnection {
+                    openingHistory = false
+                    opened.conversationDao().recover()
+                }
+                database = opened
+                lock = acquired
+            } catch (failure: Throwable) {
+                opened?.close()
+                if (failure is CancellationException || failure is ConversationStorageException) {
+                    throw failure
+                }
+                // Room reports an unsupported downgrade before any destructive action. Never fall back.
+                val newer = generateSequence(failure) { it.cause }.any {
+                    it.message?.contains("migration from", ignoreCase = true) == true &&
+                            it.message?.contains("to $CONVERSATION_DATABASE_VERSION") == true ||
+                            it.message?.contains("downgrade", ignoreCase = true) == true
+                }
+                if (openingHistory && !newer) {
+                    failedSnapshot = files.snapshot()
+                }
+                throw ConversationStorageException(
+                    when {
+                        newer -> ConversationStorageState.NEWER_VERSION
+                        failedSnapshot != null -> ConversationStorageState.BACKUP_AVAILABLE
+                        else -> ConversationStorageState.OPEN_FAILED
+                    }
+                )
+            } finally {
+                if (database == null) acquired.release()
+            }
+        }
 
     override suspend fun workspace(): ConversationWorkspace {
         val value = dao.workspace() ?: return ConversationWorkspace()
@@ -105,14 +150,17 @@ class RoomConversationStore(
         dao.turn(id = id.toString(), turnId = turnId)?.let(codec::decode)
     }
 
-    override suspend fun cardViewsByTurn(id: Uuid, throughTurnId: Long, limit: Int, afterTurnId: Long) =
-        dao.cardViewsByTurn(
-            id = id.toString(),
-            throughTurnId = throughTurnId,
-            limit = limit,
-            afterTurnId = afterTurnId,
-        )
-            .associate { it.turnId to codec.cardViews(it.cardViews) }
+    override suspend fun cardViewsByTurn(
+        id: Uuid,
+        throughTurnId: Long,
+        limit: Int,
+        afterTurnId: Long
+    ) = dao.cardViewsByTurn(
+        id = id.toString(),
+        throughTurnId = throughTurnId,
+        limit = limit,
+        afterTurnId = afterTurnId,
+    ).associate { it.turnId to codec.cardViews(it.cardViews) }
 
     override suspend fun recentCapabilityTurns(
         id: Uuid,
@@ -232,6 +280,7 @@ class RoomConversationStore(
             database?.close()
         } finally {
             database = null
+            failedSnapshot = null
             lock?.release()
             lock = null
         }

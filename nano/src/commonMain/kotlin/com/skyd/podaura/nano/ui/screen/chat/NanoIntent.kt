@@ -5,6 +5,7 @@ import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
+import io.github.vinceglb.filekit.PlatformFile
 import kotlin.uuid.Uuid
 
 sealed interface NanoIntent : MviIntent {
@@ -44,6 +45,7 @@ sealed interface NanoIntent : MviIntent {
     data class Delete(val conversationId: Uuid, val stopReplyConfirmed: Boolean) : NanoIntent
     data class SelectModel(val configId: String) : NanoIntent
     data object RetrySave : NanoIntent
+    class BackUpAndStartOver(val directory: PlatformFile) : NanoIntent
     data object FlushPending : NanoIntent
     data class ResetContext(val conversationId: Uuid) : NanoIntent
     data class LoadSummaries(val offset: Int) : NanoIntent

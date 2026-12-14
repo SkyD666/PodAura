@@ -62,7 +62,12 @@ class InMemoryConversationStore : ConversationStore {
         records[id]?.turns?.firstOrNull { it.id == turnId }
     }
 
-    override suspend fun cardViewsByTurn(id: Uuid, throughTurnId: Long, limit: Int, afterTurnId: Long) = mutex.withLock {
+    override suspend fun cardViewsByTurn(
+        id: Uuid,
+        throughTurnId: Long,
+        limit: Int,
+        afterTurnId: Long
+    ) = mutex.withLock {
         records[id]?.turns.orEmpty().asReversed().asSequence()
             .dropWhile { it.id > throughTurnId }
             .takeWhile { it.id > afterTurnId }

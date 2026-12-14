@@ -12,6 +12,7 @@ import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
+import io.github.vinceglb.filekit.PlatformFile
 import kotlin.uuid.Uuid
 
 internal fun AssistantContent.forModelHistory(): AssistantContent = when (this) {
@@ -31,6 +32,11 @@ internal fun AssistantContent.requireStoredSize() {
     if (retainedBytes !in 0..AssistantLimits.CONTENT_BYTES) {
         throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
     }
+}
+
+/** Moves the failed history aside and opens a fresh database under the same lock. */
+internal interface ConversationBackup {
+    suspend fun backUpAndStartOver(directory: PlatformFile)
 }
 
 /** Data access only. Metadata never includes turns; every message read is explicitly bounded. */

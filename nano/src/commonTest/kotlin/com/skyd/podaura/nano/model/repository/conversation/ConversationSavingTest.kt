@@ -2,6 +2,7 @@ package com.skyd.podaura.nano.model.repository.conversation
 
 import com.skyd.podaura.nano.core.*
 import com.skyd.podaura.nano.model.bean.conversation.*
+import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -268,6 +269,62 @@ class ConversationSavingTest {
         assertEquals(AssistantTurnStatus.COMPLETED, saved.status)
         assertEquals(saved.status, memory.summaries(offset = 0, limit = 1).single().status)
         assertEquals(saved.status, repo.state.value.selected.turns.single().status)
+    }
+
+    @Test
+    fun storeWithoutBackupOnlyOffersRetry() = runTest {
+        val store = object : ConversationStore by InMemoryConversationStore() {
+            override suspend fun open() {
+                throw ConversationStorageException(ConversationStorageState.BACKUP_AVAILABLE)
+            }
+        }
+        val repository = AssistantConversationRepository(
+            assistant = Runtime(),
+            settings = conversationSettings(),
+            store = store,
+            scope = backgroundScope,
+        )
+        runCurrent()
+        assertEquals(ConversationStorageState.OPEN_FAILED, repository.state.value.storage)
+        assertFalse(repository.backUpAndStartOver(PlatformFile("unused")))
+    }
+
+    @Test
+    fun aFailedInitialWriteCannotArchiveReadableConversations() = runTest {
+        val memory = InMemoryConversationStore()
+        val original = AssistantSessionState(draft = "keep this draft")
+        memory.commit(metadata = original, workspace = ConversationWorkspace(selectedId = original.id))
+        var writable = false
+        var archives = 0
+        val store = object : ConversationStore by memory, ConversationBackup {
+            override suspend fun commit(
+                metadata: AssistantSessionState?,
+                turn: AssistantSessionTurn?,
+                workspace: ConversationWorkspace?,
+            ) {
+                check(writable)
+                memory.commit(metadata = metadata, turn = turn, workspace = workspace)
+            }
+
+            override suspend fun backUpAndStartOver(directory: PlatformFile) {
+                archives++
+            }
+        }
+        val repository = AssistantConversationRepository(
+            assistant = Runtime(),
+            settings = conversationSettings(),
+            store = store,
+            scope = backgroundScope,
+        )
+        runCurrent()
+        assertEquals(ConversationStorageState.OPEN_FAILED, repository.state.value.storage)
+        assertFalse(repository.state.value.storage.canBackUpAndStartOver)
+        repository.backUpAndStartOver(PlatformFile("unused"))
+        assertEquals(0, archives)
+        writable = true
+        repository.retrySave()
+        assertEquals(ConversationStorageState.READY, repository.state.value.storage)
+        assertEquals(original, repository.state.value.selected)
     }
 
     @Test
