@@ -37,7 +37,11 @@ internal class ReadPlaylistsTool(
     argsType = typeToken<PlaylistLookup>(),
     resultType = typeToken<String>(),
     name = "read_playlists",
-    description = "Read saved playlists, a playlist by exact name or ID, the current queue, an earlier card by turnId, or an edit receipt by reference. history=true pages through previously viewed cards; reuse their turnId and cardId to read a card. Pass nextOffset as offset for more rows. Receipt pages keep the original reference.",
+    description = """
+        List saved playlists, read one by exact name or playlistId, or read the queue (queue=true).
+        history=true lists earlier cards. Open one by turnId and cardId. Page a read or edit receipt by reference and offset=nextOffset.
+        media holds the returned page. initialCardRange is the first page. lastShown is the most recently viewed range (inclusive, shownAt in epoch milliseconds).
+    """.trimIndent(),
 ) {
     val dataByRef = mutableMapOf<String, PlaylistDataForAssistant>()
     val verifiedArticles = evidence?.verifiedArticles ?: mutableMapOf()

@@ -87,8 +87,10 @@ internal class PlaylistPlanBuilder(
         get() = operation == PlaylistOperation.CREATE || operation == PlaylistOperation.ADD
 
     private fun PlaylistSelection.checkedNewName(): String {
-        val title = requireNotNull(newName)
-        require(title.isNotBlank() && title.length <= AssistantLimits.INPUT_CHARS)
+        val title = newName
+        if (title.isNullOrBlank() || title.length > AssistantLimits.INPUT_CHARS) {
+            throw AssistantException(PlaylistQueryError.INVALID_NEW_NAME)
+        }
         return title
     }
 
@@ -297,8 +299,11 @@ internal class PlaylistPlanBuilder(
         val known = articles.candidates(
             restricted?.articleIds.orEmpty().associateWith { it } + tool.verifiedArticles
         )
-        val ids =
-            (articleIds + recommendationPositions.map { articles.recentArticleIds[it - 1] }).distinct()
+        val recommended = recommendationPositions.map { position ->
+            articles.recentArticleIds.getOrNull(position - 1)
+                ?: throw AssistantException(PlaylistQueryError.RECOMMENDATION_POSITION_UNAVAILABLE)
+        }
+        val ids = (articleIds + recommended).distinct()
         if (operation == PlaylistOperation.ADD) {
             require(ids.isNotEmpty() || sourceRows.isNotEmpty() || urls.isNotEmpty())
         }

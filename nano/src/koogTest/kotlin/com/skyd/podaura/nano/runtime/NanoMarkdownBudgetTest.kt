@@ -25,7 +25,7 @@ class NanoMarkdownBudgetTest {
         val history = listOf(AssistantHistoryTurn(question = "old", reply = "h".repeat(800) + "EXCLUDED_TAIL"))
         val prompts = AssistantPrompts(
             request = AssistantTurnRequest(question = "new", history = history),
-            capabilities = emptyList(),
+            catalog = CapabilityCatalog(emptyList()),
         )
         val snapshot = prompts.snapshot(final = true)
         assertFalse(nanoJson.encodeToString(snapshot).contains("EXCLUDED_TAIL"))
@@ -67,7 +67,7 @@ class NanoMarkdownBudgetTest {
     @Test
     fun openAiEndpointsReceiveTokenParameterAndTruncatedStructuredJsonFails() = runTest {
         withContext(Dispatchers.Default) {
-            val prompts = AssistantPrompts(request = AssistantTurnRequest("hello"), capabilities = emptyList())
+            val prompts = AssistantPrompts(request = AssistantTurnRequest("hello"), catalog = CapabilityCatalog(emptyList()))
             for (responses in listOf(false, true)) {
                 val script = if (responses) HttpScript(responsesReply(responsesMessage("OK")), responsesStream())
                 else HttpScript(chatCompletion("OK"), chatSse())
@@ -118,7 +118,10 @@ class NanoMarkdownBudgetTest {
                 HttpReply(responsesStream().body + "data: [DONE]\n\n", sse = true),
             ),
         )
-        val prompt = AssistantPrompts(request = AssistantTurnRequest("What happened?"), capabilities = emptyList()).snapshot(final = true)
+        val prompt = AssistantPrompts(
+            request = AssistantTurnRequest("What happened?"),
+            catalog = CapabilityCatalog(emptyList()),
+        ).snapshot(final = true)
         for ((connection, replies) in cases) {
             for (reply in replies) {
                 NanoTransport(connection = connection, baseClient = HttpScript(reply).client()).use { transport ->

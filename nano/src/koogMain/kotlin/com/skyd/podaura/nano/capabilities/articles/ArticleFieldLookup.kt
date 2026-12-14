@@ -35,9 +35,8 @@ internal class ArticleFieldLookup(
     argsType = typeToken<ArticleFieldRequest>(),
     resultType = typeToken<JsonObject>(),
     name = "lookup_article_field",
-    description = "Read TITLE, SOURCE or DATE for an articleId in the current scope. " +
-            "The lookup snapshot includes earlier recommendations with their original positions. " +
-            "Omitting articleId returns available candidates. KEEP reuses a pending field.",
+    description = "Read TITLE, SOURCE or DATE by articleId in scope. Omit articleId to list candidates. " +
+            "The snapshot preserves recommendation positions. KEEP reuses a pending field.",
 ) {
     var reference: ArticleReferences? = null
         private set

@@ -14,6 +14,7 @@ import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
+import com.skyd.podaura.nano.runtime.CapabilityGuide
 import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
@@ -55,30 +56,43 @@ internal class PlaylistCapability(
     }
     override val id = PlaylistHistoryCodec.capabilityId
     override val tools: List<Tool<*, *>> = listOfNotNull(tool, editTool)
+    override val guide = CapabilityGuide(
+        summary = if (editTool == null) {
+            "Read saved playlists, the queue and earlier cards."
+        } else {
+            "Create a playlist from recommendations, read, edit or play saved lists, and manage the queue."
+        },
+        details = if (editTool == null) {
+            "Use history=true for earlier cards, then turnId and cardId for the original rows. lastShown records the range visible before this message."
+        } else {
+            """
+            For exact files use sourceRows (reference, position) or urls with sourcePlaylistId or sourceQueue. articleFormats overrides format (default ALL) per episode.
+            Use reference or per-position pages for card numbering. Without a reference, positions address the full current list.
+            MOVE and ADD accept placement. BEFORE/AFTER need anchorPosition or anchorUrl. NEXT follows the current queue item. REMOVE filter accepts a feed URL or sourceRef in feedUrl and epoch milliseconds for dates.
+            SORT_LISTS takes listSort. MOVE_LIST takes toId and optional manualFrom (sortBy, ascending). sortResolution handles conflicts (KEEP_SORT or USE_MANUAL).
+            Guard media edits with expectedSortOrder or queue expectedShuffleEnabled. Omit order to retain direction. Queue sorting needs shuffle off and updates its saved source.
+            """.trimIndent()
+        },
+        initiallyLoaded = evidence != null && evidence.currentTurnId in evidence.recent,
+    )
     override val selectionSchema = JsonStructure.create<PlaylistOutput>().schema.schema
-    private val editRules = """
-        Target a saved playlist by name or id, or use queue=true for the current queue. A reference identifies the exact rows from a previous display. LIST and SORT_LISTS concern the home page. MOVE_LIST takes a destination toId.
-        ADD and CREATE accept articleIds followed by one-based recommendationPositions, preserving order and removing duplicate episodes. To copy exact files, including local files, use sourceRows (reference and position) or pass urls directly with sourcePlaylistId or sourceQueue=true. For CREATE, ifNameAbsent=true prevents creating a duplicate name. The default format is ALL. Use articleFormats for per-episode choices. play=true can start the saved playlist after the edit. startArticleId identifies the originally requested episode.
-        An explicit position can address the full current list. A reference or per-position pages reference preserves a displayed card's numbering. media contains this tool page. initialCardRange is the first page if displayed. lastShown identifies the page visible before the message (inclusive positions, shownAt in epoch milliseconds), when known.
-        read_playlists accepts playlistId for current rows, a read reference and nextOffset for more rows, or turnId and cardId for a saved card. history=true pages through earlier cards.
-        ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may already have taken effect and the result cannot be verified. A new creation needs a new user request.
-        CREATE and PLAY accept an optional actionId. Distinct actionIds identify separately intended copies or playbacks in the same request. Reusing an actionId refers to its original operation.
-        For REMOVE or MOVE, use mediaPositions for displayed rows or urls for exact media URLs already known to you. BEFORE and AFTER accept anchorPosition or an exact anchorUrl. REMOVE also accepts filter for a condition (feed URL or sourceRef for feedUrl, epoch milliseconds for dates).
-        Ambiguous names return matching playlists and IDs. sortResolution (KEEP_SORT or USE_MANUAL) controls placement conflicts. expectedSortOrder and, for a queue, expectedShuffleEnabled make a media edit conditional on current settings. For MOVE_LIST, KEEP_SORT preserves the home order and USE_MANUAL permits switching it to manual. Supply manualFrom (sortBy and ascending) when the move is conditional on a particular home-page sort.
-        NEXT places items after the current queue item. Media sorting uses addition time or manual order. Omit order to retain the saved addition-time direction. Sorting a queue requires shuffle off. A saved queue also updates its source playlist's sort setting. PLAY starts a saved list.
-    """.trimIndent()
-    override val instructions = """
-        read_playlists provides playlist and queue data. Saved playlists accept IDs or names. Episodes can be addressed by article ID or recommendation position.
-    """.trimIndent() + if (editTool != null) {
+    override val instructions = if (editTool != null) {
         """
-
-        edit_playlist applies edits and returns receipts. DELETE and CLEAR require user confirmation. A confirmation reference accepts CHOOSE, option 1 after explicit agreement in a later message, or option 2 to cancel.
-        PLAY returns startup feedback. ${PlaylistPlayResult.STARTED.name} confirms playback. ${PlaylistPlayResult.UNAVAILABLE.name} and ${PlaylistPlayResult.ENDED_BEFORE_START.name} are failures.
-        ${PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name} means the player may still start. ${PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name} means the requested track was absent and playback did not start.
-        """.trimIndent() + "\n" + editRules
-    } else ""
-    override val selectionInstructions =
-        """An optional playlist card takes {"reference":"…"} from a read or edit, including an edit awaiting confirmation. A result with displayError has no displayable card. An empty NO_MATCH selection is {}."""
+        Use edit_playlist to create and fill a playlist in one call. If unnamed, you may infer a short title in the user's language. This example saves the first two recommendations.
+        {"operation":"CREATE","newName":"Weekend listening","recommendationPositions":[1,2]}
+        Include all requested episodes. Match recommendationPositions to playlists.recommendations. For titles alone, use search_articles if available to recover articleIds. Clarify uncertain matches.
+        DELETE and CLEAR require confirmation. Use CHOOSE with the reference and option 1 only after explicit consent in a later message, or 2 to cancel.
+        CREATE and PLAY accept an optional actionId. Reuse it for retries, change it for distinct actions. ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may have succeeded. Retry only on a new user request.
+        """.trimIndent()
+    } else {
+        "Use read_playlists to inspect saved lists, the queue or earlier cards."
+    }
+    override val selectionInstructions = """
+        Distinguish added, existing and skipped episodes. A replayed receipt reports an earlier action.
+        Only ${PlaylistPlayResult.STARTED.name} confirms playback. ${PlaylistPlayResult.UNAVAILABLE.name} and ${PlaylistPlayResult.ENDED_BEFORE_START.name} indicate failure. Playback may still start after ${PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name}. ${PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name} means the track was missing.
+        After creation, use the receipt's reference for an openable card. Reads and confirmations also use reference. Omit cards with displayError. For NO_MATCH use {}.
+        {"kind":"RESULTS","text":"","outputs":{"$id":{"reference":"<reference>"}}}
+    """.trimIndent()
 
     override fun admit(call: MessagePart.Tool.Call) = null
 

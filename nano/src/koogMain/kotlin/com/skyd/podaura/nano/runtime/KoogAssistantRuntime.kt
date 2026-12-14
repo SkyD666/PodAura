@@ -5,6 +5,7 @@ import ai.koog.agents.core.agent.config.AIAgentConfig
 import ai.koog.agents.core.dsl.builder.node
 import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.core.tools.ToolRegistry
+import ai.koog.prompt.dsl.emptyPrompt
 import ai.koog.prompt.message.MessagePart
 import com.skyd.podaura.nano.core.AssistantCompletionRequest
 import com.skyd.podaura.nano.core.AssistantConnection
@@ -97,19 +98,12 @@ internal class KoogAssistantRuntime(
         compactReceipt: JsonObject? = null,
         event: suspend (AssistantRunEvent) -> Unit,
     ) {
-        val active = capabilities(request)
-        require(active.map { it.id }.distinct().size == active.size)
-        active.forEach { it.prepare() }
-        val registeredTools = active.flatMap { owner -> owner.tools.map { it to owner } }
-        val toolOwners = registeredTools.associate { (tool, owner) -> tool.name to owner }
-        require(toolOwners.size == registeredTools.size)
-        val actionTools = registeredTools.mapNotNull { (tool, _) ->
-            if (tool is AppActionTool) tool.name to tool else null
-        }.toMap()
+        val catalog = CapabilityCatalog(capabilities(request))
+        catalog.prepare()
         val callsById = mutableMapOf<String, ActionReceipt>()
         val prompts = AssistantPrompts(
             request = request,
-            capabilities = active,
+            catalog = catalog,
             receipt = receipt,
             compactReceipt = compactReceipt,
         )
@@ -125,18 +119,24 @@ internal class KoogAssistantRuntime(
             var repairGeneration = 0
             val graph = strategy<String, ValidatedAssistantReply>("nano") {
                 val useTools by node<String, ValidatedAssistantReply?> {
+                    // Build initial and repair snapshots inside the same budget guard as requests.
+                    var rebuild = true
                     while (attempts < AssistantLimits.MODEL_CALLS && executor.calls < AssistantLimits.MODEL_CALLS - 1) {
                         event(AssistantRunEvent.Progress(AssistantPhase.PROCESSING))
                         val callsBeforeRequest = executor.calls
                         val response = try {
+                            // Koog commits a write session only on success. A truncated response must
+                            // leave the prepared question, tools and receipts available for repair.
                             llm.writeSession {
-                                if (promptBytes(prompt, tools) >
-                                    AssistantLimits.PROMPT_BYTES - 8_192
+                                tools = catalog.descriptors
+                                if (rebuild ||
+                                    promptBytes(prompt, tools) > AssistantPrompts.TOOL_BUDGET
                                 ) {
-                                    rewritePrompt { prompts.snapshot() }
+                                    rewritePrompt { prompts.snapshot(repair = repairGeneration > 0) }
                                 }
-                                requestLLM()
                             }
+                            rebuild = false
+                            llm.writeSession { requestLLM() }
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
                             val error = failure.assistantError()
@@ -167,7 +167,7 @@ internal class KoogAssistantRuntime(
                             val raw = response.textContent()
                             if (finished && raw.isNotBlank()) {
                                 try {
-                                    return@node modelReply(raw = raw, active = active)
+                                    return@node modelReply(raw = raw, active = catalog.loaded)
                                 } catch (failure: AssistantException) {
                                     if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
                                     repairGeneration++
@@ -178,15 +178,15 @@ internal class KoogAssistantRuntime(
                                 }
                             }
                             repairGeneration++
-                            llm.writeSession {
-                                rewritePrompt { prompts.snapshot(repair = true) }
-                            }
+                            rebuild = true
                             continue
                         }
+                        val revision = catalog.revision
                         val results = calls.map { call ->
                             // Share one budget across all tools, before decoding any arguments.
                             attempts++
-                            val actionTool = actionTools[call.tool]
+                            val tool = catalog.toolsByName[call.tool]
+                            val actionTool = tool as? AppActionTool
                             val actionId = call.id?.takeIf { it.isNotBlank() && actionTool != null }
                             val previous = actionId?.let(callsById::get)
                             val overBudget = attempts > AssistantLimits.MODEL_CALLS
@@ -197,7 +197,7 @@ internal class KoogAssistantRuntime(
                                             actionTool.handlesReplay(call.args))
                             val error = when {
                                 overBudget -> "TOOL_BUDGET_EXHAUSTED"
-                                call.tool !in toolOwners -> "UNKNOWN_TOOL"
+                                tool == null -> "UNKNOWN_TOOL"
                                 previous != null && !toolHandlesReplay && (previous.arguments != call.args || previous.result.tool != call.tool) ->
                                     "CONFLICTING_CALL_ID"
 
@@ -213,7 +213,7 @@ internal class KoogAssistantRuntime(
 
                                 previous != null && !toolHandlesReplay -> previous.result
                                 else -> {
-                                    val executed = toolOwners.getValue(call.tool).admit(call)
+                                    val executed = catalog.admit(call)
                                         ?: withContext(
                                             if (actionTool == null) {
                                                 EmptyCoroutineContext
@@ -238,7 +238,14 @@ internal class KoogAssistantRuntime(
                         }
                         // Every call, even an excess or malformed call, receives a result before leaving this phase.
                         llm.writeSession {
-                            appendPrompt { user { results.forEach { toolResult(it) } } }
+                            rewritePrompt {
+                                prompts.withResults(
+                                    current = it,
+                                    results = results,
+                                    refresh = catalog.revision != revision,
+                                    repair = repairGeneration > 0,
+                                )
+                            }
                         }
                     }
                     null
@@ -261,7 +268,7 @@ internal class KoogAssistantRuntime(
                             try {
                                 return@node modelReply(
                                     raw = response.textContent(),
-                                    active = active
+                                    active = catalog.loaded
                                 )
                             } catch (failure: AssistantException) {
                                 if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
@@ -277,11 +284,13 @@ internal class KoogAssistantRuntime(
             val agent = AIAgent(
                 promptExecutor = executor,
                 agentConfig = AIAgentConfig(
-                    prompt = prompts.snapshot(), model = transport.model, maxAgentIterations = 24,
+                    prompt = emptyPrompt(),
+                    model = transport.model,
+                    maxAgentIterations = 24,
                 ),
                 strategy = graph,
                 toolRegistry = ToolRegistry {
-                    registeredTools.forEach { (registered, _) ->
+                    catalog.tools.forEach { registered ->
                         tool(registered)
                     }
                 },
@@ -291,7 +300,7 @@ internal class KoogAssistantRuntime(
             } finally {
                 agent.close()
             }
-            val reference = active.firstNotNullOfOrNull { capability ->
+            val reference = catalog.loaded.firstNotNullOfOrNull { capability ->
                 capability.replyReference(
                     kind = validated.kind,
                     displayed = validated.results[capability.id]?.content

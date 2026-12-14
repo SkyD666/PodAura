@@ -1,5 +1,6 @@
 package com.skyd.podaura.nano.runtime
 
+import ai.koog.prompt.message.MessagePart
 import com.skyd.podaura.nano.core.AssistantConnection
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
@@ -66,14 +67,25 @@ internal class SseMockEngine(handler: MockRequestHandler) : MockEngine(MockEngin
 
 internal fun chatCompletion(text: String) = response(buildJsonObject { put("role", "assistant"); put("content", text) })
 
-internal fun chatToolCalls(name: String, vararg calls: Pair<String, String>, reasoning: String? = null) = response(buildJsonObject {
+internal fun chatToolCalls(name: String, vararg calls: Pair<String, String>, reasoning: String? = null) = chatToolCalls(
+    calls = calls.map { (id, args) -> MessagePart.Tool.Call(id = id, tool = name, args = args) },
+    reasoning = reasoning,
+)
+
+internal fun chatToolCalls(calls: List<MessagePart.Tool.Call>, reasoning: String? = null) = response(buildJsonObject {
     put("role", "assistant")
     if (reasoning != null) put("reasoning_content", reasoning)
     put("tool_calls", buildJsonArray {
-        calls.forEach { (id, args) -> add(buildJsonObject {
-            put("id", id); put("type", "function")
-            put("function", buildJsonObject { put("name", name); put("arguments", args) })
-        }) }
+        calls.forEach { call ->
+            add(buildJsonObject {
+                put("id", call.id)
+                put("type", "function")
+                put("function", buildJsonObject {
+                    put("name", call.tool)
+                    put("arguments", call.args)
+                })
+            })
+        }
     })
 }, finishReason = "tool_calls")
 

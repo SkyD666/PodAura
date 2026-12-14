@@ -63,10 +63,11 @@ internal class ArticleSearchCapability private constructor(
     override suspend fun prepare() = lookupTool.prepare()
     override val selectionSchema = JsonStructure.create<ArticleSelection>().schema.schema
     override val instructions =
-        "search_articles searches local articles and podcast episodes in the authorized scope. " +
-                "withinArticleIds and excludeArticleIds filter by article ID."
-    override val selectionInstructions =
-        """An optional article card takes {"articles":[{"articleId":"…"}]} using current search results, in the specified order. Snippets are excerpts. Each item may include a reason of up to ${ArticleSearchLimits.REASON_CHARS} characters."""
+        "Use search_articles for articles and episodes, including mentions of a person or topic."
+    override val selectionInstructions = """
+        Use this turn's search result IDs in display order. Snippets are excerpts. Optional reason per item (up to ${ArticleSearchLimits.REASON_CHARS} characters).
+        {"kind":"RESULTS","text":"","outputs":{"$id":{"articles":[{"articleId":"<articleId>"}]}}}
+    """.trimIndent()
 
     override fun admit(call: MessagePart.Tool.Call) =
         if (call.tool == lookupTool.name) lookupTool.admit(call) else tool.admit(call)

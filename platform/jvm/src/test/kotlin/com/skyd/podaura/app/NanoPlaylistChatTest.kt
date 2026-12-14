@@ -176,10 +176,11 @@ class NanoPlaylistChatTest {
     private val chat by lazy { app.koin.get<AssistantConversationRepository>() }
     private val uis get() = app.koin.getAll<AssistantCapabilityUi>()
 
-    private suspend fun open(vararg plugins: NanoPlugin) {
+    private suspend fun open(vararg plugins: NanoPlugin, observeRequest: (JsonObject) -> Unit = {}) {
         app = initKoin { modules(nanoAppModule(listOf(articleSearchPlugin, playlistPlugin) + plugins)) }
         server.createContext("/v1/chat/completions") { exchange ->
             val request = Json.parseToJsonElement(exchange.requestBody.bufferedReader().use { it.readText() }).jsonObject
+            observeRequest(request)
             val messages = request.getValue("messages").jsonArray
             val last = messages.last().jsonObject["content"] as? JsonPrimitive
             val report = last?.content?.takeIf { it.startsWith("{") }
@@ -1140,10 +1141,18 @@ class NanoPlaylistChatTest {
             val before = submissions.size
             val first = if (downloadFirst) download else create
             val next = if (downloadFirst) create else download
-            replies.add(tools(first))
+            replies.add(tools(call(
+                id = "load",
+                name = "load_capabilities",
+                arguments = """{"ids":["downloads","playlists"]}""",
+            )))
             var step = 0
             answerTool { message ->
                 val data = toolData(message)
+                if (message["tool_call_id"] == JsonPrimitive("load")) {
+                    check(data.keys == setOf("downloads", "playlists"))
+                    return@answerTool tools(first)
+                }
                 if (message["tool_call_id"] == JsonPrimitive("download")) {
                     check(data.getValue("receipt").jsonObject["added"] == JsonPrimitive(1)) { data.toString() }
                 } else {
@@ -1458,6 +1467,84 @@ class NanoPlaylistChatTest {
         )
         assertEquals("A 中没有第二个文件。", missing.reply)
         assertFalse(playlistRepository.playlists().any { it.name == "C" })
+    }
+
+    @Test
+    fun createsOnePlaylistInRecommendationOrderAfterCorrectingTheNameAndPositions() = runBlocking {
+        val requests = ConcurrentLinkedQueue<JsonObject>()
+        open(plugins = arrayOf(feedSearchPlugin, downloadPlugin), observeRequest = { requests.add(it) })
+        fun offeredTools(request: JsonObject) = request.getValue("tools").jsonArray.map {
+            it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
+        }.toSet()
+        val searchTools = setOf("search_articles", "lookup_article_field", "search_feeds", "load_capabilities")
+        val ids = listOf("ep4", "ep2", "ep1", "ep6", "ep5", "ep3")
+        for (id in ids) {
+            db.articleDao().innerUpsertArticle(
+                ArticleBean(articleId = id, feedUrl = feed, title = "罗大佑 $id")
+            )
+            db.enclosureDao().innerUpdateEnclosure(
+                EnclosureBean(
+                    articleId = id,
+                    url = "https://media.test/$id.mp3",
+                    length = 123,
+                    type = "audio/mpeg",
+                )
+            )
+        }
+        val search = call(id = "episodes", name = "search_articles", arguments = """{"keywords":["罗大佑"]}""")
+        replies.add(tools(search))
+        val recommendations = ids.joinToString { """{"articleId":"$it"}""" }
+        send(
+            question = "有没有罗大佑相关的内容",
+            selection = """{"articles":[$recommendations]}""",
+            capabilityId = "articles",
+        )
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { offeredTools(it) == searchTools })
+        assertFalse("sourcePlaylistId" in requests.first().toString())
+        requests.clear()
+
+        fun edit(id: String, args: String) = tools(call(id = id, name = "edit_playlist", arguments = args))
+        val name = "罗大佑相关"
+        replies.add(tools(call(id = "load", name = "load_capabilities", arguments = """{"ids":["playlists"]}""")))
+        answerTool { message ->
+            when (message.getValue("tool_call_id").jsonPrimitive.content) {
+                "load" -> {
+                    val rows = toolData(message).getValue("playlists").jsonObject.getValue("recommendations").jsonArray
+                    check(rows.map { it.jsonObject.getValue("articleId").jsonPrimitive.content } == ids)
+                    check(rows.map { it.jsonObject.getValue("position").jsonPrimitive.content.toInt() } == (1..6).toList())
+                    edit("name", """{"operation":"CREATE","name":"$name","recommendationPositions":[1,2,3,4,5,6]}""")
+                }
+                "name" -> {
+                    check("INVALID_NEW_NAME" in message.getValue("content").jsonPrimitive.content)
+                    edit("positions", """{"operation":"CREATE","newName":"$name","recommendationPositions":[1,7]}""")
+                }
+                "positions" -> {
+                    check("RECOMMENDATION_POSITION_UNAVAILABLE" in message.getValue("content").jsonPrimitive.content)
+                    edit("create", """{"operation":"CREATE","newName":"$name","recommendationPositions":[1,2,3,4,5,6]}""")
+                }
+                "create" -> {
+                    val reference = toolData(message).getValue("reference")
+                    reply("""{"kind":"RESULTS","text":"已加入 6 期节目。","outputs":{"playlists":{"reference":$reference}}}""")
+                }
+                else -> error("Unexpected tool result")
+            }
+        }
+        val turn = try {
+            send(question = "创建个新的播放列表，把这些播客放进去", selection = null)
+        } finally {
+            answerTools.set(null)
+        }
+        assertEquals(searchTools, offeredTools(requests.first()))
+        val loaded = requests.elementAt(1)
+        assertEquals(searchTools + setOf("read_playlists", "edit_playlist"), offeredTools(loaded))
+        assertTrue("sourcePlaylistId" in loaded.getValue("tools").toString())
+        assertFalse("Guard media edits" in loaded.toString())
+        val playlist = playlistRepository.playlists().single()
+        assertEquals(name, playlist.name)
+        assertEquals(ids, playlistRepository.contents(playlist.id)?.media?.map { it.articleId })
+        assertEquals(JsonPrimitive(playlist.id), payload(turn)?.getValue("playlist")?.jsonObject?.get("id"))
+        assertEquals(JsonPrimitive(6), playlistFacts(turn).single().getValue("episodes"))
     }
 
     @Test

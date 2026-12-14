@@ -16,6 +16,7 @@ import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.nano.capabilities.ArticleTargets
 import com.skyd.podaura.nano.core.AssistantAnswerKind
+import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
@@ -75,9 +76,12 @@ class PlaylistDataForAssistantTest {
             PlaylistPlan(operation = remove.operation, id = first.id, urls = remove.urls),
             plans.build(remove),
         )
-        assertFailsWith<IllegalArgumentException> {
-            plans.build(PlaylistSelection(operation = PlaylistOperation.RENAME, name = first.name, newName = " "))
+        val invalidRename = assertFailsWith<AssistantException> {
+            plans.build(
+                PlaylistSelection(operation = PlaylistOperation.RENAME, name = first.name, newName = " ")
+            )
         }
+        assertEquals(PlaylistQueryError.INVALID_NEW_NAME, invalidRename.error)
         assertEquals(0, nameLookups)
 
         val add = PlaylistSelection(

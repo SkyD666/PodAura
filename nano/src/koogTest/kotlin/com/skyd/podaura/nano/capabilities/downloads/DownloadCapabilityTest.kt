@@ -1,5 +1,6 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
+import ai.koog.prompt.message.MessagePart
 import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleRecord
@@ -102,6 +103,7 @@ class DownloadCapabilityTest {
         val repository = Downloads((1..4).map { episode(it.toString(), audio(it.toString())) })
         val script = HttpScript(
             chatToolCalls("search_articles", "search" to """{"keywords":["入门"]}"""),
+            chatToolCalls("load_capabilities", "load" to """{"ids":["downloads"]}"""),
             selected(DownloadSelection(articleIds = listOf("1", "3", "4"))),
             chatCompletion("Done"),
         )
@@ -109,7 +111,14 @@ class DownloadCapabilityTest {
         assertEquals(listOf("1", "3", "4"), events.plan().targets.map {
             (it as AssistantDownloadTarget.Attachment).articleId
         })
-        assertEquals(3, script.requests.size)
+        assertEquals(4, script.requests.size)
+        assertFalse("submit_download" in script.requests[1].toString())
+        val loaded = script.requests[2]
+        assertTrue("submit_download" in loaded.toString())
+        val results = loaded.getValue("messages").jsonArray.map { it.jsonObject }
+            .filter { it["role"]?.jsonPrimitive?.content == "tool" }
+        assertEquals(listOf("search", "load"), results.map { it.getValue("tool_call_id").jsonPrimitive.content })
+        assertTrue("适合入门" in results.first().toString())
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertEquals(listOf(AssistantRunEvent.ReplyDelta("Done")), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
     }
@@ -765,6 +774,57 @@ class DownloadCapabilityTest {
         assertEquals(listOf(audioTarget("a")), partial.targets)
         assertEquals(listOf("missing", "missing"), partial.issues.filter { it.kind == DownloadIssueKind.MISSING_ATTACHMENT }.map { it.title })
         assertTrue(partial.issues.any { it.title == "Feed" && it.kind == DownloadIssueKind.NO_MATCH })
+    }
+
+    @Test
+    fun loadingLargePendingChoicesPreservesTheOtherToolResultsAndCallIds() = runTest {
+        val choices = List(70) { index ->
+            DownloadChoice(
+                id = "candidate-$index",
+                title = "节".repeat(150),
+                options = List(2) { position ->
+                    DownloadOption(
+                        id = "file-$index-$position",
+                        title = "附".repeat(150),
+                        targets = listOf(audioTarget("episode-$index-$position")),
+                    )
+                },
+            )
+        }
+        val pending = PendingDownloadSelection(originTurnId = 1, choices = choices)
+        val request = AssistantTurnRequest(
+            question = "Show the download choices",
+            evidence = listOf(DownloadRequestEvidence(pendingSelections = listOf(pending))),
+        )
+        val script = HttpScript(
+            chatToolCalls("read_download_history", "direct" to "{}"),
+            chatToolCalls(
+                calls = listOf(
+                    MessagePart.Tool.Call(id = "bad-search", tool = "search_articles", args = """{"limit":21}"""),
+                    MessagePart.Tool.Call(
+                        id = "guide",
+                        tool = "load_capabilities",
+                        args = """{"ids":["downloads"],"details":true}""",
+                    ),
+                ),
+                reasoning = "retained batch reasoning",
+            ),
+            chatCompletion("Choose a file"),
+        )
+        val events = scriptedRun(script = script, repository = Downloads(emptyList()), request = request)
+        assertEquals(AssistantRunEvent.Completed, events.last())
+        val last = script.requests.last().getValue("messages").jsonArray.map { it.jsonObject }
+        val results = last.filter { it["role"]?.jsonPrimitive?.content == "tool" }
+        assertEquals(listOf("direct", "bad-search", "guide"), results.map { it.getValue("tool_call_id").jsonPrimitive.content })
+        assertTrue("INVALID_ARGUMENT" in results[1].toString())
+        assertTrue("retained batch reasoning" in last.toString())
+        val data = nanoJson.parseToJsonElement(results[2].getValue("content").jsonPrimitive.content)
+        val downloads = data.jsonObject.getValue("downloads").jsonObject
+        val page = downloads.getValue("pendingDownloads").jsonArray.single().jsonObject
+        val entries = page.getValue("entries").jsonArray
+        assertEquals("file-0-0", entries.first().jsonObject.getValue("optionId").jsonPrimitive.content)
+        assertTrue(entries.size < 80)
+        assertEquals(entries.size, page.getValue("nextOffset").jsonPrimitive.content.toInt())
     }
 
     @Test

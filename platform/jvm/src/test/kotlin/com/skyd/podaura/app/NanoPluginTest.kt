@@ -44,6 +44,7 @@ import org.jetbrains.compose.resources.getString
 import org.koin.core.context.stopKoin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -155,7 +156,12 @@ class NanoPluginTest {
                 val download = """{"directLinks":[{"url":"$link","before":"Download "}]}"""
                 val found = """{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"local-id","reason":"Found"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Found"}]}}}"""
                 val replies = if (enabled) {
+                    val load = JsonPrimitive("""{"ids":["downloads"]}""")
                     listOf(
+                        completion(
+                            message = """{"role":"assistant","tool_calls":[{"id":"load","type":"function","function":{"name":"load_capabilities","arguments":$load}}]}""",
+                            finishReason = "tool_calls",
+                        ),
                         completion(
                             message = """{"role":"assistant","tool_calls":[{"id":"submit","type":"function","function":{"name":"submit_download","arguments":${JsonPrimitive(download)}}}]}""",
                             finishReason = "tool_calls",
@@ -199,14 +205,24 @@ class NanoPluginTest {
                 ).toList()
                 assertEquals(AssistantRunEvent.Completed, events.last(), "Plugins ${plugins.map { it.id }}, ${requests.size} provider requests")
                 assertEquals(link.takeIf { enabled }, downloads.checkedLink)
-                assertEquals(enabled, "Capability downloads:" in requests.first())
-                val tools = Json.parseToJsonElement(requests.first()).jsonObject["tools"]?.jsonArray.orEmpty().map {
+                assertEquals(enabled, "downloads - " in requests.first())
+                assertEquals(playlistPlugin in plugins, "playlists - " in requests.first())
+                fun toolNames(request: String) = Json.parseToJsonElement(request).jsonObject["tools"]?.jsonArray.orEmpty().map {
                     it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
                 }.toSet()
+                val tools = toolNames(requests.first())
                 assertEquals(articleSearchPlugin in plugins, "search_articles" in tools)
                 assertEquals(feedSearchPlugin in plugins, "search_feeds" in tools)
-                assertEquals(enabled, "submit_download" in tools)
-                if (!enabled) {
+                assertEquals(enabled || playlistPlugin in plugins, "load_capabilities" in tools)
+                assertFalse("submit_download" in tools || "read_playlists" in tools)
+                assertFalse("pendingDownloads" in requests.first() || "sourcePlaylistId" in requests.first())
+                if (enabled) {
+                    val loaded = toolNames(requests[1])
+                    assertTrue(loaded.containsAll(tools))
+                    assertTrue("submit_download" in loaded && "list_download_attachments" in loaded)
+                    assertTrue("Capability downloads:" in requests[1] && "pendingDownloads" in requests[1])
+                    assertFalse("read_playlists" in loaded || "Capability playlists:" in requests[1])
+                } else {
                     val toolResults = Json.parseToJsonElement(requests[1]).jsonObject.getValue("messages").jsonArray
                         .map { it.jsonObject }.filter { it["role"]?.jsonPrimitive?.content == "tool" }
                     assertTrue(toolResults.any { "Local title" in it.toString() })

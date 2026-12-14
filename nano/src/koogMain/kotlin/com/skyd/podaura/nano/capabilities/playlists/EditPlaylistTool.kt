@@ -5,6 +5,7 @@ import ai.koog.agents.core.tools.fail
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.runtime.AppActionTool
 import com.skyd.podaura.nano.runtime.AppToolCall
 import com.skyd.podaura.nano.runtime.nanoJson
@@ -25,7 +26,12 @@ internal class EditPlaylistTool(
     argsType = typeToken<PlaylistSelection>(),
     resultType = typeToken<String>(),
     name = "edit_playlist",
-    description = """Edit a saved playlist or the current queue, or start playback. addedArticleIds, existingArticleIds and skippedArticleIds describe episode changes. A replayed result describes an earlier action.""",
+    description = """
+        Create playlists, edit or PLAY one by name or id, or edit the queue (queue=true).
+        CREATE and RENAME need nonblank newName (max ${AssistantLimits.INPUT_CHARS} characters). ifNameAbsent avoids duplicates on CREATE.
+        CREATE and ADD take articleIds then one-based recommendationPositions, deduplicated in order. play=true starts a saved list at optional startArticleId.
+        MOVE or REMOVE by mediaPositions or urls. For copying files, placement, filters or sorting, load playlists with details=true.
+    """.trimIndent(),
 ), AppActionTool {
     override fun handlesReplay(arguments: String): Boolean = try {
         nanoJson.decodeFromString<PlaylistSelection>(arguments).tracksAction

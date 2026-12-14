@@ -43,6 +43,47 @@ import kotlin.test.assertTrue
 
 class NanoNativeProtocolTest {
     @Test
+    fun loadingToolsKeepsNativeCallIdsAndSignatures() = nativeTest {
+        val args = """{"ids":["feeds"]}"""
+        val claudeCall = """[{"type":"thinking","thinking":"private","signature":"signed"},{"type":"tool_use","id":"load","name":"load_capabilities","input":$args}]"""
+        val geminiCall = """[{"functionCall":{"id":"load","name":"load_capabilities","args":$args},"thoughtSignature":"signed"}]"""
+        val scripts = listOf(
+            NativeScript(
+                protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
+                replies = listOf(HttpReply(claude(content = claudeCall, reason = "tool_use")), HttpReply(claudeText("OK"))),
+            ),
+            NativeScript(
+                protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
+                replies = listOf(HttpReply(gemini(geminiCall)), HttpReply(geminiText("OK"))),
+            ),
+        )
+        val sources = testCapabilities(LocalArticleSearchRepository(RecordingCatalog()), emptyFeedSource())
+        for (script in scripts) {
+            val runtime = KoogAssistantRuntime(
+                capabilities = { request ->
+                    val feeds = sources(request).single { it.id == "feeds" }
+                    listOf(object : KoogCapability by feeds {
+                        override val guide = CapabilityGuide(summary = "Search shows.", details = "More help.")
+                    })
+                },
+                httpClient = script::client,
+            )
+            val events = runtime.run(request = AssistantTurnRequest("Find shows"), connection = script.connection).toList()
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            assertFalse("search_feeds" in script.requests.first().toString())
+            val expanded = script.requests[1]
+            assertTrue("search_feeds" in expanded.getValue("tools").toString())
+            if (script.protocol == AssistantProtocol.ANTHROPIC_MESSAGES) {
+                val messages = expanded.getValue("messages") as JsonArray
+                assertEquals(nanoJson.parseToJsonElement(claudeCall), messages[messages.lastIndex - 1].jsonObject["content"])
+            } else {
+                val contents = expanded.getValue("contents") as JsonArray
+                assertEquals(nanoJson.parseToJsonElement(geminiCall), contents[contents.lastIndex - 1].jsonObject["parts"])
+            }
+        }
+    }
+
+    @Test
     fun geminiReturnsAnExplanationInOneRequestAndKeepsThoughtsPrivate() = nativeTest {
         val answer = """{"kind":"UNSUPPORTED","text":"I can help you find podcasts.","outputs":{}}"""
         val parts = """[{"text":"private","thought":true},{"text":${nanoJson.encodeToString(answer)}}]"""

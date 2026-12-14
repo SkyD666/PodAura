@@ -33,6 +33,169 @@ import kotlin.test.assertTrue
 /** A third capability with scalar output proves the host is not tied to either search domain. */
 class CapabilityExtensionTest {
     @Test
+    fun firstTruncatedResponseKeepsTheQuestionAndReceiptThroughDisclosure() = runTest {
+        withContext(Dispatchers.Default) {
+            val truncated = chatCompletion("unfinished").body
+                .replace("\"finish_reason\":\"stop\"", "\"finish_reason\":\"length\"")
+            val script = HttpScript(
+                HttpReply(truncated),
+                chatToolCalls("load_capabilities", "load" to """{"ids":["volume"]}"""),
+                chatCompletion("Done"),
+            )
+            val capability = object : KoogCapability by VolumeProposalCapability() {
+                override val guide = CapabilityGuide(summary = "Propose volume.", details = "More help.")
+            }
+            val runtime = KoogAssistantRuntime(capabilities = { listOf(capability) }, httpClient = script::client)
+            val events = runtime.continueFromReceipt(
+                request = AssistantTurnRequest("Original volume question"),
+                receipt = buildJsonObject { put("savedReceiptId", "receipt-40") },
+                compactReceipt = null,
+                connection = testConnection(),
+            ).toList()
+            assertEquals("Done", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().single().text)
+            assertEquals(3, script.requests.size)
+            for (request in script.requests) {
+                val messages = request.getValue("messages").jsonArray
+                assertEquals("system", messages.first().jsonObject.getValue("role").jsonPrimitive.content)
+                assertTrue("Original volume question" in messages.toString())
+                assertTrue("receipt-40" in messages.toString())
+            }
+            assertTrue("Propose volume." in script.requests[1].toString())
+            assertTrue("prepare_volume" in script.requests[2].getValue("tools").toString())
+        }
+    }
+
+    @Test
+    fun largeReceiptsCanFinishWithoutToolsOnResumeAndAfterAnEmptyReply() = runTest {
+        withContext(Dispatchers.Default) {
+            val receipt = buildJsonObject { put("verifiedVolumeReceipt", "v".repeat(47_000)) }
+            for (resume in listOf(true, false)) {
+                val proposal = VolumeProposalCapability()
+                val capability = object : KoogCapability by proposal {
+                    override val instructions = "Guide for tool calls. ".repeat(600)
+                    override fun toolSnapshot(textLimit: Int, lookupTitleLimit: Int): JsonObject {
+                        val snapshot = proposal.snapshot(textLimit)
+                        return if (snapshot.isEmpty()) snapshot else receipt
+                    }
+                }
+                val script = if (resume) {
+                    HttpScript(chatCompletion("Done"))
+                } else {
+                    HttpScript(
+                        chatToolCalls("prepare_volume", "p" to """{"level":40}"""),
+                        chatCompletion(""),
+                        chatCompletion("Done"),
+                    )
+                }
+                val runtime = KoogAssistantRuntime(capabilities = { listOf(capability) }, httpClient = script::client)
+                val request = AssistantTurnRequest("Volume 40")
+                val events = if (resume) {
+                    runtime.continueFromReceipt(
+                        request = request,
+                        receipt = receipt,
+                        compactReceipt = null,
+                        connection = testConnection(),
+                    )
+                } else {
+                    runtime.run(request = request, connection = testConnection())
+                }
+                val reply = events.toList().filterIsInstance<AssistantRunEvent.ReplyDelta>().single()
+                assertEquals("Done", reply.text)
+                assertEquals(if (resume) 1 else 3, script.requests.size)
+                val final = script.requests.last()
+                assertTrue(final["tools"]?.jsonArray.isNullOrEmpty())
+                assertTrue("verifiedVolumeReceipt" in final.toString())
+            }
+        }
+    }
+
+    @Test
+    fun disclosureIsSelectiveCumulativeAndLocalToOneTurn() = runTest {
+        withContext(Dispatchers.Default) {
+            val script = HttpScript(
+                chatToolCalls("load_capabilities", "unknown" to """{"ids":["volume","missing"]}"""),
+                chatCompletion(""),
+                chatToolCalls("load_capabilities", "basic" to """{"ids":["volume","volume"]}"""),
+                chatToolCalls("load_capabilities", "advanced" to """{"ids":["volume"],"details":true}"""),
+                chatToolCalls("prepare_volume", "proposal" to """{"level":40}"""),
+                chatCompletion(""),
+                chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"volume":{"level":40}}}"""),
+                chatCompletion("Hello"),
+            )
+            var preparations = 0
+            val runtime = KoogAssistantRuntime(
+                capabilities = {
+                    val capability = object : KoogCapability by VolumeProposalCapability() {
+                        override val guide = CapabilityGuide(
+                            summary = "Propose a volume change.",
+                            details = "Detailed volume guide.",
+                        )
+
+                        override suspend fun prepare() {
+                            preparations++
+                        }
+                    }
+                    listOf(capability)
+                },
+                httpClient = script::client,
+            )
+            val proposal = runtime.run(
+                request = AssistantTurnRequest("Volume 40"),
+                connection = testConnection(),
+            ).toList()
+            assertEquals(AssistantRunEvent.Completed, proposal.last())
+            val content = proposal.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as VolumeProposal
+            assertEquals(40, content.action.level)
+            val second = runtime.run(request = AssistantTurnRequest("Hello"), connection = testConnection()).toList()
+            assertEquals(AssistantRunEvent.Completed, second.last())
+            assertEquals(1, preparations)
+            val requests = script.requests
+            assertEquals(8, requests.size)
+            for (index in listOf(0, 1, 2, 7)) {
+                assertTrue("Propose a volume change." in requests[index].toString())
+                assertFalse("prepare_volume" in requests[index].toString())
+            }
+            assertTrue("installed capability ids" in requests[1].toString())
+            val basic = requests[3]
+            assertTrue("prepare_volume" in basic.getValue("tools").toString())
+            val system = basic.getValue("messages").jsonArray.first().jsonObject.getValue("content").jsonPrimitive.content
+            assertTrue("App card reply schema" in system && "\"level\"" in system)
+            assertFalse("Detailed volume guide." in system)
+            assertTrue("Detailed volume guide." in requests[4].toString())
+            assertTrue("Detailed volume guide." in requests[6].toString())
+            assertTrue("preparedLevel" in requests[6].toString())
+        }
+    }
+
+    @Test
+    fun responsesRetainsTheLoaderExchangeAndAllowsUsingAKnownToolDirectly() = runTest {
+        withContext(Dispatchers.Default) {
+            for (load in listOf(true, false)) {
+                val call = if (load) {
+                    responsesCall(id = "load", arguments = """{"ids":["volume"]}""", name = "load_capabilities")
+                } else {
+                    responsesCall(id = "proposal", arguments = """{"level":40}""", name = "prepare_volume")
+                }
+                val script = HttpScript(
+                    responsesReply(responsesReasoning(), call),
+                    responsesReply(responsesMessage("OK")),
+                )
+                val capability = object : KoogCapability by VolumeProposalCapability() {
+                    override val guide = CapabilityGuide(summary = "Propose volume.", details = "More help.")
+                }
+                val runtime = KoogAssistantRuntime(capabilities = { listOf(capability) }, httpClient = script::client)
+                val events = runtime.run(request = AssistantTurnRequest("Volume 40"), connection = astra()).toList()
+                assertEquals(AssistantRunEvent.Completed, events.last())
+                assertFalse("prepare_volume" in script.requests.first().getValue("tools").toString())
+                val expanded = script.requests[1]
+                assertTrue("prepare_volume" in expanded.getValue("tools").toString())
+                val input = expanded.getValue("input").jsonArray
+                assertTrue(responsesReasoning() in input && call in input)
+            }
+        }
+    }
+
+    @Test
     fun anActionWithoutAnIdRunsAndCanBeDescribedAfterATruncatedReply() = runTest {
         withContext(Dispatchers.Default) {
             var writes = 0

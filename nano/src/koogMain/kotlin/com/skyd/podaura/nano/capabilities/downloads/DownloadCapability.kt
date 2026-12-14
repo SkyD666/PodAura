@@ -35,6 +35,7 @@ import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.runtime.AppActionTool
+import com.skyd.podaura.nano.runtime.CapabilityGuide
 import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
@@ -66,13 +67,27 @@ internal class DownloadCapability(
     }
     private val submitted = evidence.resumed.toMutableList()
 
+    override val guide = CapabilityGuide(
+        summary = "Download episodes, subscriptions or file links and resolve pending choices.",
+        details = """
+            Group candidate article IDs in articleAlternatives. For feeds use feedId with latest, allEpisodes or local dates [publishedFrom, publishedBefore) in YYYY-MM-DD.
+            Use attachmentFormat (extension, MIME type or category), allAttachments or attachmentIds (listed IDs or exact URLs with articleIds).
+            Exclusions take EPISODE (title), FORMAT or FILENAME with optional episodeTitle.
+            A feed with scopeClarificationId keeps the original range and exclusions.
+        """.trimIndent(),
+        initiallyLoaded = submitted.isNotEmpty(),
+    )
+
     override val tools = buildList<Tool<*, *>> {
         add(attachmentTool)
         add(object : Tool<DownloadSelection, String>(
             argsType = typeToken<DownloadSelection>(),
             resultType = typeToken<String>(),
             name = "submit_download",
-            description = "Submit a download selection and return its queue receipt or choices.",
+            description = """
+                Queue downloads by articleIds, one-based recommendationPositions, feeds or directLinks (HTTP(S) files as {"url":"…"}).
+                Resolve choices with choiceId and optionIds or allOptions. For feed ranges, exclusions, attachments or alternatives, load downloads with details=true.
+            """.trimIndent(),
         ), AppActionTool {
             override suspend fun execute(args: DownloadSelection): String {
                 val plan = try {
@@ -101,16 +116,12 @@ internal class DownloadCapability(
         put("additionalProperties", false)
     }
 
-    override val instructions = """
-        submit_download accepts requested downloads and choices. Its receipt includes queue results, issues, and available options.
-        articleIds and one-based recommendationPositions identify episodes. articleAlternatives offers multiple candidates. A feedId plus latest, a date range, or allEpisodes selects a subscription's episodes. publishedFrom is inclusive and publishedBefore exclusive (local ISO dates).
-        attachmentFormat selects an extension, MIME type or media category. allAttachments includes every file. Specific attachmentIds accept a listed ID or an exact attachment URL for its articleId. list_download_attachments provides file IDs, sizes, names and pagination when needed.
-        directLinks accepts HTTP(S) file URLs as {"url":"…"}. Exclusions use EPISODE (title), FORMAT or FILENAME and optional episodeTitle.
-        read_download_history provides user messages and pending options by turnId, or outstanding turns by offset. A choiceId and optionIds (or allOptions) select saved alternatives. scopeClarificationId and a feed selection retain the original range and exclusions.
-    """.trimIndent()
+    override val instructions = "Use submit_download for new requests and follow-up choices."
 
-    override val selectionInstructions =
-        """Use {"downloads":{}} for saved receipts from submit_download."""
+    override val selectionInstructions = """
+        Distinguish queued files, existing downloads, issues and pending choices. Show only saved receipts.
+        {"kind":"RESULTS","text":"","outputs":{"$id":{}}}
+    """.trimIndent()
 
     private var contextArticles = emptyMap<String, String>()
     private var contextFeeds = emptyList<DownloadFeedReference>()

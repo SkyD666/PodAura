@@ -33,9 +33,11 @@ internal class FeedSearchCapability private constructor(source: LocalFeedSearchR
     override val tools = listOf(tool)
     override val selectionSchema = JsonStructure.create<FeedSelection>().schema.schema
     override val instructions =
-        """search_feeds returns saved subscriptions with their titles and descriptions. These describe the show as a whole."""
-    override val selectionInstructions =
-        """An optional subscription card takes {"feeds":[{"feedId":"…"}]} using current search results. Each item may include a reason of up to ${FeedSearchLimits.REASON_CHARS} characters."""
+        "For broad requests, consider search_feeds for matching subscriptions alongside episodes."
+    override val selectionInstructions = """
+        Use this turn's feed search results. A single episode doesn't establish a show's focus. Optional reason per item (up to ${FeedSearchLimits.REASON_CHARS} characters).
+        {"kind":"RESULTS","text":"","outputs":{"$id":{"feeds":[{"feedId":"<feedId>"}]}}}
+    """.trimIndent()
 
     override fun admit(call: MessagePart.Tool.Call) = tool.admit(call)
 

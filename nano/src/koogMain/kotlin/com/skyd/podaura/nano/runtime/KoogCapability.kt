@@ -18,6 +18,9 @@ import kotlin.coroutines.CoroutineContext
  */
 internal interface KoogCapability {
     val id: String
+
+    /** A guide opts into on-demand disclosure. Other capabilities are available immediately. */
+    val guide: CapabilityGuide? get() = null
     val tools: List<Tool<*, *>>
     val instructions: String
     val selectionInstructions: String

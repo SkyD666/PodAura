@@ -72,7 +72,8 @@ internal data class PlaylistPlan(
 internal data class PlaylistChoice(val turn: Long, val token: String, val option: PlaylistDecision)
 
 internal enum class PlaylistQueryError : AssistantFailure {
-    READ_FAILED, SNAPSHOT_UNAVAILABLE, TARGET_CHANGED, ROW_NOT_IN_REFERENCE, SOURCE_PLAYLIST_NOT_FOUND, URL_NOT_IN_SOURCE, CONFLICTING_CALL_ID, INVALID_EDIT
+    READ_FAILED, SNAPSHOT_UNAVAILABLE, TARGET_CHANGED, ROW_NOT_IN_REFERENCE, SOURCE_PLAYLIST_NOT_FOUND,
+    URL_NOT_IN_SOURCE, CONFLICTING_CALL_ID, INVALID_EDIT, INVALID_NEW_NAME, RECOMMENDATION_POSITION_UNAVAILABLE
 }
 
 data class ViewPlaylist(val id: String?, val queue: QueueIdentity? = null) : AssistantAction
