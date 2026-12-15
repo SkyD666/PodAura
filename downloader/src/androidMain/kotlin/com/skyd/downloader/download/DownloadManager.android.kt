@@ -39,7 +39,7 @@ internal actual class DownloadManager actual constructor() : KoinComponent {
         }
     }
 
-    private fun enqueue(entity: DownloadEntity, policy: ExistingWorkPolicy) {
+    private suspend fun enqueue(entity: DownloadEntity, policy: ExistingWorkPolicy) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(
                 if (entity.requireUnmetered) NetworkType.UNMETERED else NetworkType.CONNECTED
@@ -57,7 +57,10 @@ internal actual class DownloadManager actual constructor() : KoinComponent {
             )
             .addTag(DOWNLOAD_WORK_TAG)
             .build()
-        workManager.enqueueUniqueWork(workName(entity.id), policy, request)
+        val operation = workManager.enqueueUniqueWork(workName(entity.id), policy, request)
+        if (entity.automatic) {
+            withContext(Dispatchers.IO) { operation.result.get() }
+        }
     }
 
     private fun workName(id: String): String = "download:$id"

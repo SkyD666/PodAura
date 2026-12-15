@@ -17,6 +17,25 @@ class DesktopNotificationPackagingTest {
     private val uap3 = "$uap/3"
 
     @Test
+    fun syncUsesOnePackagedComServerAndKeepsProtocolAndMediaHandlers() = withManifest {
+        repeat(2) { _ ->
+            addWindowsMediaFileAssociations(it)
+            addWindowsNotificationProtocol(it)
+            addWindowsSyncServer(it)
+        }
+        val document = parse(it)
+        val namespace = "http://schemas.microsoft.com/appx/manifest/com/windows10"
+        val server = document.elements(namespace, "ExeServer").single()
+        assertEquals("bin\\PodAura.exe", server.getAttribute("Executable"))
+        assertEquals("--podaura-sync-server", server.getAttribute("Arguments"))
+        val sync = document.elements(namespace, "Class").single()
+        assertEquals("8019C301-54B4-4206-A35B-12AF12578977", sync.getAttribute("Id"))
+        assertEquals(1, document.elements(uap3, "Protocol").size)
+        assertEquals(1, document.elements(uap3, "FileTypeAssociation").size)
+        assertEquals(1, ignoredNamespaces(document).count { it == "com" })
+    }
+
+    @Test
     fun protocolPassesTheQuotedUriToTheExistingFullTrustExecutableIdempotently() = withManifest {
         addWindowsNotificationProtocol(it)
         val first = it.readText()

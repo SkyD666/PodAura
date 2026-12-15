@@ -37,15 +37,20 @@ import com.skyd.podaura.model.preference.rss.RssSyncBatteryNotLowConstraintPrefe
 import com.skyd.podaura.model.preference.rss.RssSyncChargingConstraintPreference
 import com.skyd.podaura.model.preference.rss.RssSyncFrequencyPreference
 import com.skyd.podaura.model.preference.rss.RssSyncWifiConstraintPreference
+import com.skyd.podaura.model.worker.rsssync.desktop.supportsDesktopSync
 import com.skyd.podaura.ui.screen.settings.rssconfig.updatenotification.UpdateNotificationRoute
 import com.skyd.settings.BaseSettingsItem
 import com.skyd.settings.SettingsLazyColumn
 import com.skyd.settings.SwitchSettingsItem
+import com.skyd.settings.TipSettingsItem
 import com.skyd.settings.suspendString
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import podaura.shared.generated.resources.Res
+import podaura.shared.generated.resources.desktop_sync_after_quit
+import podaura.shared.generated.resources.desktop_sync_external_power
+import podaura.shared.generated.resources.desktop_sync_unmetered
 import podaura.shared.generated.resources.rss_config_screen_name
 import podaura.shared.generated.resources.rss_config_screen_notification_category
 import podaura.shared.generated.resources.rss_config_screen_parse_category
@@ -112,7 +117,10 @@ fun RssConfigScreen(
                 item {
                     SwitchSettingsItem(
                         imageVector = Icons.Outlined.Wifi,
-                        text = stringResource(Res.string.rss_config_screen_sync_wifi_constraint),
+                        text = stringResource(
+                            if (supportsDesktopSync) Res.string.desktop_sync_unmetered
+                            else Res.string.rss_config_screen_sync_wifi_constraint
+                        ),
                         checked = RssSyncWifiConstraintPreference.current,
                         onCheckedChange = { RssSyncWifiConstraintPreference.put(scope, it) }
                     )
@@ -120,7 +128,10 @@ fun RssConfigScreen(
                 item {
                     SwitchSettingsItem(
                         imageVector = Icons.Outlined.Bolt,
-                        text = stringResource(Res.string.rss_config_screen_sync_charging_constraint),
+                        text = stringResource(
+                            if (supportsDesktopSync) Res.string.desktop_sync_external_power
+                            else Res.string.rss_config_screen_sync_charging_constraint
+                        ),
                         checked = RssSyncChargingConstraintPreference.current,
                         onCheckedChange = { RssSyncChargingConstraintPreference.put(scope, it) }
                     )
@@ -137,6 +148,11 @@ fun RssConfigScreen(
                             )
                         }
                     )
+                }
+                if (supportsDesktopSync) {
+                    otherItem {
+                        TipSettingsItem(text = stringResource(Res.string.desktop_sync_after_quit))
+                    }
                 }
             }
             group(text = { getString(Res.string.rss_config_screen_notification_category) }) {

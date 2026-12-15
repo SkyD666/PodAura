@@ -130,6 +130,9 @@
     <string name="frequency_manual">手动</string>
     <string name="rss_config_screen_sync_frequency">同步频率</string>
     <string name="share">分享</string>
+    <string name="desktop_sync_unmetered">仅在非计费网络时</string>
+    <string name="desktop_sync_external_power">仅在接通电源时</string>
+    <string name="desktop_sync_after_quit">开启定时同步后，即使退出 PodAura，系统也可安排后台同步。</string>
     <string name="rss_config_screen_sync_wifi_constraint">仅在 Wi-Fi 连接时</string>
     <string name="rss_config_screen_sync_charging_constraint">仅在充电时</string>
     <string name="rss_config_screen_sync_battery_not_low_constraint">仅在电量充足时</string>

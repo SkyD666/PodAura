@@ -3,8 +3,9 @@ package com.skyd.podaura.model.repository.article
 import androidx.paging.PagingConfig
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.downloader.DownloadEnqueueResult
 import com.skyd.downloader.download.DownloadConstraints
-import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
+import com.skyd.podaura.model.bean.article.NewArticle
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.feed.FeedWithArticleBean
 import com.skyd.podaura.model.db.AppDatabase
@@ -105,7 +106,9 @@ class RefreshArticleCancellationTest {
                 }
             }
             val feedDao = object : FeedDao by database.feedDao() {
-                override suspend fun updateFeedWithArticleIfExists(feedWithArticleBean: FeedWithArticleBean): Boolean {
+                override suspend fun updateFeedWithArticleIfExists(
+                    feedWithArticleBean: FeedWithArticleBean,
+                ): List<NewArticle> {
                     if (feedWithArticleBean.feed.url == savingUrl.get()) {
                         saving.complete(Unit)
                         finishSaving.await()
@@ -115,12 +118,7 @@ class RefreshArticleCancellationTest {
                     return result
                 }
             }
-            // Empty feeds need no article writes or notification delivery in this test.
-            val articleDao = object : ArticleDao by database.articleDao() {
-                override suspend fun insertListIfNotExist(articleWithEnclosureList: List<ArticleWithEnclosureBean>) {
-                    assertTrue(articleWithEnclosureList.isEmpty())
-                }
-            }
+            val articleDao = database.articleDao()
             startKoin {
                 modules(module {
                     single<ArticleDao> { articleDao }
@@ -135,7 +133,7 @@ class RefreshArticleCancellationTest {
                 override suspend fun download(
                     url: String, path: String, fileName: String?,
                     articleDownloadSource: ArticleDownloadSource?, constraints: DownloadConstraints,
-                ): String = error("Unexpected download")
+                ): DownloadEnqueueResult = error("Unexpected download")
             }
             val repository = ArticleRepository(
                 feedDao, articleDao, RssHelper { install(requests) }, PagingConfig(20),

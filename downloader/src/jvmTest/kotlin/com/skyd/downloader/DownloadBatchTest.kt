@@ -9,6 +9,7 @@ import androidx.sqlite.execSQL
 import com.skyd.downloader.db.DownloadDatabase
 import com.skyd.downloader.db.DownloadEntity
 import com.skyd.downloader.db.instance
+import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.downloader.download.DownloadExecutor
 import com.skyd.downloader.download.DownloadFailure
 import com.skyd.downloader.download.DownloadManager
@@ -155,6 +156,146 @@ class DownloadBatchTest {
     }
 
     @Test
+    fun automaticWorkRestoresOnlyEligibleTransfersAndKeepsOriginalConstraints() = runTest {
+        withDatabase { database, directory ->
+            val dao = database.downloadDao()
+            val calls = AtomicInteger()
+            val firstRequest = CompletableDeferred<Unit>()
+            val client = HttpClient(MockEngine {
+                if (calls.incrementAndGet() == 1) {
+                    firstRequest.complete(Unit)
+                    awaitCancellation()
+                }
+                respond(content = "audio", headers = headersOf(HttpHeaders.ContentType, "audio/mpeg"))
+            })
+            startKoin {
+                modules(module {
+                    single { dao }
+                    single { DownloadExecutor(downloadDao = dao, transferEngine = DownloadTransferEngine(client)) }
+                })
+            }
+            try {
+                val downloader = Downloader(database = database, downloadManager = DownloadManager())
+                val rule = DownloadConstraints(requireUnmetered = true, requiresCharging = true)
+                suspend fun enqueue(n: Int, constraints: DownloadConstraints = rule) =
+                    downloader.enqueueAutomatic(
+                        url = item(directory, n).url,
+                        path = directory.absolutePath,
+                        metadata = "episode-$n",
+                        constraints = constraints,
+                    )
+
+                suspend fun awaitSuccess(id: String) = withContext(Dispatchers.Default) {
+                    withTimeout(10_000) {
+                        downloader.observeDownloads().first { tasks ->
+                            tasks.any {
+                                it.id == id && it.status == Status.Success.name && it.publicationDigest == null
+                            }
+                        }
+                    }
+                }
+
+                val kept = File(directory, "episode-1.mp3").apply { writeText("mine") }
+                val id = enqueue(1)
+                assertEquals(id, enqueue(1, DownloadConstraints()))
+                val original = requireNotNull(dao.find(id))
+                assertTrue(original.automatic)
+                assertNotEquals(kept.name, original.fileName)
+                dao.update(original.copy(status = Status.Downloading.name))
+                val manual = original.copy(
+                    id = "manual",
+                    automatic = false,
+                    status = Status.Downloading.name,
+                    url = item(directory, 4).url,
+                    fileName = "manual.mp3",
+                )
+                dao.insert(manual)
+                val manualPause = manual.copy(
+                    id = "manual-pause",
+                    url = item(directory, 5).url,
+                    fileName = "paused.mp3",
+                    status = Status.Paused.name,
+                )
+                dao.insert(manualPause)
+                assertEquals(manualPause.id, enqueue(5))
+                assertEquals(manualPause, dao.find(manualPause.id))
+                val paused = enqueue(2)
+                downloader.pause(paused)
+                val cancelled = enqueue(3)
+                downloader.cancel(cancelled)
+                downloader.recoverAutomatic()
+                assertEquals(Status.Queued.name, dao.find(id)?.status)
+                assertTrue(downloader.hasActiveAutomatic().first())
+                assertFalse(downloader.processAutomatic {
+                    assertEquals(rule, it)
+                    false
+                })
+                assertEquals(0, calls.get())
+                assertTrue(downloader.processAutomatic { it == rule })
+                withContext(Dispatchers.Default) { withTimeout(10_000) { firstRequest.await() } }
+                val started = requireNotNull(dao.find(id))
+                assertEquals(Status.Started.name, started.status)
+                assertEquals(
+                    DownloadEnqueueResult(id = id, queued = false),
+                    downloader.enqueueManual(url = started.url, path = started.path),
+                )
+                assertEquals(started, dao.find(id))
+                assertFalse(downloader.processAutomatic { false })
+                assertEquals(Status.Queued.name, dao.find(id)?.status)
+                assertTrue(downloader.processAutomatic { it == rule })
+                awaitSuccess(id)
+                assertEquals(2, calls.get())
+                assertEquals("audio", File(directory, requireNotNull(dao.find(id)).fileName).readText())
+                assertEquals("mine", kept.readText())
+                assertFalse(downloader.hasActiveAutomatic().first())
+                assertEquals(manual, dao.find(manual.id))
+                assertEquals(Status.Paused.name, dao.find(paused)?.status)
+                assertEquals(Status.Cancelled.name, dao.find(cancelled)?.status)
+
+                val waiting = enqueue(6)
+                assertFalse(downloader.processAutomatic { false })
+                assertEquals(Status.Queued.name, dao.find(waiting)?.status)
+                for (taskId in listOf(waiting, paused)) {
+                    val task = requireNotNull(dao.find(taskId))
+                    assertEquals(
+                        DownloadEnqueueResult(id = taskId, queued = true),
+                        downloader.enqueueManual(url = task.url, path = task.path),
+                    )
+                    val takenOver = requireNotNull(dao.find(taskId))
+                    assertNotEquals(task.attemptId, takenOver.attemptId)
+                    assertFalse(takenOver.automatic)
+                    assertFalse(takenOver.requiresCharging)
+                    assertFalse(takenOver.requireUnmetered)
+                    assertTrue(takenOver.requireFileResponse)
+                    assertTrue(takenOver.exclusiveTarget)
+                    awaitSuccess(taskId)
+                }
+                assertEquals(4, calls.get())
+
+                val pending = requireNotNull(dao.find(enqueue(7)))
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    currentCoroutineContext().cancel()
+                    downloader.download(url = pending.url, path = pending.path)
+                }.join()
+                assertEquals(pending, dao.find(pending.id))
+
+                // Close the UI while the accepted takeover is waiting on the database writer.
+                database.useWriterConnection {
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        downloader.download(url = pending.url, path = pending.path)
+                    }.also { it.cancel() }
+                }.join()
+                awaitSuccess(pending.id)
+                assertFalse(requireNotNull(dao.find(pending.id)).automatic)
+                assertEquals(5, calls.get())
+            } finally {
+                stopKoin()
+                client.close()
+            }
+        }
+    }
+
+    @Test
     fun manuallyAddingAFailedGuardedUrlUsesOrdinaryResponseHandling() = runTest {
         withDatabase { database, directory ->
             val html = "<html>an intentionally saved page</html>"
@@ -193,6 +334,45 @@ class DownloadBatchTest {
                 stopKoin()
                 client.close()
             }
+        }
+    }
+
+    @Test
+    fun migrationPreservesV4BatchStaging() = runTest {
+        val directory = Files.createTempDirectory("download-policy-test").toFile()
+        val file = File(directory, "downloads.db")
+        try {
+            withOpenDatabase(file) { database ->
+                database.downloadDao().insertAll(
+                    listOf(
+                        DownloadEntity(id = "manual"),
+                        DownloadEntity(id = "batch", batchId = "batch"),
+                        DownloadEntity(
+                            id = "response-only",
+                            path = directory.absolutePath,
+                            fileName = "audio.mp3",
+                            requireFileResponse = true,
+                        ),
+                    )
+                )
+            }
+            BundledSQLiteDriver().open(file.absolutePath).use { connection ->
+                connection.execSQL("ALTER TABLE Download DROP COLUMN automatic")
+                connection.execSQL("ALTER TABLE Download DROP COLUMN exclusiveTarget")
+                connection.execSQL("PRAGMA user_version = 4")
+            }
+            withOpenDatabase(file) { database ->
+                val dao = database.downloadDao()
+                val tasks = dao.getAllEntity()
+                assertTrue(tasks.none { it.automatic })
+                assertEquals("batch", tasks.single { it.exclusiveTarget }.id)
+                val task = tasks.single { it.id == "response-only" }
+                assertTrue(task.requireFileResponse)
+                val files = downloadTaskFiles(entity = task, dao = dao)
+                assertEquals("audio.mp3.part", File(files.partial(task.fileName).path).name)
+            }
+        } finally {
+            directory.deleteRecursively()
         }
     }
 
@@ -238,6 +418,8 @@ class DownloadBatchTest {
                 connection.execSQL("ALTER TABLE Download DROP COLUMN batchId")
                 connection.execSQL("ALTER TABLE Download DROP COLUMN requireFileResponse")
                 connection.execSQL("ALTER TABLE Download DROP COLUMN publicationDigest")
+                connection.execSQL("ALTER TABLE Download DROP COLUMN automatic")
+                connection.execSQL("ALTER TABLE Download DROP COLUMN exclusiveTarget")
                 connection.execSQL("PRAGMA user_version = 3")
             }
             val kept = File(directory, "kept.m4a").apply { writeText("original retained audio") }

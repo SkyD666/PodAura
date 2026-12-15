@@ -28,20 +28,16 @@ abstract class DownloadStarter {
         articleDownloadSource: ArticleDownloadSource? = null,
         automatic: Boolean = false,
         constraints: DownloadConstraints = DownloadConstraints(),
-    ) {
-        withContext(Dispatchers.IO) {
-            val saveDir = downloadDirectory(url, articleDownloadSource)
-            if (url.startsWith("magnet:")) {
-                // todo open link
-            } else {
-                get<IDownloadManager>().download(
-                    url = url,
-                    path = saveDir,
-                    articleDownloadSource = articleDownloadSource,
-                    constraints = constraints,
-                )
-            }
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (url.startsWith("magnet:")) {
+            return@withContext false
         }
+        get<IDownloadManager>().download(
+            url = url,
+            path = downloadDirectory(url, articleDownloadSource),
+            articleDownloadSource = articleDownloadSource,
+            constraints = constraints,
+        ).queued
     }
 
     open fun openNotificationSettings() = Unit

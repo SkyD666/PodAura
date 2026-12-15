@@ -1,7 +1,7 @@
 package com.skyd.podaura.ui.notification
 
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
-import com.skyd.podaura.model.bean.article.ArticleBean
+import com.skyd.podaura.model.repository.download.AutoDownloadStarter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -25,9 +25,7 @@ class MacosArticleNotificationTest {
             PlatformArticleNotification.initialize()
             PlatformArticleNotification.requestPermission(showSettingsIfDenied = false)
             PlatformArticleNotification.sendNotification(listOf(id to rule))
-            PlatformAutoDownload.autoDownload(
-                mapOf("https://example.com/feed" to listOf(ArticleBean(id, "https://example.com/feed"))),
-            )
+            AutoDownloadStarter.start(emptyList())
         } finally {
             Dispatchers.resetMain()
         }

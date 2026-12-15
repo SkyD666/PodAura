@@ -2,7 +2,6 @@ package com.skyd.podaura.ui.notification
 
 import co.touchlab.kermit.Logger
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
-import com.skyd.podaura.model.bean.article.ArticleBean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -88,10 +87,4 @@ actual object PlatformArticleNotification {
         suspendCancellableCoroutine { continuation ->
             center.getNotificationSettingsWithCompletionHandler { continuation.resume(it!!) }
         }
-}
-
-actual object PlatformAutoDownload {
-    actual suspend fun autoDownload(data: Map<String, List<ArticleBean>>) {
-        Logger.w(tag = "ArticleNotification") { "Automatic article downloads are unavailable on desktop" }
-    }
 }

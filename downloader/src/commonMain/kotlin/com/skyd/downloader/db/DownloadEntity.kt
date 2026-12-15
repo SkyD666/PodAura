@@ -54,6 +54,11 @@ data class DownloadEntity(
     val requireFileResponse: Boolean = false,
     @ColumnInfo(name = PUBLICATION_DIGEST_COLUMN)
     val publicationDigest: String? = null,
+    @ColumnInfo(name = AUTOMATIC_COLUMN, defaultValue = "0")
+    val automatic: Boolean = false,
+    // Keep the same staging path and no-replacement policy across manual takeovers.
+    @ColumnInfo(name = EXCLUSIVE_TARGET_COLUMN, defaultValue = "0")
+    val exclusiveTarget: Boolean = false,
 ) {
     companion object {
         const val TABLE_NAME = "Download"
@@ -81,6 +86,8 @@ data class DownloadEntity(
         const val COMPLETION_HANDLED_COLUMN = "completionHandled"
         const val BATCH_ID_COLUMN = "batchId"
         const val REQUIRE_FILE_RESPONSE_COLUMN = "requireFileResponse"
+        const val AUTOMATIC_COLUMN = "automatic"
+        const val EXCLUSIVE_TARGET_COLUMN = "exclusiveTarget"
         const val PUBLICATION_DIGEST_COLUMN = "publicationDigest"
     }
 }

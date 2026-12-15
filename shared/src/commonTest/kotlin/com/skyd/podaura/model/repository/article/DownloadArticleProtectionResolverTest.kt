@@ -1,5 +1,6 @@
 package com.skyd.podaura.model.repository.article
 
+import com.skyd.downloader.DownloadEnqueueResult
 import com.skyd.downloader.Status
 import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.podaura.model.bean.article.EnclosureBean
@@ -118,7 +119,7 @@ class DownloadArticleProtectionResolverTest {
             fileName: String?,
             articleDownloadSource: ArticleDownloadSource?,
             constraints: DownloadConstraints,
-        ): String = "0"
+        ): DownloadEnqueueResult = error("Unexpected download")
 
         override suspend fun getAllDownloadTasks(): List<DownloadInfoBean> {
             readCount++

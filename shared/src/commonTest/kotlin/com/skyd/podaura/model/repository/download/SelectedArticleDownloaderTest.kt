@@ -25,7 +25,7 @@ class SelectedArticleDownloaderTest {
         directory = { _, _ -> "/downloads" },
         enqueue = {
             check(it.source.articleId !in failures)
-            enqueued += it
+            enqueued.add(it)
         },
     )
 
@@ -55,6 +55,55 @@ class SelectedArticleDownloaderTest {
             setOf("Init", "Failed", "Paused", "Cancelled", "missing"),
             enqueued.map { it.source.articleId }.toSet(),
         )
+    }
+
+    @Test
+    fun takesOverOnlyAutomaticTasksStillQueuedAtConfirmation() = runTest {
+        val waiting = task("waiting", Status.Queued).copy(automatic = true)
+        val starting = task("starting", Status.Queued).copy(automatic = true)
+        val interrupted = task("interrupted", Status.Downloading).copy(automatic = true)
+        val manual = task("manual", Status.Queued)
+        tasks = listOf(waiting, starting, interrupted, manual)
+        val downloader = downloader()
+        val plan = downloader.prepare(
+            selectedIds = tasks.map { it.id }.toSet(),
+            articles = tasks.map { article(it.id, it.id) },
+        )
+        assertEquals(listOf("waiting", "starting"), plan.downloads.map { it.source.articleId })
+
+        tasks = listOf(
+            waiting,
+            starting.copy(status = Status.Started),
+            interrupted.copy(status = Status.Queued),
+            manual,
+        )
+        val result = downloader.execute(plan)
+        assertEquals(listOf("waiting", "interrupted"), enqueued.map { it.source.articleId })
+        assertEquals(2, result.queuedCount)
+        assertEquals(2, result.existingCount)
+    }
+
+    @Test
+    fun automaticTaskStartingAfterTheLastCheckCountsAsExisting() = runTest {
+        val waiting = task("shared", Status.Queued).copy(automatic = true)
+        var attempts = 0
+        val downloader = SelectedArticleDownloader(
+            getTasks = { listOf(waiting) },
+            fileExists = { true },
+            directory = { _, _ -> "/downloads" },
+            enqueue = {
+                attempts++
+                false // The worker started before the downloader could take over.
+            },
+        )
+        val plan = downloader.prepare(
+            selectedIds = setOf("one", "two"),
+            articles = listOf(article("one", "shared"), article("two", "shared")),
+        )
+        val result = downloader.execute(plan) { assertEquals(0, it.successCount) }
+        assertEquals(1, attempts)
+        assertEquals(0, result.queuedCount)
+        assertEquals(2, result.existingCount)
     }
 
     @Test
@@ -111,7 +160,10 @@ class SelectedArticleDownloaderTest {
             getTasks = { emptyList() },
             fileExists = { true },
             directory = { _, _ -> "/downloads" },
-            enqueue = { calls++; throw CancellationException() },
+            enqueue = {
+                calls++
+                throw CancellationException()
+            },
         )
         val plan = downloader.prepare(setOf("a", "b"), listOf(article("a", "a"), article("b", "b")))
         assertFailsWith<CancellationException> { downloader.execute(plan) }

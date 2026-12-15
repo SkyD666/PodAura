@@ -1,0 +1,5 @@
+headers = PodAuraBackground.h
+headerFilter = PodAuraBackground.h
+package = com.skyd.podaura.desktopSync
+staticLibraries = libPodAuraBackground.a
+linkerOpts = -framework IOKit -framework Network -framework ServiceManagement

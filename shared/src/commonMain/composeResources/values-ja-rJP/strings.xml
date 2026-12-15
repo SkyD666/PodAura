@@ -128,6 +128,9 @@
     <string name="frequency_manual">手動</string>
     <string name="rss_config_screen_sync_frequency">同期の間隔</string>
     <string name="share">共有</string>
+    <string name="desktop_sync_unmetered">従量制課金でないネットワークのみ</string>
+    <string name="desktop_sync_external_power">電源接続時のみ</string>
+    <string name="desktop_sync_after_quit">定期同期を有効にすると、PodAura の終了後もシステムがバックグラウンドでフィードを同期できます。</string>
     <string name="rss_config_screen_sync_wifi_constraint">Wi-Fi 接続時のみ</string>
     <string name="rss_config_screen_sync_charging_constraint">充電中のみ</string>
     <string name="rss_config_screen_sync_battery_not_low_constraint">バッテリー低残量ではない場合のみ</string>

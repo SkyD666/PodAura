@@ -1,6 +1,7 @@
 package com.skyd.podaura.ui.notification
 
 import co.touchlab.kermit.Logger
+import com.skyd.podaura.model.bean.article.NewArticle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,10 +25,14 @@ internal class ArticleUpdateDelivery : AbstractCoroutineContextElement(Key) {
 /** Serializes article delivery and lifecycle flushes, including native notification submission. */
 internal class ArticleUpdateBatcher(
     scope: CoroutineScope,
-    private val deliver: suspend (List<String>) -> Unit,
+    private val deliver: suspend (List<NewArticle>) -> Unit,
 ) {
     private sealed interface Event {
-        data class Articles(val ids: List<String>, val delivery: ArticleUpdateDelivery?) : Event
+        data class Articles(
+            val articles: List<NewArticle>,
+            val delivery: ArticleUpdateDelivery?,
+        ) : Event
+
         data class Flush(
             val delivery: ArticleUpdateDelivery?,
             val completed: CompletableDeferred<Boolean>
@@ -40,17 +45,17 @@ internal class ArticleUpdateBatcher(
 
     init {
         scope.launch {
-            val pending = linkedSetOf<String>()
+            val pending = linkedMapOf<String, NewArticle>()
             var immediate = false
             val pendingDeliveries = mutableSetOf<ArticleUpdateDelivery>()
             suspend fun sendPending() {
                 if (pending.isEmpty()) return
-                val ids = pending.toList()
+                val articles = pending.values.toList()
                 pending.clear()
                 val deliveries = pendingDeliveries.toList()
                 pendingDeliveries.clear()
                 try {
-                    deliver(ids)
+                    deliver(articles)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -64,7 +69,7 @@ internal class ArticleUpdateBatcher(
                 }
                 when (event) {
                     is Event.Articles -> {
-                        pending += event.ids
+                        event.articles.associateByTo(pending) { it.articleId }
                         event.delivery?.let { pendingDeliveries += it }
                         if (immediate) sendPending()
                     }
@@ -85,15 +90,14 @@ internal class ArticleUpdateBatcher(
         }
     }
 
-    suspend fun send(ids: List<String>) {
-        if (ids.isNotEmpty()) {
+    suspend fun send(articles: List<NewArticle>) {
+        if (articles.isNotEmpty()) {
             events.trySend(
                 Event.Articles(
-                    ids.toList(),
-                    currentCoroutineContext()[ArticleUpdateDelivery]
+                    articles = articles,
+                    delivery = currentCoroutineContext()[ArticleUpdateDelivery],
                 )
-            )
-                .getOrThrow()
+            ).getOrThrow()
         }
     }
 

@@ -12,6 +12,7 @@ import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.ext.isHttpOrHttps
 import com.skyd.podaura.ext.put
 import com.skyd.podaura.model.bean.article.ArticleDeleteResult
+import com.skyd.podaura.model.bean.article.NewArticle
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.feed.FeedViewBean
 import com.skyd.podaura.model.bean.group.GroupVo
@@ -32,20 +33,20 @@ import com.skyd.podaura.model.repository.BaseRepository
 import com.skyd.podaura.model.repository.article.DownloadArticleProtectionResolver
 import com.skyd.podaura.model.repository.article.IArticleRepository
 import com.skyd.podaura.model.repository.feed.sheet.IFeedSheetRepository
+import com.skyd.podaura.ui.notification.ArticleUpdatedManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 
@@ -58,23 +59,27 @@ class FeedRepository(
     private val feedSheetRepository: IFeedSheetRepository,
     private val downloadArticleProtectionResolver: DownloadArticleProtectionResolver,
     private val articleRepo: IArticleRepository,
+    private val refreshes: FeedRefreshCoordinator = FeedRefreshCoordinator(allFeedUrls = feedDao::getAllFeedUrl),
 ) : BaseRepository(), IFeedRepository, IFeedSheetRepository by feedSheetRepository {
-    private val _refreshing = MutableStateFlow(false)
-    val refreshing = _refreshing.asStateFlow()
+    val refreshing = refreshes.refreshing
 
-    // The repository is shared; only the caller that starts a refresh emits its UI events.
-    suspend fun refreshAll(onStarted: suspend () -> Unit): Boolean {
-        if (!_refreshing.compareAndSet(expect = false, update = true)) return false
-        try {
-            onStarted()
-            articleRepo.refreshArticleList(
-                feedUrls = requestAllFeedList().first().unmutedFeedUrls(),
-                full = false,
-            ).collect()
-            return true
-        } finally {
-            _refreshing.value = false
-        }
+    suspend fun refreshAll(onStarted: suspend () -> Unit): Boolean =
+        refreshUnmuted(onStarted = onStarted, order = { it })
+
+    internal suspend fun refreshAllOrJoin(
+        order: suspend (List<String>) -> List<String> = { it },
+    ) {
+        refreshUnmuted(onStarted = null, order = order)
+    }
+
+    private suspend fun refreshUnmuted(
+        onStarted: (suspend () -> Unit)?,
+        order: suspend (List<String>) -> List<String>,
+    ): Boolean = refreshes.run(
+        feedUrls = feedDao::getAllUnmutedFeedUrl,
+        onStarted = onStarted
+    ) { urls ->
+        articleRepo.refreshArticleList(feedUrls = order(urls), full = false).collect()
     }
 
     fun allGroupCollapsed(): Flow<Boolean> = combine(
@@ -89,7 +94,8 @@ class FeedRepository(
             flowOf(FeedDefaultGroupExpandPreference),
             flowOf(HideEmptyDefaultPreference),
             flowOf(HideMutedFeedPreference),
-        ) { defaultGroupExpand, hideEmptyDefault, hideMutedFeed ->
+            refreshes.joinedRefreshes,
+        ) { defaultGroupExpand, hideEmptyDefault, hideMutedFeed, _ ->
             listOf(defaultGroupExpand, hideEmptyDefault, hideMutedFeed)
         }
     }.flatMapLatest { (defaultGroupExpand, hideEmptyDefault, hideMutedFeed) ->
@@ -198,7 +204,7 @@ class FeedRepository(
         }
         currentCoroutineContext().ensureActive()
         onSaving()
-        feedDao.setFeedWithArticle(feedWithArticleBean)
+        saveFeedAndDispatchUpdates { feedDao.setFeedWithArticle(feedWithArticleBean) }
         emit(feedDao.getFeedView(url))
     }.flowOn(Dispatchers.IO)
 
@@ -230,8 +236,14 @@ class FeedRepository(
     }.flowOn(Dispatchers.IO)
 }
 
-internal fun List<FeedBean>.unmutedFeedUrls(): List<String> =
-    filterNot { it.mute }.map { it.url }
+/** Once a save starts, enqueue its updates after commit even if the caller closes the screen. */
+internal suspend fun saveFeedAndDispatchUpdates(save: suspend () -> List<NewArticle>) {
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) {
+        val inserted = save()
+        ArticleUpdatedManager.send(inserted)
+    }
+}
 
 fun tryDeleteFeedIconFile(path: String?) {
     if (path != null && !path.isHttpOrHttps()) {

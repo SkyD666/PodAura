@@ -24,12 +24,15 @@ internal class ProcessDownloadQueue(
     private val downloadDao: DownloadDao,
     private val executor: DownloadExecutor,
 ) {
-    private data class WorkItem(val id: String, val attemptId: String)
+    private class WorkItem(val id: String, val attemptId: String, val automatic: Boolean)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val channel = Channel<WorkItem>(Channel.UNLIMITED)
     private val mutex = Mutex()
-    private val scheduled = mutableSetOf<WorkItem>()
+
+    // A cancelled item can still be in the channel when conditions recover. Match the
+    // specific submission by identity, even when reusing the same persisted attempt.
+    private val scheduled = mutableMapOf<String, WorkItem>()
     private val activeJobs = mutableMapOf<String, Job>()
 
     init {
@@ -41,18 +44,33 @@ internal class ProcessDownloadQueue(
     }
 
     suspend fun schedule(entity: DownloadEntity) {
-        val item = WorkItem(entity.id, entity.attemptId)
+        val item = WorkItem(
+            id = entity.id,
+            attemptId = entity.attemptId,
+            automatic = entity.automatic
+        )
         mutex.withLock {
-            if (scheduled.add(item)) channel.trySend(item).getOrThrow()
+            if (scheduled[item.id]?.attemptId == item.attemptId) return
+            scheduled[item.id] = item
+            channel.trySend(item).getOrThrow()
         }
     }
 
     suspend fun cancel(id: String) {
-        val job = mutex.withLock {
-            scheduled.removeAll { it.id == id }
-            activeJobs.remove(id)
+        val (item, job) = mutex.withLock {
+            val item = scheduled.remove(id) ?: return
+            item to activeJobs.remove(id)
         }
-        job?.cancelAndJoin()
+        if (job == null) return
+        job.cancelAndJoin()
+        if (item.automatic) {
+            // Cancellation can race with the database committing the Started transition.
+            downloadDao.markInterruptedQueued(
+                id = id,
+                attemptId = item.attemptId,
+                updatedTime = Clock.currentTimeMillis(),
+            )
+        }
     }
 
     suspend fun reconcile() {
@@ -60,8 +78,9 @@ internal class ProcessDownloadQueue(
             ACTIVE_DOWNLOAD_STATUS_NAMES
         )
         for (entity in interrupted) {
-            val item = WorkItem(entity.id, entity.attemptId)
-            if (mutex.withLock { item in scheduled }) continue
+            // The desktop scheduler recovers automatic transfers once it has checked conditions.
+            if (entity.automatic) continue
+            if (mutex.withLock { scheduled[entity.id]?.attemptId == entity.attemptId }) continue
             if (entity.resumeInterruptedAtStartup) {
                 if (entity.status != Status.Queued.name && downloadDao.markInterruptedQueued(
                         id = entity.id,
@@ -84,7 +103,9 @@ internal class ProcessDownloadQueue(
             result = executor.execute(item.id, item.attemptId)
         }
         val accepted = mutex.withLock {
-            if (item !in scheduled) false else {
+            if (scheduled[item.id] !== item) {
+                false
+            } else {
                 activeJobs[item.id] = job
                 true
             }
@@ -95,17 +116,20 @@ internal class ProcessDownloadQueue(
         }
         job.start()
         job.join()
-        mutex.withLock {
+        val retryDelay = mutex.withLock {
+            val retry = result as? DownloadExecutionResult.Retry
             if (activeJobs[item.id] === job) activeJobs.remove(item.id)
-        }
-
-        when (val executionResult = result) {
-            is DownloadExecutionResult.Retry -> scope.launch {
-                delay(executionResult.delayMillis.milliseconds)
-                if (mutex.withLock { item in scheduled }) channel.send(item)
+            if (scheduled[item.id] !== item) return
+            // Automatic retries are governed by persisted nextAttemptAt and current conditions.
+            if (item.automatic || retry == null) {
+                scheduled.remove(item.id)
+                return
             }
-
-            else -> mutex.withLock { scheduled.remove(item) }
+            retry.delayMillis.milliseconds
+        }
+        scope.launch {
+            delay(retryDelay)
+            if (mutex.withLock { scheduled[item.id] === item }) channel.send(item)
         }
     }
 

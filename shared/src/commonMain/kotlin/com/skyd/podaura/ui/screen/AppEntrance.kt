@@ -1,12 +1,22 @@
 package com.skyd.podaura.ui.screen
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -23,6 +33,8 @@ import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.model.preference.AcceptTermsPreference
 import com.skyd.podaura.model.preference.appearance.DarkModePreference
 import com.skyd.podaura.model.preference.dataStore
+import com.skyd.podaura.model.worker.rsssync.desktop.DesktopSyncStatus
+import com.skyd.podaura.model.worker.rsssync.desktop.supportsDesktopSync
 import com.skyd.podaura.ui.component.SettingsProvider
 import com.skyd.podaura.ui.component.calculateWindowSizeClass
 import com.skyd.podaura.ui.component.navigation.ExternalUrlListener
@@ -135,7 +147,25 @@ internal val deepLinkPatterns: List<DeepLinkPattern<out NavKey>> = buildList {
 fun AppEntrance() {
     SettingsProvider {
         if (AcceptTermsPreference.current) {
-            MainContent()
+            if (supportsDesktopSync) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    MainContent()
+                    val snackbar = remember { SnackbarHostState() }
+                    if (LocalWindowInfo.current.isWindowFocused) {
+                        LaunchedEffect(snackbar) {
+                            DesktopSyncStatus.messages.collect { snackbar.showSnackbar(it) }
+                        }
+                    }
+                    SnackbarHost(
+                        hostState = snackbar,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding(),
+                    )
+                }
+            } else {
+                MainContent()
+            }
         } else {
             TermsOfServiceScreen(onAgree = {})
         }

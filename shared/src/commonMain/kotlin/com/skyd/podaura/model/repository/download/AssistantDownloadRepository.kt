@@ -5,7 +5,6 @@ import com.skyd.downloader.DownloadBatchReceipt
 import com.skyd.downloader.Downloader
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
 import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
@@ -14,13 +13,10 @@ import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
 import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
 import com.skyd.podaura.media.MediaTypes
 import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
-import com.skyd.podaura.model.bean.article.EnclosureBean
 import com.skyd.podaura.model.db.dao.ArticleDao
 import com.skyd.podaura.model.download.ArticleDownloadSource
 import com.skyd.podaura.model.download.encode
 import com.skyd.podaura.model.repository.article.buildArticleRepositoryQuery
-import com.skyd.podaura.util.media.LocalMediaKind
-import com.skyd.podaura.util.media.detectLocalMediaKind
 import io.ktor.client.HttpClient
 import io.ktor.client.request.prepareHead
 import io.ktor.client.statement.HttpResponse
@@ -147,27 +143,6 @@ private fun ArticleWithEnclosureBean.toDownloadArticle() = AssistantDownloadArti
     },
 )
 
-internal fun detectLocalMediaKind(enclosure: EnclosureBean): AttachmentMediaKind {
-    val name = runCatching { Url(enclosure.url).rawSegments.lastOrNull() }.getOrNull().orEmpty()
-    val mime = enclosure.type.orEmpty().substringBefore(';').trim().lowercase()
-    val kind = if (mime in MediaTypes.genericMimeTypes) {
-        val local = detectLocalMediaKind(fileName = name, mimeType = null)
-        if (local == LocalMediaKind.Other) {
-            val inferredMime = ContentType.fromFilePath(name).firstOrNull()?.toString()
-            detectLocalMediaKind(fileName = "", mimeType = inferredMime)
-        } else local
-    } else {
-        val declared = detectLocalMediaKind(fileName = "", mimeType = mime)
-        if (declared.isPlayable) detectLocalMediaKind(fileName = name, mimeType = mime) else declared
-    }
-    return when (kind) {
-        LocalMediaKind.Audio -> AttachmentMediaKind.Audio
-        LocalMediaKind.Video -> AttachmentMediaKind.Video
-        LocalMediaKind.Playlist -> AttachmentMediaKind.Playlist
-        LocalMediaKind.Other -> AttachmentMediaKind.Other
-    }
-}
-
 private fun DownloadBatchReceipt.toAssistantReceipt() = AssistantDownloadReceipt(
     batchId = batchId,
     submissionId = submissionId,
@@ -225,17 +200,6 @@ internal suspend fun HttpClient.verifyAssistantDownloadLink(url: String): Boolea
 private sealed interface DirectLinkProbe {
     data class Complete(val eligible: Boolean) : DirectLinkProbe
     data class Redirect(val url: Url?) : DirectLinkProbe
-}
-
-private fun String.downloadHttpUrl(): Url? {
-    if (!startsWith("http://", ignoreCase = true) && !startsWith("https://", ignoreCase = true)) {
-        return null
-    }
-    if (any { it.isWhitespace() || it.isISOControl() }) return null
-    return runCatching { Url(this) }.getOrNull()?.takeIf {
-        it.host.isNotBlank() && it.user == null && it.password == null &&
-                it.protocol in setOf(URLProtocol.HTTP, URLProtocol.HTTPS)
-    }
 }
 
 private fun HttpResponse.allowsFileTransfer(): Boolean {

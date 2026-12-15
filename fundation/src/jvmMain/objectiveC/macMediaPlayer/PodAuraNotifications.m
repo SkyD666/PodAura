@@ -187,6 +187,14 @@ int podaura_notifications_init(PodAuraNotificationActivationCallback callback) {
     }
 }
 
+static BOOL backgroundSync;
+
+__attribute__((visibility("default")))
+int podaura_notifications_init_background(PodAuraNotificationActivationCallback callback) {
+    backgroundSync = YES;
+    return podaura_notifications_init(callback);
+}
+
 void podaura_notifications_request_permission(void) {
     @autoreleasepool {
         @try {
@@ -220,6 +228,23 @@ int podaura_notifications_send(const char *id, const char *title,
             if (uri.length > 0) content.userInfo = @{PodAuraActivationURIKey: uri};
             UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                                  content:content trigger:nil];
+            if (backgroundSync) {
+                // A short-lived worker must wait for submission and must never request permission.
+                dispatch_semaphore_t done = dispatch_semaphore_create(0);
+                __block BOOL submitted = NO;
+                [delegate.center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+                    if (settings.authorizationStatus != UNAuthorizationStatusAuthorized) {
+                        dispatch_semaphore_signal(done);
+                        return;
+                    }
+                    [delegate.center addNotificationRequest:request withCompletionHandler:^(NSError *error) {
+                        submitted = error == nil;
+                        dispatch_semaphore_signal(done);
+                    }];
+                }];
+                return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0 &&
+                       submitted;
+            }
             [delegate authorize:^(BOOL authorized) {
                 if (!authorized) return;
                 @try {

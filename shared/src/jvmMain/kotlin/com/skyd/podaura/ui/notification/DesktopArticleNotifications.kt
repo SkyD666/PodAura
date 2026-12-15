@@ -20,23 +20,32 @@ object DesktopArticleNotifications {
     private val store by lazy {
         DesktopNotificationStore(Path.of(appDirectories.dataDir, "article-notifications"))
     }
-    @Volatile private var initialized = false
+
+    @Volatile
+    private var initialized = false
     private var available = false
 
     /** On macOS this must run before AWT starts NSApplication, to catch cold-start responses. */
     @Synchronized
-    fun initialize() {
+    fun initialize(background: Boolean = false) {
         if (initialized) return
         initialized = true
         if (platform != Platform.macOS_Jvm && platform != Platform.Windows) return
         available = runCatching {
-            if (platform == Platform.Windows && !registerWindowsNotificationProtocol()) return@runCatching false
-            NativeArticleNotifications.initialize(::activate)
+            if (!background && platform == Platform.Windows && !registerWindowsNotificationProtocol()) {
+                return@runCatching false
+            }
+            NativeArticleNotifications.initialize(
+                onActivation = ::activate,
+                background = background
+            )
         }.onFailure { error ->
             Logger.w(throwable = error, tag = TAG) { "Desktop notification initialization failed" }
         }.getOrDefault(false)
-        if (!available) Logger.w(tag = TAG) {
-            "Native notifications are unavailable for this launch; use an installed PodAura application"
+        if (!available) {
+            Logger.w(tag = TAG) {
+                "Native notifications are unavailable for this launch; use an installed PodAura application"
+            }
         }
     }
 
@@ -46,8 +55,11 @@ object DesktopArticleNotifications {
 
     fun requestPermission() {
         initialize()
-        if (available) runCatching { NativeArticleNotifications.requestPermission() }
-            .onFailure { Logger.w(throwable = it, tag = TAG) { "Notification permission request failed" } }
+        if (available) {
+            runCatching { NativeArticleNotifications.requestPermission() }.onFailure {
+                Logger.w(throwable = it, tag = TAG) { "Notification permission request failed" }
+            }
+        }
     }
 
     fun send(articleIds: List<String>, title: String, body: String) {
@@ -56,7 +68,14 @@ object DesktopArticleNotifications {
         runCatching {
             val id = store.save(articleIds)
             try {
-                check(NativeArticleNotifications.send(id, title, body, NOTIFICATION_URI_PREFIX + id)) {
+                check(
+                    NativeArticleNotifications.send(
+                        id = id,
+                        title = title,
+                        body = body,
+                        activationUri = NOTIFICATION_URI_PREFIX + id
+                    )
+                ) {
                     "The native notification service rejected the notification"
                 }
             } catch (error: Throwable) {
@@ -71,7 +90,8 @@ object DesktopArticleNotifications {
     suspend fun articleDeeplink(uri: String): String? = withContext(Dispatchers.IO) {
         runCatching {
             store.read(uri)?.let { ArticleRoute(articleIds = UuidList(it)).toDeeplink() }
-        }.onFailure { Logger.w(throwable = it, tag = TAG) { "Failed to read notification articles" } }
-            .getOrNull()
+        }.onFailure {
+            Logger.w(throwable = it, tag = TAG) { "Failed to read notification articles" }
+        }.getOrNull()
     }
 }

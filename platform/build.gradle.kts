@@ -1,5 +1,6 @@
 import com.skyd.podaura.buildlogic.addWindowsMediaFileAssociations
 import com.skyd.podaura.buildlogic.addWindowsNotificationProtocol
+import com.skyd.podaura.buildlogic.addWindowsSyncServer
 import com.skyd.podaura.buildlogic.configureWindowsMsiOpenWith
 import com.skyd.podaura.buildlogic.macOSAppLocalizations
 import com.skyd.podaura.buildlogic.macOSMediaDocumentTypes
@@ -244,9 +245,11 @@ tasks.named<CreateAppxManifestTask>("createAppxManifest") {
     outputFile = msixApplicationDirectory.map { it.file("AppxManifest.xml") }
     inputs.property("mediaFileAssociations", windowsMediaFileAssociations())
     inputs.property("notificationProtocol", "podaura")
+    inputs.property("syncServer", "PodAura RSS")
     doLast {
         addWindowsMediaFileAssociations(outputFile.get().asFile)
         addWindowsNotificationProtocol(outputFile.get().asFile)
+        addWindowsSyncServer(outputFile.get().asFile)
     }
 }
 tasks.named<CreateMsixTask>("createMsix") {

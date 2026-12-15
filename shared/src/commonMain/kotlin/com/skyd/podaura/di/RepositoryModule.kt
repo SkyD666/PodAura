@@ -2,6 +2,7 @@ package com.skyd.podaura.di
 
 import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
+import com.skyd.podaura.model.db.dao.FeedDao
 import com.skyd.podaura.model.playlist.PlaylistController
 import com.skyd.podaura.model.repository.DataRepository
 import com.skyd.podaura.model.repository.FilePickerRepository
@@ -19,6 +20,7 @@ import com.skyd.podaura.model.repository.download.AutoDownloadRuleRepository
 import com.skyd.podaura.model.repository.download.DownloadManager
 import com.skyd.podaura.model.repository.download.DownloadRepository
 import com.skyd.podaura.model.repository.download.IDownloadManager
+import com.skyd.podaura.model.repository.feed.FeedRefreshCoordinator
 import com.skyd.podaura.model.repository.feed.FeedRepository
 import com.skyd.podaura.model.repository.feed.IFeedRepository
 import com.skyd.podaura.model.repository.feed.ReorderFeedRepository
@@ -55,7 +57,10 @@ import com.skyd.podaura.util.favicon.FaviconExtractor
 import com.skyd.podaura.util.favicon.extractor.BaseUrlIconTagExtractor
 import com.skyd.podaura.util.favicon.extractor.HardCodedExtractor
 import com.skyd.podaura.util.favicon.extractor.IconTagExtractor
+import org.koin.core.module.dsl.factoryOf
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.qualifier.named
+import org.koin.dsl.bind
 import org.koin.dsl.binds
 import org.koin.dsl.module
 
@@ -164,12 +169,11 @@ val repositoryModule = module {
     } binds arrayOf(IFeedSheetRepository::class)
 
     single {
-        FeedRepository(get(), get(), get(), get(), get(), get(), get(), get())
-    } binds arrayOf(IFeedRepository::class)
+        FeedRefreshCoordinator(storage = getOrNull(), allFeedUrls = get<FeedDao>()::getAllFeedUrl)
+    }
 
-    factory {
-        ArticleRepository(get(), get(), get(), get(), get())
-    } binds arrayOf(IArticleRepository::class)
+    singleOf(::FeedRepository) bind IFeedRepository::class
+    factoryOf(::ArticleRepository) bind IArticleRepository::class
 
     factory { DownloadRepository(get(), get()) }
 

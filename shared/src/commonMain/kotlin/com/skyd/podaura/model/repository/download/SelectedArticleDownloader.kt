@@ -43,7 +43,7 @@ class SelectedArticleDownloader internal constructor(
     private val getTasks: suspend () -> List<DownloadInfoBean>,
     private val fileExists: suspend (DownloadInfoBean) -> Boolean,
     private val directory: suspend (String, ArticleDownloadSource) -> String,
-    private val enqueue: suspend (SelectedDownload) -> Unit,
+    private val enqueue: suspend (SelectedDownload) -> Boolean,
 ) {
     suspend fun prepare(
         selectedIds: Set<String>,
@@ -104,8 +104,9 @@ class SelectedArticleDownloader internal constructor(
     ): SelectedDownloadResult {
         // Recheck all candidates: tasks and files may have changed during confirmation.
         val tasks = getTasks().groupBy { it.url to it.path }
-        val queued = mutableSetOf<Pair<String, String>>()
+        val handled = mutableSetOf<Pair<String, String>>()
         val failed = plan.failedIds.toMutableSet()
+        var queued = 0
         var existing = 0
         val total =
             plan.downloads.size + plan.existingDownloads.size + plan.noEnclosureCount + plan.failedIds.size
@@ -119,13 +120,13 @@ class SelectedArticleDownloader internal constructor(
         for (download in plan.downloads + plan.existingDownloads) {
             currentCoroutineContext().ensureActive()
             try {
-                if (download.target in queued ||
+                if (download.target in handled ||
                     tasks[download.target].orEmpty().any { isExisting(it) }
                 ) {
                     existing++
                 } else {
-                    enqueue(download)
-                    queued += download.target
+                    if (enqueue(download)) queued++ else existing++
+                    handled += download.target
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -135,17 +136,23 @@ class SelectedArticleDownloader internal constructor(
             onProgress(
                 BatchProgress(
                     totalCount = total,
-                    successCount = queued.size,
+                    successCount = queued,
                     skippedCount = existing + plan.noEnclosureCount,
                     failedCount = failed.size
                 )
             )
         }
-        return SelectedDownloadResult(queued.size, existing, plan.noEnclosureCount, failed)
+        return SelectedDownloadResult(
+            queuedCount = queued,
+            existingCount = existing,
+            noEnclosureCount = plan.noEnclosureCount,
+            failedIds = failed,
+        )
     }
 
     private suspend fun isExisting(task: DownloadInfoBean): Boolean = when (task.status) {
-        Status.Queued, Status.Started, Status.Downloading -> true
+        Status.Queued -> !task.automatic
+        Status.Started, Status.Downloading -> true
         Status.Success -> fileExists(task)
         else -> false
     }

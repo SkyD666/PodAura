@@ -43,6 +43,7 @@ import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.mvi.MviEventListener
 import com.skyd.mvi.getDispatcher
 import com.skyd.podaura.ext.takeIfNotBlank
+import com.skyd.podaura.model.repository.download.supportsDesktopAutoDownload
 import com.skyd.podaura.ui.component.CircularProgressPlaceholder
 import com.skyd.podaura.ui.component.ErrorPlaceholder
 import com.skyd.podaura.ui.component.dialog.TextFieldDialog
@@ -62,6 +63,8 @@ import podaura.shared.generated.resources.auto_download_rule_screen_require_char
 import podaura.shared.generated.resources.auto_download_rule_screen_require_filter_pattern
 import podaura.shared.generated.resources.auto_download_rule_screen_require_max_download_count
 import podaura.shared.generated.resources.auto_download_rule_screen_require_wifi
+import podaura.shared.generated.resources.desktop_sync_external_power
+import podaura.shared.generated.resources.desktop_sync_unmetered
 import podaura.shared.generated.resources.enable
 import podaura.shared.generated.resources.none
 import podaura.shared.generated.resources.ok
@@ -163,7 +166,10 @@ private fun RuleContent(
             item {
                 SwitchSettingsItem(
                     imageVector = Icons.Outlined.Wifi,
-                    text = stringResource(Res.string.auto_download_rule_screen_require_wifi),
+                    text = stringResource(
+                        if (supportsDesktopAutoDownload) Res.string.desktop_sync_unmetered
+                        else Res.string.auto_download_rule_screen_require_wifi
+                    ),
                     checked = rule.requireWifi,
                     onCheckedChange = {
                         dispatcher(
@@ -193,7 +199,10 @@ private fun RuleContent(
             item {
                 SwitchSettingsItem(
                     imageVector = Icons.Outlined.Bolt,
-                    text = stringResource(Res.string.auto_download_rule_screen_require_charging),
+                    text = stringResource(
+                        if (supportsDesktopAutoDownload) Res.string.desktop_sync_external_power
+                        else Res.string.auto_download_rule_screen_require_charging
+                    ),
                     checked = rule.requireCharging,
                     onCheckedChange = {
                         dispatcher(
@@ -209,7 +218,11 @@ private fun RuleContent(
                 BaseSettingsItem(
                     icon = rememberVectorPainter(Icons.Outlined.KeyboardDoubleArrowDown),
                     text = stringResource(Res.string.auto_download_rule_screen_require_max_download_count),
-                    descriptionText = rule.maxDownloadCount.toString(),
+                    descriptionText = if (rule.maxDownloadCount == 0) {
+                        stringResource(Res.string.unlimited)
+                    } else {
+                        rule.maxDownloadCount.toString()
+                    },
                     onClick = { openMaxDownloadCountDialog = true }
                 )
             }

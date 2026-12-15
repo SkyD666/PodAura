@@ -126,6 +126,9 @@
     <string name="frequency_manual">Manuel</string>
     <string name="rss_config_screen_sync_frequency">Senkronizasyon sıklığı</string>
     <string name="share">Paylaş</string>
+    <string name="desktop_sync_unmetered">Yalnızca tarifesiz ağlarda</string>
+    <string name="desktop_sync_external_power">Yalnızca güç kaynağına bağlıyken</string>
+    <string name="desktop_sync_after_quit">Zamanlanmış senkronizasyon açıkken PodAura uygulamasını kapatsanız bile sistem aboneliklerinizi arka planda eşitleyebilir.</string>
     <string name="rss_config_screen_sync_wifi_constraint">Sadece Wi-Fi ile</string>
     <string name="rss_config_screen_sync_charging_constraint">Sadece şarj olurken</string>
     <string name="rss_config_screen_sync_battery_not_low_constraint">Sadece düşük pil modunda değilken</string>

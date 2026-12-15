@@ -15,6 +15,7 @@ plugins {
     id("podaura.desktop-media-shims")
     id("podaura.apple-mpv") apply (System.getProperty("os.name").startsWith("Mac", true))
     id("podaura.macos-appkit")
+    id("podaura.macos-background-sync")
 }
 
 val isMicrosoftStoreBuild = providers.gradleProperty("microsoftStore")

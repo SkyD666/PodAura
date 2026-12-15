@@ -6,7 +6,6 @@ import com.skyd.mvi.mviConfig
 import com.skyd.podaura.app.nanoAppModule
 import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.di.notificationModule
-import com.skyd.podaura.di.repositoryModule
 import com.skyd.podaura.di.viewModelModule
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.model.preference.appearance.DarkModePreference
@@ -30,7 +29,6 @@ class App : Application() {
             modules(
                 nanoAppModule,
                 notificationModule,
-                repositoryModule,
                 viewModelModule
             )
         }

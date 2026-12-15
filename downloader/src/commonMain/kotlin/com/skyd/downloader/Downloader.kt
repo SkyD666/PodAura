@@ -1,26 +1,37 @@
 package com.skyd.downloader
 
+import androidx.room3.withWriteTransaction
 import com.skyd.downloader.db.DownloadDatabase
 import com.skyd.downloader.db.DownloadEntity
 import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.downloader.download.DownloadManager
 import com.skyd.downloader.download.cleanCompletedDownloadFiles
 import com.skyd.downloader.download.downloadTaskFiles
+import com.skyd.downloader.download.scheduleIfReady
 import com.skyd.downloader.util.FileUtil
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
+/** A reused task keeps its ID. Only a newly scheduled attempt counts as queued. */
+data class DownloadEnqueueResult(val id: String, val queued: Boolean)
+
 class Downloader internal constructor(
-    database: DownloadDatabase,
+    private val database: DownloadDatabase,
     private val downloadManager: DownloadManager,
 ) {
     private val downloadDao = database.downloadDao()
     private val commandMutex = Mutex()
     private val batches =
         DownloadBatchQueue(database = database, schedule = downloadManager::schedule)
+    private val automaticQueue =
+        AutomaticDownloadQueue(dao = downloadDao, manager = downloadManager)
 
     suspend fun download(
         url: String,
@@ -28,25 +39,66 @@ class Downloader internal constructor(
         fileName: String? = null,
         metadata: String? = null,
         constraints: DownloadConstraints = DownloadConstraints(),
-    ): String = commandMutex.withLock {
+    ): String = enqueueManual(
+        url = url,
+        path = path,
+        fileName = fileName,
+        metadata = metadata,
+        constraints = constraints,
+    ).id
+
+    suspend fun enqueueManual(
+        url: String,
+        path: String,
+        fileName: String? = null,
+        metadata: String? = null,
+        constraints: DownloadConstraints = DownloadConstraints(),
+    ): DownloadEnqueueResult = commandMutex.withLock {
         val target = DownloadTarget.resolve(url = url, path = path, fileName = fileName)
+        val attemptId = Uuid.random().toString()
+        currentCoroutineContext().ensureActive()
+        // Once committed, the replacement attempt must be scheduled even if the UI closes.
+        withContext(NonCancellable) {
+            // The worker can mark a queued task Started independently of commandMutex.
+            val entity = database.withWriteTransaction {
+                prepareManualTask(
+                    target = target,
+                    metadata = metadata,
+                    constraints = constraints,
+                    attemptId = attemptId,
+                )
+            }
+            val queued = entity.attemptId == attemptId
+            if (queued) downloadManager.schedule(entity)
+            DownloadEnqueueResult(id = entity.id, queued = queued)
+        }
+    }
+
+    private suspend fun prepareManualTask(
+        target: DownloadTarget,
+        metadata: String?,
+        constraints: DownloadConstraints,
+        attemptId: String,
+    ): DownloadEntity {
         val existing = target.findSource(downloadDao) ?: run {
-            val destinationOwner = downloadDao.findByDestination(path, target.fileName)
-            check(destinationOwner == null || destinationOwner.url == url) {
+            val destinationOwner = downloadDao.findByDestination(target.path, target.fileName)
+            check(destinationOwner == null || destinationOwner.url == target.url) {
                 "Another download already owns the target file"
             }
             destinationOwner
         }
-        if (existing != null && existing.status.isActiveDownloadStatus()) return@withLock existing.id
-        if (existing != null && existing.status == Status.Success.name &&
-            FileUtil.finalFileExists(existing.path, existing.fileName)
-        ) {
-            return@withLock existing.id
+        if (existing != null) {
+            val queuedAutomatic = existing.automatic && existing.status == Status.Queued.name
+            if (!queuedAutomatic && existing.status.isActiveDownloadStatus()) return existing
+            if (existing.status == Status.Success.name &&
+                FileUtil.finalFileExists(existing.path, existing.fileName)
+            ) {
+                return existing
+            }
         }
 
         val now = now()
-        val attemptId = Uuid.random().toString()
-        val entity = existing?.copy(
+        return existing?.copy(
             status = Status.Queued.name,
             timeQueued = now,
             updatedTime = now,
@@ -60,7 +112,10 @@ class Downloader internal constructor(
             requireUnmetered = constraints.requireUnmetered,
             requiresCharging = constraints.requiresCharging,
             requiresBatteryNotLow = constraints.requiresBatteryNotLow,
-            requireFileResponse = false,
+            // A fresh manual request takes over the task. Keep its protected staging file.
+            automatic = false,
+            requireFileResponse = existing.batchId == null && existing.requireFileResponse,
+            completionHandled = false,
         )?.also { downloadDao.update(it) }
             ?: target.queuedEntity(
                 now = now,
@@ -68,9 +123,31 @@ class Downloader internal constructor(
                 metadata = metadata,
                 constraints = constraints,
             ).also { downloadDao.insert(it) }
-        downloadManager.schedule(entity)
-        entity.id
     }
+
+    /** Android enforces constraints through WorkManager. Desktop waits for the next host check. */
+    suspend fun enqueueAutomatic(
+        url: String,
+        path: String,
+        metadata: String,
+        constraints: DownloadConstraints,
+    ): String = commandMutex.withLock {
+        automaticQueue.enqueue(
+            url = url,
+            path = path,
+            metadata = metadata,
+            constraints = constraints,
+        )
+    }
+
+    /** Called once after taking exclusive ownership of the desktop data directory. */
+    suspend fun recoverAutomatic() = commandMutex.withLock { automaticQueue.recover() }
+
+    /** Returns whether a worker has runnable work, separately from waiting for a later wake-up. */
+    suspend fun processAutomatic(allowed: (DownloadConstraints) -> Boolean): Boolean =
+        commandMutex.withLock { automaticQueue.process(allowed) }
+
+    fun hasActiveAutomatic(): Flow<Boolean> = automaticQueue.hasActive()
 
     /** Each submission ID can be committed once. Follow-up submissions share the batch quota. */
     suspend fun enqueueBatch(
@@ -158,7 +235,7 @@ class Downloader internal constructor(
             updatedTime = now(),
         )
         downloadDao.update(restarted)
-        downloadManager.schedule(restarted)
+        downloadManager.scheduleIfReady(restarted)
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()

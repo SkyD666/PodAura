@@ -15,6 +15,7 @@ import com.skyd.fundation.di.get
 import com.skyd.podaura.model.bean.ARTICLE_NOTIFICATION_RULE_TABLE_NAME
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
 import com.skyd.podaura.model.bean.article.ArticleBean
+import com.skyd.podaura.model.bean.article.NewArticle
 import com.skyd.podaura.model.bean.feed.FEED_TABLE_NAME
 import com.skyd.podaura.model.bean.feed.FEED_VIEW_NAME
 import com.skyd.podaura.model.bean.feed.FeedBean
@@ -78,32 +79,43 @@ interface FeedDao {
     suspend fun updateFeed(feedBean: FeedBean)
 
     @Transaction
-    suspend fun setFeedWithArticle(feedWithArticleBean: FeedWithArticleBean) {
+    suspend fun setFeedWithArticle(feedWithArticleBean: FeedWithArticleBean): List<NewArticle> {
         if (containsByUrl(feedWithArticleBean.feed.url) == 0) {
             setFeed(feedWithArticleBean.feed)
         } else {
             updateFeed(feedWithArticleBean.feed)
         }
-        get<ArticleDao>().insertListIfNotExist(feedWithArticleBean.normalizedArticles())
+        return get<ArticleDao>().insertListIfNotExist(feedWithArticleBean.normalizedArticles())
     }
 
     @Transaction
-    suspend fun updateFeedWithArticleIfExists(feedWithArticleBean: FeedWithArticleBean): Boolean {
-        if (getFeed(feedWithArticleBean.feed.url) == null) return false
-
-        updateFeed(feedWithArticleBean.feed)
-        get<ArticleDao>().insertListIfNotExist(feedWithArticleBean.normalizedArticles())
-        return true
+    suspend fun updateFeedWithArticleIfExists(feedWithArticleBean: FeedWithArticleBean): List<NewArticle> {
+        // A user may have edited the subscription while the HTTP request was in flight.
+        val remote = feedWithArticleBean.feed
+        val current = getFeed(remote.url) ?: return emptyList()
+        updateFeed(
+            current.copy(
+                title = remote.title,
+                description = remote.description,
+                link = remote.link,
+                icon = remote.icon,
+            )
+        )
+        return get<ArticleDao>().insertListIfNotExist(feedWithArticleBean.normalizedArticles())
     }
 
     @Transaction
-    suspend fun replaceFeedUrl(oldUrl: String, feedWithArticleBean: FeedWithArticleBean) {
+    suspend fun replaceFeedUrl(
+        oldUrl: String,
+        feedWithArticleBean: FeedWithArticleBean
+    ): List<NewArticle> {
         val newUrl = feedWithArticleBean.feed.url
         val notificationsEnabled = observeNotificationsEnabled(oldUrl).first()
         get<ArticleNotificationRuleDao>().moveUserFeedTargets(oldUrl, newUrl)
         removeFeed(oldUrl)
-        setFeedWithArticle(feedWithArticleBean)
+        val inserted = setFeedWithArticle(feedWithArticleBean)
         updateFeedNotificationsEnabled(newUrl, notificationsEnabled)
+        return inserted
     }
 
     @Transaction
@@ -294,7 +306,10 @@ interface FeedDao {
     suspend fun getAllFeedUrl(): List<String>
 
     @Transaction
-    @Query("SELECT ${FeedBean.URL_COLUMN} FROM $FEED_TABLE_NAME WHERE ${FeedBean.MUTE_COLUMN} = 0")
+    @Query(
+        "SELECT ${FeedBean.URL_COLUMN} FROM $FEED_TABLE_NAME " +
+                "WHERE ${FeedBean.MUTE_COLUMN} = 0 ORDER BY ${FeedBean.TITLE_COLUMN}"
+    )
     suspend fun getAllUnmutedFeedUrl(): List<String>
 
     @Transaction

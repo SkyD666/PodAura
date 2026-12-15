@@ -3,7 +3,7 @@ package com.skyd.downloader.util
 import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.io.IOException
 
-/** The staging path remains as a hard link until the queue commits Success. */
+/** Keep staging until Success. Prefer a hard link for crash recovery, otherwise copy exclusively. */
 internal expect fun publishPartWithoutReplacement(part: PlatformFile, target: PlatformFile): Boolean
 
 internal expect fun shareFileIdentity(part: PlatformFile, target: PlatformFile): Boolean

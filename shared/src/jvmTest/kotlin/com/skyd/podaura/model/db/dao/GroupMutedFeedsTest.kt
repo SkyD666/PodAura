@@ -41,6 +41,16 @@ class GroupMutedFeedsTest {
     }
 
     @Test
+    fun refreshAllFeedsExcludesMutedSubscriptionsAndOrdersByTitle() = runTest(dispatcher) {
+        val feeds = database.feedDao()
+        feeds.setFeed(FeedBean(url = "a.xml", title = "Music"))
+        feeds.setFeed(FeedBean(url = "muted.xml", title = "News", mute = true))
+        feeds.setFeed(FeedBean(url = "b.xml", title = "Books"))
+
+        assertEquals(listOf("b.xml", "a.xml"), feeds.getAllUnmutedFeedUrl())
+    }
+
+    @Test
     fun countsIncludeHiddenFeedsInDefaultMixedAllMutedAndEmptyGroups() = runTest(dispatcher) {
         for ((index, id) in listOf("mixed", "muted", "empty").withIndex()) {
             database.groupDao().setGroup(GroupBean(id, id, true, index * 10.0))

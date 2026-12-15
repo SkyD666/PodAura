@@ -1,6 +1,7 @@
 package com.skyd.podaura.model.repository.download
 
 import co.touchlab.kermit.Logger
+import com.skyd.downloader.DownloadEnqueueResult
 import com.skyd.downloader.Downloader
 import com.skyd.downloader.Status
 import com.skyd.downloader.db.DownloadEntity
@@ -42,7 +43,7 @@ class DownloadManager private constructor() : IDownloadManager, KoinComponent {
         fileName: String?,
         articleDownloadSource: ArticleDownloadSource?,
         constraints: DownloadConstraints,
-    ): String = downloader.download(
+    ): DownloadEnqueueResult = downloader.enqueueManual(
         url = url,
         path = path,
         fileName = fileName,
@@ -79,6 +80,7 @@ class DownloadManager private constructor() : IDownloadManager, KoinComponent {
         failureReason = failureReason,
         articleDownloadSource = metadata.decodeArticleDownloadSource(),
         failureCode = DownloadFailureCode.entries.firstOrNull { it.name == failureCode },
+        automatic = automatic,
     )
 
     private suspend fun handleCompletion(entity: DownloadEntity) {
@@ -99,24 +101,38 @@ class DownloadManager private constructor() : IDownloadManager, KoinComponent {
         downloader.markCompletionHandled(entity.id)
     }
 
-    private suspend fun handlePendingCompletions(initial: List<DownloadEntity>) {
+    internal suspend fun finishAutomaticDownloads() {
+        handlePendingCompletions(
+            initial = downloader.getPendingCompletions().filter { it.automatic },
+            retryOnFailure = false,
+        )
+    }
+
+    private suspend fun handlePendingCompletions(
+        initial: List<DownloadEntity>,
+        retryOnFailure: Boolean,
+    ) {
         var pending = initial
         var retryDelayMillis = INITIAL_COMPLETION_RETRY_DELAY_MILLIS
         while (pending.isNotEmpty()) {
-            var hasFailure = false
-            pending.forEach { entity ->
+            var needsRetry = false
+            for (entity in pending) {
                 try {
                     handleCompletion(entity)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Throwable) {
-                    hasFailure = true
-                    log.e(throwable = error) {
-                        "Failed to handle completed download ${entity.id}; retrying"
+                    if (retryOnFailure) {
+                        needsRetry = true
+                        log.e(throwable = error) { "Failed to handle completed download ${entity.id}, retrying" }
+                    } else if (error is Exception) {
+                        log.w(throwable = error) { "Cannot import automatic download ${entity.id}" }
+                    } else {
+                        throw error
                     }
                 }
             }
-            if (!hasFailure) return
+            if (!needsRetry) return
 
             delay(retryDelayMillis.milliseconds)
             retryDelayMillis = minOf(
@@ -136,7 +152,7 @@ class DownloadManager private constructor() : IDownloadManager, KoinComponent {
             val manager = instance
             manager.downloader.initialize()
             manager.downloader.observePendingCompletions().collect { pending ->
-                manager.handlePendingCompletions(pending)
+                manager.handlePendingCompletions(initial = pending, retryOnFailure = true)
             }
         }
 

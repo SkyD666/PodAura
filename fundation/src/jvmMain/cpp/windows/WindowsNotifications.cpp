@@ -152,7 +152,7 @@ void append_text(const XmlDocument &document, const XmlElement &binding, const s
 
 } // namespace
 
-int podaura_notifications_init(const char *appExecutable) noexcept {
+static int initialize_notifications(const char *appExecutable, bool background) noexcept {
     try {
         podaura::windows_media::clear_last_error();
         const std::lock_guard<std::mutex> lock(notification_mutex);
@@ -160,7 +160,7 @@ int podaura_notifications_init(const char *appExecutable) noexcept {
         ScopedRuntime runtime;
         auto family_name = current_package_family_name();
         const bool with_package_identity = !family_name.empty();
-        if (!with_package_identity) {
+        if (!with_package_identity && !background) {
             podaura::windows_media::update_unpacked_start_menu_shortcut(
                     executable_path(appExecutable), true
             );
@@ -177,6 +177,14 @@ int podaura_notifications_init(const char *appExecutable) noexcept {
         capture_notification_error();
         return 0;
     }
+}
+
+int podaura_notifications_init(const char *appExecutable) noexcept {
+    return initialize_notifications(appExecutable, false);
+}
+
+extern "C" __declspec(dllexport) int podaura_notifications_init_background() noexcept {
+    return initialize_notifications(nullptr, true);
 }
 
 int podaura_notifications_send(

@@ -16,9 +16,8 @@ import androidx.compose.ui.window.rememberWindowState
 import com.skyd.compone.local.WindowController
 import com.skyd.fundation.util.Platform
 import com.skyd.fundation.util.platform
-import com.skyd.podaura.di.initKoin
+import com.skyd.podaura.DesktopSession
 import com.skyd.podaura.model.preference.language.initializePlatformAppLanguage
-import com.skyd.podaura.onAppStart
 import com.skyd.podaura.ui.notification.DesktopArticleNotifications
 import com.skyd.podaura.ui.window.CrashWindow
 import com.skyd.podaura.ui.window.DesktopOpenFiles
@@ -29,39 +28,47 @@ import com.skyd.podaura.ui.window.rememberDesktopAppState
 import com.skyd.podaura.util.CrashHandler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.koin.dsl.KoinAppDeclaration
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun runDesktopApp(args: Array<String>, appDeclaration: KoinAppDeclaration) {
-    val koinApplication = initKoin(appDeclaration)
-    if (platform == Platform.macOS_Jvm) {
-        runBlocking { initializePlatformAppLanguage() }
-        // AWT reads this at startup; rootPane client properties do not affect native dialogs.
-        System.setProperty("apple.awt.application.appearance", "system")
-        DesktopArticleNotifications.initialize()
-    }
+internal fun runDesktopApp(args: Array<String>, openSession: suspend () -> DesktopSession) {
     val openFiles = DesktopOpenFiles()
+    // A second Windows launch only forwards its files to the running instance.
+    val session = try {
+        if (platform == Platform.Windows && !openFiles.start(args)) {
+            openFiles.close()
+            return
+        }
+        runBlocking { openSession() }
+    } catch (error: Throwable) {
+        openFiles.close()
+        throw error
+    }
     val closed = AtomicBoolean()
     val cleanup = {
         if (closed.compareAndSet(false, true)) {
-            try {
-                openFiles.close()
-            } finally {
-                koinApplication.close()
+            openFiles.use {
+                runBlocking { session.shutdown() }
             }
         }
     }
     val shutdownHook = Thread(cleanup, "PodAura application cleanup")
     Runtime.getRuntime().addShutdownHook(shutdownHook)
     try {
-        if (openFiles.start(args)) runDesktopApplication(openFiles)
+        if (platform == Platform.macOS_Jvm) {
+            runBlocking { initializePlatformAppLanguage() }
+            // AWT reads this at startup; rootPane client properties do not affect native dialogs.
+            System.setProperty("apple.awt.application.appearance", "system")
+            DesktopArticleNotifications.initialize()
+        }
+        if (platform != Platform.Windows && !openFiles.start(args)) return
+        runDesktopApplication(openFiles = openFiles, session = session)
     } finally {
         cleanup()
         Runtime.getRuntime().removeShutdownHook(shutdownHook)
     }
 }
 
-private fun runDesktopApplication(openFiles: DesktopOpenFiles) {
+private fun runDesktopApplication(openFiles: DesktopOpenFiles, session: DesktopSession) {
     initWindowsAppIdentity()
     DesktopArticleNotifications.initialize()
 
@@ -71,7 +78,7 @@ private fun runDesktopApplication(openFiles: DesktopOpenFiles) {
     // https://www.jetbrains.com/help/kotlin-multiplatform-dev/compose-desktop-swing-interoperability.html#experimental-interop-blending
     System.setProperty("compose.interop.blending", "true")
 
-    onAppStart()
+    session.start()
 
     application {
         if (crashMessage.isBlank()) {

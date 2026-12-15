@@ -17,12 +17,12 @@ import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
 import com.skyd.podaura.model.bean.article.ArticleWithFeed
 import com.skyd.podaura.model.bean.article.ENCLOSURE_TABLE_NAME
 import com.skyd.podaura.model.bean.article.EnclosureBean
+import com.skyd.podaura.model.bean.article.NewArticle
 import com.skyd.podaura.model.bean.feed.FEED_TABLE_NAME
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.playlist.PLAYLIST_MEDIA_TABLE_NAME
 import com.skyd.podaura.model.bean.playlist.PlaylistArticleBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
-import com.skyd.podaura.ui.notification.ArticleUpdatedManager
 import kotlinx.coroutines.flow.Flow
 
 private const val ARTICLE_DELETE_BIND_CHUNK_SIZE = 900
@@ -67,39 +67,33 @@ interface ArticleDao {
     suspend fun innerUpsertArticle(articleBean: ArticleBean)
 
     @Transaction
-    suspend fun insertListIfNotExist(articleWithEnclosureList: List<ArticleWithEnclosureBean>) {
-        val insertedArticleIds = mutableListOf<String>()
+    suspend fun insertListIfNotExist(
+        articleWithEnclosureList: List<ArticleWithEnclosureBean>,
+    ): List<NewArticle> {
+        val insertedArticles = mutableListOf<NewArticle>()
+        val enclosuresById = mutableMapOf<String, MutableList<EnclosureBean>>()
         articleWithEnclosureList.forEach { articleWithEnclosure ->
             val article = articleWithEnclosure.article
             // Duplicate article by guid or link
             val guid = article.guid
             val link = article.link
-            var newArticle: ArticleBean? = null
-            if (guid != null) {
-                newArticle = queryArticleByGuid(
-                    guid = guid,
-                    feedUrl = article.feedUrl,
-                )
-            } else if (link != null) {
-                newArticle = queryArticleByLink(
-                    link = link,
-                    feedUrl = article.feedUrl,
-                )
+            val existing = when {
+                guid != null -> queryArticleByGuid(guid = guid, feedUrl = article.feedUrl)
+                link != null -> queryArticleByLink(link = link, feedUrl = article.feedUrl)
+                else -> null
             }
-            if (newArticle == null) {
-                innerUpsertArticle(article)
-                newArticle = article
-                insertedArticleIds += article.articleId
+            val newArticle = if (existing == null) {
+                article
             } else {
                 // Update all fields except articleId, isRead and isFavorite
-                newArticle = article.copy(
-                    articleId = newArticle.articleId,
-                    isRead = newArticle.isRead,
-                    isFavorite = newArticle.isFavorite,
+                article.copy(
+                    articleId = existing.articleId,
+                    isRead = existing.isRead,
+                    isFavorite = existing.isFavorite,
                 )
-                innerUpsertArticle(newArticle)
-                articleWithEnclosure.article = newArticle
             }
+            innerUpsertArticle(newArticle)
+            articleWithEnclosure.article = newArticle
 
             // Update modules
             val media = articleWithEnclosure.media
@@ -116,13 +110,26 @@ interface ArticleDao {
                     categories.map { it.copy(articleId = newArticle.articleId) }
                 )
             }
-            get<EnclosureDao>().upsert(
-                articleWithEnclosure.enclosures.map { enclosure ->
-                    enclosure.copy(articleId = newArticle.articleId)
-                }
-            )
+            val id = newArticle.articleId
+            val enclosures = articleWithEnclosure.enclosures
+            val attachments = enclosures.mapTo(ArrayList(enclosures.size)) { enclosure ->
+                enclosure.copy(articleId = id)
+            }
+            get<EnclosureDao>().upsert(attachments)
+            val previous = enclosuresById[id]
+            if (previous != null) {
+                // A repeated GUID may supply more enclosures for an article inserted in this response.
+                previous.addAll(attachments)
+            } else if (existing == null) {
+                enclosuresById[id] = attachments
+                insertedArticles += NewArticle(
+                    articleId = id,
+                    feedUrl = newArticle.feedUrl,
+                    enclosures = attachments,
+                )
+            }
         }
-        if (insertedArticleIds.isNotEmpty()) ArticleUpdatedManager.send(insertedArticleIds)
+        return insertedArticles
     }
 
     @Query(

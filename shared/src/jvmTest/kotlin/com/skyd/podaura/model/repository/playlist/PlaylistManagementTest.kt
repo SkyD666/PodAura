@@ -13,6 +13,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.downloader.DownloadEnqueueResult
 import com.skyd.downloader.Status
 import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.podaura.api.model.bean.playlist.MediaFilter
@@ -98,7 +99,7 @@ class PlaylistManagementTest {
                 fileName: String?,
                 articleDownloadSource: ArticleDownloadSource?,
                 constraints: DownloadConstraints,
-            ): String = error("Unused")
+            ): DownloadEnqueueResult = error("Unused")
         })
         repository = app.koin.get()
         db.feedDao().setFeed(FeedBean(url = feed))

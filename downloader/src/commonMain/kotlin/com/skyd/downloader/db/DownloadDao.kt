@@ -65,6 +65,13 @@ interface DownloadDao {
     suspend fun countInStatuses(statuses: List<String>): Int
 
     @Query(
+        "SELECT EXISTS(SELECT 1 FROM ${DownloadEntity.TABLE_NAME} " +
+                "WHERE ${DownloadEntity.AUTOMATIC_COLUMN} = 1 " +
+                "AND ${DownloadEntity.STATUS_COLUMN} IN (:statuses))"
+    )
+    fun hasActiveAutomatic(statuses: List<String>): Flow<Boolean>
+
+    @Query(
         "DELETE FROM ${DownloadEntity.TABLE_NAME} WHERE ${DownloadEntity.ID_COLUMN} = :id"
     )
     suspend fun remove(id: String)

@@ -20,7 +20,9 @@ val macMediaShimTarget = if (buildOperatingSystem.startsWith("mac")) {
 val macMediaShimSourceDirectory = rootProject.file(
     "fundation/src/jvmMain/objectiveC/macMediaPlayer"
 )
-val macMediaShimSources = fileTree(macMediaShimSourceDirectory) { include("*.m") }
+val macBackgroundSources = rootProject.file("shared/src/macosMain/objc")
+val macMediaShimSources = fileTree(macMediaShimSourceDirectory) { include("*.m") } +
+        fileTree(macBackgroundSources) { include("*.m") }
 val macMediaShimBinary = layout.buildDirectory.file(
     "generated/macMediaPlayer/native/libpodaura_media_player.dylib"
 )
@@ -35,6 +37,7 @@ val compileMacMediaPlayerShim = macMediaShimTarget?.let { (nativeArchitecture, _
         inputs.files(
             fileTree(macMediaShimSourceDirectory) { include("*.h") },
             macMediaShimSources,
+            fileTree(macBackgroundSources) { include("*.h") },
         )
         outputs.file(macMediaShimBinary)
 
@@ -61,6 +64,9 @@ val compileMacMediaPlayerShim = macMediaShimTarget?.let { (nativeArchitecture, _
             "-framework", "AppKit",
             "-framework", "MediaPlayer",
             "-framework", "UserNotifications",
+            "-framework", "IOKit",
+            "-framework", "Network",
+            "-framework", "ServiceManagement",
             "-o", macMediaShimBinary.get().asFile.absolutePath,
         )
     }
@@ -90,9 +96,7 @@ val prepareMacMediaPlayerAppResources = macMediaShimTarget?.let {
 
 val windowsMediaShimTarget = buildOperatingSystem.startsWith("windows") &&
         buildJvmArch in setOf("amd64", "x86_64")
-val windowsMediaShimSourceDirectory = rootProject.file(
-    "fundation/src/jvmMain/cpp/windowsMediaPlayer"
-)
+val windowsMediaShimSourceDirectory = rootProject.file("fundation/src/jvmMain/cpp/windows")
 val windowsMediaShimSources = fileTree(windowsMediaShimSourceDirectory) {
     include("*.cpp")
 }

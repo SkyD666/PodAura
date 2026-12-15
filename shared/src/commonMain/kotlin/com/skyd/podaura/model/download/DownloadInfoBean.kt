@@ -20,6 +20,7 @@ data class DownloadInfoBean(
     val articleDownloadInfo: ArticleDownloadInfoBean? = null,
     val isPlayableMedia: Boolean = false,
     val failureCode: DownloadFailureCode? = null,
+    val automatic: Boolean = false,
 ) {
     val displayTitle: String
         get() = articleDownloadInfo?.articleTitle?.takeIf { it.isNotBlank() } ?: fileName

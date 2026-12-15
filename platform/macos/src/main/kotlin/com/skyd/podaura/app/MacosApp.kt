@@ -6,9 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.skyd.compone.component.blockString
-import com.skyd.podaura.di.initKoin
+import com.skyd.podaura.DesktopSession
 import com.skyd.podaura.model.preference.language.initializePlatformAppLanguage
-import com.skyd.podaura.onAppStart
 import com.skyd.podaura.ui.component.Window
 import com.skyd.podaura.ui.local.LocalMacosMainWindow
 import com.skyd.podaura.ui.notification.PlatformArticleNotification
@@ -16,8 +15,10 @@ import com.skyd.podaura.ui.player.LocalMacosPlayerSession
 import com.skyd.podaura.ui.player.LocalPlayerSession
 import com.skyd.podaura.ui.player.MacosPlayerSession
 import com.skyd.podaura.ui.screen.AppEntrance
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.koin.dsl.KoinAppDeclaration
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
 import platform.AppKit.NSApplicationDelegateProtocol
@@ -35,19 +36,36 @@ import podaura.shared.generated.resources.app_name
 // AppKit keeps its delegate weakly. Keep the host alive for the application lifetime.
 private var applicationDelegate: NSApplicationDelegateProtocol? = null
 
-internal fun runMacosApp(appDeclaration: KoinAppDeclaration) {
-    initKoin(appDeclaration)
+internal fun runMacosApp(openSession: suspend () -> DesktopSession) {
+    val application = runBlocking { openSession() }
+    try {
+        runMacosApplication(application)
+    } catch (error: Throwable) {
+        runBlocking { application.shutdown() }
+        throw error
+    }
+}
+
+private fun runMacosApplication(application: DesktopSession) {
     runBlocking { initializePlatformAppLanguage() }
     val nsApplication = NSApplication.sharedApplication()
     PlatformArticleNotification.initialize()
     nsApplication.setActivationPolicy(NSApplicationActivationPolicy.NSApplicationActivationPolicyRegular)
-    onAppStart()
+    application.start()
     var mainWindow: NSWindow? = null
     val session = MacosPlayerSession(mainWindow = { mainWindow })
     applicationDelegate = object : NSObject(), NSApplicationDelegateProtocol {
         override fun applicationShouldTerminateAfterLastWindowClosed(sender: NSApplication) = false
         override fun applicationShouldTerminate(sender: NSApplication): NSApplicationTerminateReply {
-            session.shutdown { sender.replyToApplicationShouldTerminate(true) }
+            session.shutdown {
+                CoroutineScope(Dispatchers.Main).launch {
+                    try {
+                        application.shutdown()
+                    } finally {
+                        sender.replyToApplicationShouldTerminate(true)
+                    }
+                }
+            }
             return NSTerminateLater
         }
 

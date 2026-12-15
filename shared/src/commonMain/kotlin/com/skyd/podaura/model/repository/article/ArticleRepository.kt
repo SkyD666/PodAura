@@ -26,11 +26,12 @@ import com.skyd.podaura.model.repository.BatchProgress
 import com.skyd.podaura.model.repository.download.SelectedArticleDownloader
 import com.skyd.podaura.model.repository.download.SelectedDownloadPlan
 import com.skyd.podaura.model.repository.download.SelectedDownloadResult
+import com.skyd.podaura.model.repository.feed.FeedRefreshCoordinator
 import com.skyd.podaura.model.repository.feed.RssHelper
+import com.skyd.podaura.model.repository.feed.saveFeedAndDispatchUpdates
 import com.skyd.podaura.model.repository.processBatchUpdates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +40,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapConcat
 import kotlinx.coroutines.flow.flatMapLatest
@@ -46,7 +49,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.rss_update_failed
@@ -59,6 +61,7 @@ class ArticleRepository(
     private val rssHelper: RssHelper,
     private val pagingConfig: PagingConfig,
     private val downloadArticleProtectionResolver: DownloadArticleProtectionResolver,
+    private val refreshes: FeedRefreshCoordinator = FeedRefreshCoordinator(allFeedUrls = feedDao::getAllFeedUrl),
 ) : BaseRepository(), IArticleRepository {
     private val filterMask: MutableStateFlow<Int> = MutableStateFlow(0)
 
@@ -82,6 +85,27 @@ class ArticleRepository(
         } else {
             emit(0)
         }
+    }
+
+    fun refreshArticles(
+        feedUrls: List<String>,
+        groupIds: List<String>,
+        articleIds: List<String>,
+    ): Flow<Unit> {
+        if (feedUrls.isNotEmpty() || groupIds.isNotEmpty() || articleIds.isNotEmpty()) {
+            return requestRealFeedUrls(
+                feedUrls = feedUrls,
+                groupIds = groupIds,
+                articleIds = articleIds
+            ).flatMapConcat { refreshArticleList(feedUrls = it, full = false) }
+        }
+        return flow {
+            // Refreshing the whole article list also covers muted feeds.
+            refreshes.run(feedUrls = feedDao::getAllFeedUrl) { urls ->
+                refreshArticleList(feedUrls = urls, full = false).collect()
+            }
+            emit(Unit)
+        }.flowOn(Dispatchers.IO)
     }
 
     override fun requestRealFeedUrls(
@@ -113,7 +137,9 @@ class ArticleRepository(
             filterMask.emit(feedDao.getFilterMask(feedUrls.first()))
         }
         emit(Unit)
-    }.flatMapLatest { filterMask }.flatMapLatest { filterMask ->
+    }.flatMapLatest {
+        filterMask.combine(refreshes.joinedRefreshes) { mask, _ -> mask }
+    }.flatMapLatest { filterMask ->
         val favorite = FeedBean.parseFilterMaskToFavorite(filterMask)
         val read = FeedBean.parseFilterMaskToRead(filterMask)
         val mute = FeedBean.parseFilterMaskToMute(filterMask)
@@ -241,25 +267,39 @@ class ArticleRepository(
         emit(SelectedPlaylistMedia(medias, noMediaCount, articleIds.size - articles.size))
     }.flowOn(Dispatchers.IO)
 
-    class RefreshFeedsException(msg: String) : RuntimeException(msg)
+    class RefreshFeedsException private constructor(
+        val failedUrls: List<String>,
+        message: String,
+    ) : RuntimeException(message) {
+        companion object {
+            internal suspend fun forFeeds(urls: List<String>) = RefreshFeedsException(
+                failedUrls = urls,
+                message = getString(
+                    Res.string.rss_update_failed, urls.size,
+                    urls.joinToString(separator = "\n", limit = 10) { "-$it" },
+                ),
+            )
+        }
+    }
 
     override fun refreshArticleList(feedUrls: List<String>, full: Boolean): Flow<Unit> = flow {
         coroutineScope {
+            val batch = currentCoroutineContext()
             val semaphore = Semaphore(5)
             val failedUrls = feedUrls.map { feedUrl ->
                 async {
                     semaphore.withPermit {
                         try {
+                            // A cancelled sibling can release a permit before cancellation
+                            // has reached every waiter in the same refresh.
+                            batch.ensureActive()
                             val feed = feedDao.getFeed(feedUrl) ?: return@async null
                             val feedWithArticle = rssHelper.queryRssXml(
                                 feed = feed,
                                 full = full,
                                 latestLink = articleDao.queryLatestByFeedUrl(feedUrl)?.link,
                             )
-                            val refreshContext = currentCoroutineContext()
-                            withContext(NonCancellable) {
-                                // Cancel pending work, but let a save that has begun finish.
-                                refreshContext.ensureActive()
+                            saveFeedAndDispatchUpdates {
                                 feedDao.updateFeedWithArticleIfExists(feedWithArticle)
                             }
                             null
@@ -274,16 +314,7 @@ class ArticleRepository(
                 }
             }.awaitAll().filterNotNull()
             if (failedUrls.isNotEmpty()) {
-                throw RefreshFeedsException(
-                    getString(
-                        Res.string.rss_update_failed, failedUrls.size,
-                        failedUrls.joinToString(
-                            separator = "\n",
-                            limit = 10,
-                            transform = { "-$it" }
-                        ),
-                    )
-                )
+                throw RefreshFeedsException.forFeeds(failedUrls)
             }
             emit(Unit)
         }

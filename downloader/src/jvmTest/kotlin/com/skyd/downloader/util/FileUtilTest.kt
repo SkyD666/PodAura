@@ -2,6 +2,8 @@ package com.skyd.downloader.util
 
 import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.test.runTest
+import java.net.URI
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -35,6 +37,27 @@ class FileUtilTest {
                 "https://example.com/episode%2001.mp3?token=secret#part"
             ),
         )
+    }
+
+    @Test
+    fun publicationOnAFileSystemWithoutHardLinksCopiesWithoutReplacement() {
+        val directory = Files.createTempDirectory("exclusive-copy")
+        try {
+            // The JDK ZIP provider does not support hard links.
+            val uri = URI.create("jar:${directory.resolve("downloads.zip").toUri()}")
+            FileSystems.newFileSystem(uri, mapOf("create" to "true")).use { volume ->
+                val part = volume.getPath("/download.part").apply { writeText("download") }
+                val target = volume.getPath("/audio.mp3").apply { writeText("mine") }
+                assertFalse(publishPartWithoutReplacement(part = part, target = target))
+                assertEquals("mine", target.readText())
+                Files.delete(target)
+                assertTrue(publishPartWithoutReplacement(part = part, target = target))
+                assertEquals("download", target.readText())
+                assertEquals("download", part.readText())
+            }
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
     }
 
     @Test

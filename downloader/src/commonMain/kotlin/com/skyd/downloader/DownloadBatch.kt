@@ -174,7 +174,11 @@ internal suspend fun DownloadDao.submitBatch(
             attemptId = Uuid.random().toString(),
             metadata = item.metadata,
             constraints = item.constraints,
-        ).copy(batchId = batchId, requireFileResponse = item.requireFileResponse)
+        ).copy(
+            batchId = batchId,
+            requireFileResponse = item.requireFileResponse,
+            exclusiveTarget = true,
+        )
         newTasks[item.key] = task
         queuedTargets += QueuedBatchTarget(target = target, id = task.id)
     }
@@ -209,7 +213,7 @@ internal suspend fun DownloadDao.submitBatch(
     return DownloadBatchSubmission(receipt = receipt, queuedEntities = entities)
 }
 
-private suspend fun DownloadDao.availableBatchFileName(
+internal suspend fun DownloadDao.availableBatchFileName(
     target: DownloadTarget,
     reservedNames: Set<Pair<String, String>>,
 ): String {

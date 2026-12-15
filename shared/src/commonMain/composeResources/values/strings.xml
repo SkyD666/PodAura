@@ -135,6 +135,9 @@
     <string name="frequency_manual">Manual</string>
     <string name="rss_config_screen_sync_frequency">Sync frequency</string>
     <string name="share">Share</string>
+    <string name="desktop_sync_unmetered">Only on unmetered networks</string>
+    <string name="desktop_sync_external_power">Only on external power</string>
+    <string name="desktop_sync_after_quit">With scheduled sync enabled, the system can sync your subscriptions in the background even after you quit PodAura.</string>
     <string name="rss_config_screen_sync_wifi_constraint">Only on Wi-Fi</string>
     <string name="rss_config_screen_sync_charging_constraint">Only when charging</string>
     <string name="rss_config_screen_sync_battery_not_low_constraint">Only not in low battery mode</string>

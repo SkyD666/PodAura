@@ -6,6 +6,7 @@ import androidx.room3.Room
 import androidx.room3.executeSQL
 import androidx.room3.useWriterConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.downloader.DownloadEnqueueResult
 import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.podaura.model.bean.article.ArticleBean
 import com.skyd.podaura.model.bean.article.EnclosureBean
@@ -66,7 +67,7 @@ class ArticleSelectionViewModelTest {
             override suspend fun download(
                 url: String, path: String, fileName: String?,
                 articleDownloadSource: ArticleDownloadSource?, constraints: DownloadConstraints,
-            ): String = error("Unexpected real download")
+            ): DownloadEnqueueResult = error("Unexpected real download")
         }
         articleRepo = ArticleRepository(
             database.feedDao(), database.articleDao(), RssHelper {}, PagingConfig(20),
@@ -98,7 +99,11 @@ class ArticleSelectionViewModelTest {
         var preparations = 0
         val downloader = SelectedArticleDownloader(
             getTasks = { preparations++; gate.await(); emptyList() },
-            fileExists = { true }, directory = { _, _ -> "/downloads" }, enqueue = { queued++ },
+            fileExists = { true }, directory = { _, _ -> "/downloads" },
+            enqueue = {
+                queued++
+                true
+            },
         )
         send(ArticleIntent.Selection.Enter("episode-0"))
         assertEquals(setOf("episode-0"), awaitSelection { it.active }.selectedIds)
@@ -132,7 +137,10 @@ class ArticleSelectionViewModelTest {
         insertEpisodes(100)
         val downloader = SelectedArticleDownloader(
             getTasks = { emptyList() }, fileExists = { true }, directory = { _, _ -> "/downloads" },
-            enqueue = { check(it.source.articleId != "episode-0") },
+            enqueue = {
+                check(it.source.articleId != "episode-0")
+                true
+            },
         )
         send(ArticleIntent.Selection.Enter())
         awaitSelection { it.active }
@@ -183,7 +191,11 @@ class ArticleSelectionViewModelTest {
         var queued = 0
         val nextDownloader = SelectedArticleDownloader(
             getTasks = { emptyList() }, fileExists = { true },
-            directory = { _, _ -> "/downloads" }, enqueue = { queued++ },
+            directory = { _, _ -> "/downloads" },
+            enqueue = {
+                queued++
+                true
+            },
         )
         val event = async(start = CoroutineStart.UNDISPATCHED) { awaitEvent() }
         send(ArticleIntent.Selection.Download(state.selectedIds, nextDownloader))
@@ -208,7 +220,11 @@ class ArticleSelectionViewModelTest {
                 gate.await()
                 emptyList()
             },
-            fileExists = { true }, directory = { _, _ -> "/downloads" }, enqueue = { queued++ },
+            fileExists = { true }, directory = { _, _ -> "/downloads" },
+            enqueue = {
+                queued++
+                true
+            },
         )
         send(ArticleIntent.Selection.Enter())
         awaitSelection { it.active }
@@ -467,6 +483,7 @@ class ArticleSelectionViewModelTest {
                     try { CompletableDeferred<Unit>().await() } finally { cancelled.complete(Unit) }
                 }
                 queued++
+                true
             },
         )
         val ids = setOf("episode-0", "episode-1", "episode-2")

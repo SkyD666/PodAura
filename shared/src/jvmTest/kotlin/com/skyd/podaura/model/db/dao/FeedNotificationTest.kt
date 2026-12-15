@@ -8,10 +8,13 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
 import com.skyd.podaura.model.bean.article.ArticleBean
 import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
+import com.skyd.podaura.model.bean.article.EnclosureBean
+import com.skyd.podaura.model.bean.download.autorule.AutoDownloadRuleBean
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.feed.FeedWithArticleBean
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.instance
+import com.skyd.podaura.ui.notification.ArticleUpdatedManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -110,6 +113,17 @@ class FeedNotificationTest {
             single { database.autoDownloadRuleDao() }
         })
         database.feedDao().setFeed(FeedBean(url))
+        database.autoDownloadRuleDao().upsert(
+            AutoDownloadRuleBean(
+                feedUrl = url,
+                requireWifi = false,
+                requireBatteryNotLow = false,
+                requireCharging = false,
+                enabled = false,
+                maxDownloadCount = 0,
+                filterPattern = null,
+            )
+        )
         val existingArticles = listOf(
             ArticleBean("existing-guid", url, guid = "stable-guid", isRead = true, isFavorite = true),
             ArticleBean("existing-link", url, link = "$url/old", isRead = true, isFavorite = true),
@@ -120,20 +134,31 @@ class FeedNotificationTest {
             it.copy(articleId = "parsed-${it.articleId}", title = "Updated", isRead = false, isFavorite = false)
                 .withEnclosures()
         }
-        val newArticle = ArticleBean("new", url, guid = "new-guid").withEnclosures()
-        val repeatedArticle = newArticle.copy(article = newArticle.article.copy(articleId = "parsed-new"))
+        val cover = EnclosureBean(articleId = "new", url = "$url/cover.png", length = 1, type = "image/png")
+        val newArticle = ArticleBean(articleId = "new", feedUrl = url, guid = "new-guid")
+            .withEnclosures().copy(enclosures = listOf(cover))
+        val repeatedArticle = newArticle.copy(
+            article = newArticle.article.copy(articleId = "parsed-new"),
+            enclosures = listOf(
+                EnclosureBean(articleId = "parsed-new", url = "$url/episode.mp3", length = 1, type = "audio/mpeg")
+            ),
+        )
         // A full refresh can include old entries and repeated entries in the same response.
-        assertTrue(
-            database.feedDao().updateFeedWithArticleIfExists(
-                FeedWithArticleBean(FeedBean(url), refreshedArticles + newArticle + repeatedArticle)
-            )
+        val inserted = database.feedDao().updateFeedWithArticleIfExists(
+            FeedWithArticleBean(feed = FeedBean(url), articles = refreshedArticles + newArticle + repeatedArticle)
         )
+        assertEquals(listOf("new"), inserted.map { it.articleId })
+        assertEquals(
+            listOf(cover, repeatedArticle.enclosures.single().copy(articleId = "new")),
+            inserted.single().enclosures,
+        )
+        ArticleUpdatedManager.send(inserted)
         // Refreshing the same response again must not enqueue any existing articles.
-        assertTrue(
-            database.feedDao().updateFeedWithArticleIfExists(
-                FeedWithArticleBean(FeedBean(url), refreshedArticles + newArticle)
-            )
+        val repeated = database.feedDao().updateFeedWithArticleIfExists(
+            FeedWithArticleBean(feed = FeedBean(url), articles = refreshedArticles + newArticle)
         )
+        assertTrue(repeated.isEmpty())
+        ArticleUpdatedManager.send(repeated)
         existingArticles.forEach { original ->
             val stored = articleDao.getArticleListByIds(listOf(original.articleId)).single()
             assertEquals("Updated", stored.title)
@@ -141,9 +166,10 @@ class FeedNotificationTest {
             assertTrue(stored.isFavorite)
         }
         assertEquals("new", articleDao.queryArticleByGuid("new-guid", url)?.articleId)
-        withTimeout(30_000) {
+        withTimeout(5_000) {
+            ArticleUpdatedManager.flush()
             assertEquals(listOf("new"), notificationIds.await())
-            assertEquals(listOf("new"), autoDownloadIds.await())
+            assertFalse(autoDownloadIds.isCompleted, "Disabled rules should skip reading article bodies")
         }
     }
 
@@ -328,7 +354,8 @@ class FeedNotificationTest {
         )
         database.useWriterConnection { connection ->
             connection.executeSQL(
-                "INSERT OR IGNORE INTO Playlist VALUES ('playlist', 'Playlist', 0, 0, 0)"
+                "INSERT OR IGNORE INTO Playlist (playlistId, name, orderPosition, createTime, deleteMediaOnFinish) " +
+                        "VALUES ('playlist', 'Playlist', 0, 0, 0)"
             )
             connection.usePrepared(
                 "INSERT OR IGNORE INTO `Group` VALUES (?, 'Group', 1, 0)"

@@ -24,19 +24,20 @@ import com.skyd.podaura.model.preference.data.delete.KeepUnreadArticlesPreferenc
 import com.skyd.podaura.model.preference.dataStore
 import com.skyd.podaura.model.repository.article.DownloadArticleProtectionResolver
 import com.skyd.podaura.model.repository.feed.RssHelper
+import com.skyd.podaura.model.repository.feed.saveFeedAndDispatchUpdates
 import com.skyd.podaura.model.repository.feed.tryDeleteFeedIconFile
 import com.skyd.podaura.ui.notification.PlatformArticleNotification
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.copyTo
 import io.github.vinceglb.filekit.utils.div
 import io.github.vinceglb.filekit.utils.toPath
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlin.uuid.Uuid
 
 class FeedSheetRepository(
     private val groupDao: GroupDao,
@@ -67,7 +68,9 @@ class FeedSheetRepository(
                     )
                 )
             }
-            feedDao.replaceFeedUrl(oldUrl, feedWithArticleBean)
+            saveFeedAndDispatchUpdates {
+                feedDao.replaceFeedUrl(oldUrl = oldUrl, feedWithArticleBean = feedWithArticleBean)
+            }
             newFeed = feedDao.getFeedView(newUrl)
         }
         emit(newFeed)

@@ -23,7 +23,7 @@ expect fun DownloadDatabase.Companion.builder(): RoomDatabase.Builder<DownloadDa
 @ConstructedBy(DownloadDatabaseConstructor::class)
 @Database(
     entities = [DownloadEntity::class, DownloadBatchReceiptEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class DownloadDatabase : RoomDatabase() {
@@ -36,7 +36,7 @@ abstract class DownloadDatabase : RoomDatabase() {
 fun DownloadDatabase.Companion.instance(
     builder: RoomDatabase.Builder<DownloadDatabase>
 ): DownloadDatabase {
-    val migrations = arrayOf(Migration1To2(), Migration2To3(), Migration3To4())
+    val migrations = arrayOf(Migration1To2(), Migration2To3(), Migration3To4(), Migration4To5())
 
     return builder
         .addMigrations(*migrations)

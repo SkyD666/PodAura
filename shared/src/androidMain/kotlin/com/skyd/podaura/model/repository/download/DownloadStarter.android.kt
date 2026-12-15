@@ -43,7 +43,7 @@ class AndroidDownloadStarter private constructor(
         articleDownloadSource: ArticleDownloadSource?,
         automatic: Boolean,
         constraints: DownloadConstraints,
-    ) {
+    ): Boolean {
         val coordinator = permissionCoordinator
         val notificationsAllowed = if (automatic || coordinator == null) {
             true
@@ -54,7 +54,7 @@ class AndroidDownloadStarter private constructor(
                 coordinator != null &&
                 runCatching { coordinator.consumeSilentDownloadNotice() }
                     .getOrDefault(false)
-        super.download(
+        val queued = super.download(
             url = url,
             type = type,
             articleDownloadSource = articleDownloadSource,
@@ -64,6 +64,7 @@ class AndroidDownloadStarter private constructor(
         if (showSilentDownloadNotice) {
             withContext(Dispatchers.Main.immediate) { onNotificationPermissionDenied() }
         }
+        return queued
     }
 
     override fun openNotificationSettings() {

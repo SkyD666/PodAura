@@ -3,11 +3,11 @@ package com.skyd.podaura.ui.notification
 import com.skyd.fundation.di.get
 import com.skyd.podaura.ext.onSubList
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
-import com.skyd.podaura.model.bean.article.ArticleBean
+import com.skyd.podaura.model.bean.article.NewArticle
 import com.skyd.podaura.model.db.dao.ArticleDao
 import com.skyd.podaura.model.db.dao.ArticleNotificationRuleDao
 import com.skyd.podaura.model.db.dao.FeedDao
-import com.skyd.podaura.model.db.dao.download.AutoDownloadRuleDao
+import com.skyd.podaura.model.repository.download.AutoDownloadStarter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,53 +18,20 @@ object ArticleUpdatedManager {
     const val CHANNEL_ID = "articleNotification"
 
     private val scope = CoroutineScope(Dispatchers.IO)
-    private val batcher = ArticleUpdateBatcher(scope) { articleIds ->
-        deliverArticleUpdates(articleIds, ::sendNotification, ::autoDownload)
+    private val batcher = ArticleUpdateBatcher(scope) { articles ->
+        deliverArticleUpdates(
+            notify = { sendNotification(articles.map { it.articleId }) },
+            download = { AutoDownloadStarter.start(articles) },
+        )
     }
 
-    suspend fun send(articleIds: List<String>) = batcher.send(articleIds)
+    internal suspend fun send(articles: List<NewArticle>) = batcher.send(articles)
 
     suspend fun flush() = batcher.flush()
 
     internal suspend fun flush(delivery: ArticleUpdateDelivery) = batcher.flush(delivery)
 
     fun setImmediateDelivery(enabled: Boolean) = batcher.setImmediateDelivery(enabled)
-
-    private suspend fun autoDownload(articleIds: List<String>) {
-        val articleDao = get<ArticleDao>()
-        val autoDownloadRuleDao = get<AutoDownloadRuleDao>()
-        val feedUrlWithArticles = mutableMapOf<String, List<ArticleBean>>()
-
-        articleIds.onSubList { subArticleIds ->
-            val data = articleDao.getArticleListByIds(subArticleIds).groupBy { it.feedUrl }
-            data.forEach { (k, v) ->
-                val rule = autoDownloadRuleDao.getRuleByFeedUrl(k).first()
-                if (rule == null || !rule.enabled) return@forEach
-
-                val pattern = rule.filterPattern
-                val matchesArticles = mutableListOf<ArticleBean>()
-                if (pattern != null) {
-                    val regex = runCatching { Regex(pattern) }.getOrNull()
-                    if (regex != null) {
-                        matchesArticles += v.filter {
-                            regex.matches(it.title.orEmpty()) ||
-                                    regex.matches(it.description.orEmpty()) ||
-                                    regex.matches(it.content.orEmpty())
-                        }
-                    }
-                } else {
-                    matchesArticles += v
-                }
-                feedUrlWithArticles[k] = (feedUrlWithArticles[k].orEmpty() + matchesArticles)
-                    .sortedBy { -(it.updateAt ?: 0L) }
-                    .take(rule.maxDownloadCount.coerceAtLeast(0))
-            }
-        }
-
-        if (feedUrlWithArticles.isNotEmpty()) {
-            PlatformAutoDownload.autoDownload(feedUrlWithArticles)
-        }
-    }
 
     private suspend fun sendNotification(articleIds: List<String>) {
         val articleNotificationRuleDao = get<ArticleNotificationRuleDao>()
@@ -95,14 +62,13 @@ object ArticleUpdatedManager {
 }
 
 internal suspend fun deliverArticleUpdates(
-    articleIds: List<String>,
-    notify: suspend (List<String>) -> Unit,
-    download: suspend (List<String>) -> Unit,
+    notify: suspend () -> Unit,
+    download: suspend () -> Unit,
 ) {
     var failure: Exception? = null
     for (deliver in listOf(notify, download)) {
         try {
-            deliver(articleIds)
+            deliver()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -115,8 +81,4 @@ internal suspend fun deliverArticleUpdates(
 expect object PlatformArticleNotification {
     suspend fun requestPermission(showSettingsIfDenied: Boolean = true)
     suspend fun sendNotification(matchedData: List<Pair<String, ArticleNotificationRuleBean>>)
-}
-
-expect object PlatformAutoDownload {
-    suspend fun autoDownload(data: Map<String, List<ArticleBean>>)
 }

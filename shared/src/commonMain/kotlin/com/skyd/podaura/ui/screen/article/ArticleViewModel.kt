@@ -143,13 +143,11 @@ class ArticleViewModel(
                     }
                 },
             filterIsInstance<ArticleIntent.Refresh>().flatMapConcat { intent ->
-                articleRepo.requestRealFeedUrls(
+                articleRepo.refreshArticles(
                     feedUrls = intent.feedUrls,
                     groupIds = intent.groupIds,
                     articleIds = intent.articleIds,
-                ).flatMapConcat { realFeedUrls ->
-                    articleRepo.refreshArticleList(realFeedUrls, full = false)
-                }.map {
+                ).map {
                     ArticlePartialStateChange.RefreshArticleList.Success
                 }.startWith(ArticlePartialStateChange.RefreshArticleList.Loading).catchMap {
                     it.printStackTrace()

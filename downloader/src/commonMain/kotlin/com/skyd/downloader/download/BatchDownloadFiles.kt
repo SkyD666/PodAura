@@ -165,7 +165,9 @@ internal class BatchDownloadFiles(
 }
 
 internal fun downloadTaskFiles(entity: DownloadEntity, dao: DownloadDao): DownloadTaskFiles {
-    if (entity.batchId == null) return DownloadTaskFiles(entity)
+    if (!entity.exclusiveTarget) {
+        return DownloadTaskFiles(entity)
+    }
     return BatchDownloadFiles(
         entity = entity,
         savePublication = { digest, totalBytes ->
@@ -185,8 +187,11 @@ internal fun downloadTaskFiles(entity: DownloadEntity, dao: DownloadDao): Downlo
     )
 }
 
-internal suspend fun cleanCompletedDownloadFiles(dao: DownloadDao) {
+internal suspend fun cleanCompletedDownloadFiles(dao: DownloadDao, automaticOnly: Boolean = false) {
     for (entity in dao.findUncleanedPublications()) {
+        if (automaticOnly && !entity.automatic) {
+            continue
+        }
         downloadTaskFiles(entity = entity, dao = dao).finish()
     }
 }

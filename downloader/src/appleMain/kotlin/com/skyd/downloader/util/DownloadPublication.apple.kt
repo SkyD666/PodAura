@@ -7,6 +7,10 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import platform.darwin.COPYFILE_DATA
+import platform.darwin.COPYFILE_EXCL
+import platform.darwin.COPYFILE_NOFOLLOW_DST
+import platform.darwin.copyfile
 import platform.posix.EEXIST
 import platform.posix.S_IFMT
 import platform.posix.S_IFREG
@@ -21,12 +25,13 @@ internal actual fun publishPartWithoutReplacement(
     target: PlatformFile
 ): Boolean = part.withScopedAccess {
     target.withScopedAccess {
-        if (link(part.path, target.path) == 0) {
-            true
-        } else if (errno == EEXIST) {
-            false
-        } else {
-            throw DownloadPublicationException()
+        val flags = (COPYFILE_DATA or COPYFILE_EXCL or COPYFILE_NOFOLLOW_DST).toUInt()
+        when {
+            link(part.path, target.path) == 0 -> true
+            errno == EEXIST -> false
+            copyfile(from = part.path, to = target.path, state = null, flags = flags) == 0 -> true
+            errno == EEXIST -> false
+            else -> throw DownloadPublicationException()
         }
     }
 }
