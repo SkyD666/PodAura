@@ -6,7 +6,7 @@ import ai.koog.prompt.message.MessagePart
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.nano.capabilities.ArticleTargetContext
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
@@ -26,6 +26,7 @@ import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelection
 import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelectionValidator
 import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
 import com.skyd.podaura.nano.capabilities.filterValuesNotNull
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantError
@@ -51,7 +52,7 @@ import org.koin.dsl.module
 
 /** Validates selections against local evidence before the conversation submits them. */
 internal class DownloadCapability(
-    private val repository: IAssistantDownloadRepository,
+    private val repository: IDownloadQueueRepository,
     private val request: AssistantTurnRequest,
     private val scope: ArticleSearchScope,
     private val articleTargets: ArticleTargets,
@@ -220,7 +221,7 @@ internal class DownloadCapability(
             feeds().entries.take(entries).forEach { (id, feed) ->
                 add(buildJsonObject {
                     put("feedId", id)
-                    put("title", feed.title.take(labelChars))
+                    put("title", feed.title.toModelFeedText(labelChars))
                 })
             }
         })
@@ -309,7 +310,7 @@ internal class DownloadCapability(
 
 internal actual val downloadRuntimeModule = module {
     single<KoogPlanFactory>(named(DownloadHistoryCodec.capabilityId)) {
-        val downloads = get<IAssistantDownloadRepository>()
+        val downloads = get<IDownloadQueueRepository>()
         val subscriptions = get<IFeedRepository>()
         KoogPlanFactory { request, sources ->
             val scope = when (val context = request.context) {
@@ -319,7 +320,8 @@ internal actual val downloadRuntimeModule = module {
             }
             val articles =
                 ArticleTargets(sources.filterIsInstance<ArticleTargetSource>() + request.evidence.filterIsInstance<ArticleTargetSource>())
-            val feeds = sources.filterIsInstance<SubscriptionTargetSource>()
+            val feeds = sources.filterIsInstance<SubscriptionTargetSource>() +
+                    request.evidence.filterIsInstance<SubscriptionTargetSource>()
             DownloadCapability(
                 repository = downloads,
                 request = request,

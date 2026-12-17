@@ -1,8 +1,8 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.nano.capabilities.SubscriptionHistory
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadFeedReference
@@ -47,7 +47,7 @@ private fun downloadBatchId(conversationId: Uuid, originTurnId: Long): String =
 
 /** Owns download choices, batch submissions and the receipt projection into conversation history. */
 internal class DownloadConversation(
-    private val downloads: IAssistantDownloadRepository,
+    private val downloads: IDownloadQueueRepository,
 ) : ConversationCapability {
     override suspend fun evidence(
         conversation: ConversationHistory,
@@ -353,7 +353,7 @@ internal class DownloadConversation(
     private suspend fun submit(
         batch: String,
         attempt: DownloadSubmission,
-        targets: List<AssistantDownloadTarget>,
+        targets: List<DownloadTarget>,
     ): DownloadSubmission = try {
         val receipt =
             downloads.submit(batchId = batch, submissionId = attempt.id, targets = targets)
@@ -378,16 +378,16 @@ internal class DownloadConversation(
     }
 
     private fun DownloadSubmission.completed(
-        receipt: AssistantDownloadReceipt,
+        receipt: DownloadReceipt,
     ) = copy(
         receipt = DownloadOutcome(receipt = receipt, labelsByKey = labelsByKey),
         labelsByKey = emptyMap(),
         state = DownloadSubmissionState.FINISHED,
     )
 
-    private fun List<AssistantDownloadTarget>.labelsByKey() = associate { target ->
+    private fun List<DownloadTarget>.labelsByKey() = associate { target ->
         target.key to DownloadTargetLabel(
-            articleId = (target as? AssistantDownloadTarget.Attachment)?.articleId,
+            articleId = (target as? DownloadTarget.Attachment)?.articleId,
             fileName = downloadLinkLabel(target.url, maxLength = AssistantLimits.TITLE_CHARS),
         )
     }

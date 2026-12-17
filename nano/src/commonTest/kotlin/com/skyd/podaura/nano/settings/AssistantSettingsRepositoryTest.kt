@@ -41,12 +41,12 @@ class AssistantSettingsRepositoryTest {
     }
 
     @Test
-    fun legacyConfigurationCanSendImmediatelyWithItsSavedKey() = runTest {
+    fun persistedProfileCanSendImmediatelyWithItsSavedKey() = runTest {
         val preferences = PreferencesStore()
         val credentials = Credentials().apply { values["saved-key"] = "secret" }
         preferences.data.value = androidx.datastore.preferences.core.mutablePreferencesOf(
             androidx.datastore.preferences.core.stringPreferencesKey("nano.configuration.v1") to
-                """{"version":1,"baseUrl":"https://example.org/v1/","modelId":"model","credentialId":"saved-key","consentFor":"https://example.org/v1/"}"""
+                """{"version":4,"profiles":[{"configId":"profile-1","revision":1,"name":"model","protocol":"openai-compatible","baseUrl":"https://example.org/v1/","modelId":"model","credentialId":"saved-key"}],"activeProfileId":"profile-1"}"""
         )
         val repository = AssistantSettingsRepository(preferences, credentials)
         assertTrue(repository.snapshot().configured)

@@ -8,11 +8,6 @@ interface AssistantRuntime {
     val available: Boolean
     fun run(request: AssistantTurnRequest, connection: AssistantConnection): Flow<AssistantRunEvent>
 
-    suspend fun complete(
-        request: AssistantCompletionRequest,
-        connection: AssistantConnection
-    ): String = throw AssistantException(AssistantError.UNAVAILABLE)
-
     fun continueFromReceipt(
         request: AssistantTurnRequest,
         receipt: JsonObject,

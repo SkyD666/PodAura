@@ -1,10 +1,10 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOption
@@ -89,7 +89,7 @@ class DownloadConversationTest {
         }
         val repo = AssistantConversationRepository(
             modelRequests = ConversationModelRequests(runtime = runtime, settings = conversationSettings()),
-            capabilities = listOf(DownloadConversation(TestAssistantDownloadQueue())),
+            capabilities = listOf(DownloadConversation(TestDownloadQueue())),
             store = store,
             scope = backgroundScope,
         )
@@ -128,10 +128,7 @@ class DownloadConversationTest {
         val encoded = checkNotNull(DownloadHistoryCodec.encodeContent(content))
         assertEquals(Json.parseToJsonElement(payload), Json.parseToJsonElement(encoded.payload))
 
-        val qualified = payload.replace("\"type\":\"", "\"type\":\"old.package.")
-        assertEquals(content, DownloadHistoryCodec.decodeContent(record.copy(payload = qualified)))
-
-        val unknown = Json.encodeToString(record.copy(payload = payload.replace("\"DirectLink\"", "\"old.package.Other\"")))
+        val unknown = Json.encodeToString(record.copy(payload = payload.replace("\"DirectLink\"", "\"Other\"")))
         val codec = ConversationRecordCodec(listOf(DownloadHistoryCodec))
         assertEquals(unknown, assertIs<UnreadableContent>(codec.content(unknown)).raw)
     }
@@ -139,7 +136,7 @@ class DownloadConversationTest {
     @Test
     fun restoresCommittedAndMissingReceiptsWithoutSubmitting() = runTest {
         val store = InMemoryConversationStore()
-        val queue = TestAssistantDownloadQueue()
+        val queue = TestDownloadQueue()
         val codec = ConversationRecordCodec(listOf(DownloadHistoryCodec))
         val metadata = AssistantSessionState(lastTurnId = 1, lastStatus = AssistantTurnStatus.COMPLETED)
         val content = DownloadContent(
@@ -170,10 +167,38 @@ class DownloadConversationTest {
         assertFalse(repo.content().submissions.any { it.state == DownloadSubmissionState.SUBMITTING })
     }
 
+    @Test
+    fun restoresLegacyPreparingTurnAsStoppedWithoutSubmitting() = runTest {
+        val store = InMemoryConversationStore()
+        val queue = TestDownloadQueue()
+        val codec = ConversationRecordCodec(listOf(DownloadHistoryCodec))
+        val metadata = AssistantSessionState(lastTurnId = 1, lastStatus = AssistantTurnStatus.INTERRUPTED)
+        val turn = AssistantSessionTurn(
+            id = 1,
+            question = "Download this",
+            content = DownloadContent(preparing = true),
+            status = AssistantTurnStatus.INTERRUPTED,
+        )
+        store.commit(metadata = metadata, turn = codec.decode(codec.encode(id = metadata.id, value = turn)))
+        val assistant = Runtime { error("Restoring downloads cannot run the model") }
+        val repo = AssistantConversationRepository(
+            modelRequests = ConversationModelRequests(runtime = assistant, settings = conversationSettings()),
+            store = store,
+            scope = backgroundScope,
+            capabilities = listOf(DownloadConversation(queue)),
+        )
+        runCurrent()
+        val restored = repo.state.value.selected.turns.single()
+        assertEquals(AssistantTurnStatus.STOPPED, restored.status)
+        assertEquals(null, restored.content)
+        assertTrue(queue.calls.isEmpty())
+        assertTrue(assistant.requests.isEmpty())
+    }
+
     private fun AssistantConversationRepository.content(index: Int = state.value.selected.turns.lastIndex) =
         assertIs<DownloadContent>(state.value.selected.turns[index].content)
 
-    private val target = AssistantDownloadTarget.Attachment(articleId = "episode", url = "https://example.test/episode.mp3")
+    private val target = DownloadTarget.Attachment(articleId = "episode", url = "https://example.test/episode.mp3")
 
     private class Runtime(
         val respond: suspend FlowCollector<AssistantRunEvent>.(AssistantTurnRequest) -> Unit,
@@ -188,19 +213,19 @@ class DownloadConversationTest {
     }
 }
 
-internal class TestAssistantDownloadQueue(private val beforeSubmit: suspend () -> Unit = {}) : IAssistantDownloadRepository {
+internal class TestDownloadQueue(private val beforeSubmit: suspend () -> Unit = {}) : IDownloadQueueRepository {
     val calls = mutableListOf<Pair<String, String>>()
-    private val receipts = mutableMapOf<Pair<String, String>, AssistantDownloadReceipt>()
+    private val receipts = mutableMapOf<Pair<String, String>, DownloadReceipt>()
 
-    override suspend fun articlesByIds(articleIds: List<String>): List<AssistantDownloadArticle> = emptyList()
-    override suspend fun articlesInFeed(scope: AssistantDownloadScope): List<AssistantDownloadArticle> = emptyList()
+    override suspend fun articlesByIds(articleIds: List<String>): List<DownloadArticle> = emptyList()
+    override suspend fun articlesInFeed(scope: DownloadArticleScope): List<DownloadArticle> = emptyList()
     override suspend fun checkDirectLink(url: String) = true
 
     override suspend fun submit(
         batchId: String,
         submissionId: String,
-        targets: List<AssistantDownloadTarget>,
-    ): AssistantDownloadReceipt {
+        targets: List<DownloadTarget>,
+    ): DownloadReceipt {
         val key = batchId to submissionId
         calls += key
         beforeSubmit()
@@ -212,7 +237,7 @@ internal class TestAssistantDownloadQueue(private val beforeSubmit: suspend () -
         val new = matched - existing.keys
         val overLimit = new.size > remaining
         val queued = if (overLimit) emptyMap() else new
-        return AssistantDownloadReceipt(
+        return DownloadReceipt(
             batchId = batchId,
             submissionId = submissionId,
             queued = queued,

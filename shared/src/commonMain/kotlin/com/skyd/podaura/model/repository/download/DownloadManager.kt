@@ -34,8 +34,9 @@ class DownloadManager private constructor() : IDownloadManager, KoinComponent {
     private val downloader: Downloader by inject()
     private val log = Logger.withTag("DownloadManager")
 
-    val downloadInfoListFlow: Flow<List<DownloadInfoBean>> = downloader.observeDownloads()
-        .map { list -> list.map { it.toDownloadInfoBean() } }
+    val downloadInfoListFlow: Flow<List<DownloadInfoBean>> by lazy {
+        downloader.observeDownloads().map { list -> list.map { it.toDownloadInfoBean() } }
+    }
 
     override suspend fun download(
         url: String,

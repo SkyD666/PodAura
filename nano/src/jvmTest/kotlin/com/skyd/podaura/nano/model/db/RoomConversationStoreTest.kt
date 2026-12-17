@@ -5,6 +5,9 @@ import androidx.sqlite.execSQL
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
 import com.skyd.podaura.nano.capabilities.articles.model.bean.*
+import com.skyd.podaura.nano.capabilities.feeds.FeedActionResult
+import com.skyd.podaura.nano.capabilities.feeds.FeedManagementHistoryCodec
+import com.skyd.podaura.nano.capabilities.feeds.FeedManagementReceipt
 import com.skyd.podaura.nano.capabilities.feeds.model.FeedHistoryCodec
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.*
 import com.skyd.podaura.nano.capabilities.playlists.PlaylistCard
@@ -16,6 +19,7 @@ import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_REFERENCE_T
 import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TURN_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
+import com.skyd.podaura.nano.model.repository.conversation.InMemoryConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
 import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.runBlocking
@@ -23,7 +27,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -36,7 +42,9 @@ import kotlin.test.*
 import kotlin.uuid.Uuid
 
 class RoomConversationStoreTest {
-    private val codec = ConversationRecordCodec(listOf(ArticleHistoryCodec, FeedHistoryCodec, PlaylistHistoryCodec))
+    private val codec = ConversationRecordCodec(
+        listOf(ArticleHistoryCodec, FeedHistoryCodec, FeedManagementHistoryCodec, PlaylistHistoryCodec)
+    )
 
     @Test
     fun capturedDisplayFactsSurviveReopeningWithoutCapabilityDecoding() = runBlocking {
@@ -338,6 +346,70 @@ class RoomConversationStoreTest {
                 capabilityId = capabilityId,
                 limit = 1,
             ).map { it.id })
+
+            // Hidden saved tool receipts (historySnapshot() == null) remain queryable by capabilityId
+            // in both RoomConversationStore and InMemoryConversationStore.
+            val feedCapabilityId = FeedManagementHistoryCodec.capabilityId
+            val receipt = FeedManagementReceipt(
+                turn = 7L,
+                operation = "refresh_feeds",
+                toolSlot = "feed-action-7-1",
+                subscriptionId = "managed-7-1",
+                result = FeedActionResult(
+                    data = buildJsonObject {
+                        put("outcome", "PARTIAL")
+                        put("failed", 1)
+                    },
+                    failedUrls = listOf("https://example.test/feed"),
+                ),
+            )
+            val unknownFeedRecord = Json.encodeToString(
+                CapabilityRecord(capabilityId = feedCapabilityId, version = 99, payload = "{}", fallback = "")
+            )
+            val feedTurns = listOf(
+                AssistantSessionTurn(
+                    id = 7L,
+                    question = "Refresh",
+                    reply = "One failed.",
+                    content = AssistantReplyContent(
+                        parts = emptyList(),
+                        kind = AssistantAnswerKind.RESULTS,
+                        text = "One failed.",
+                        savedResults = listOf(receipt),
+                    ),
+                    status = AssistantTurnStatus.COMPLETED,
+                ),
+                AssistantSessionTurn(
+                    id = 8L,
+                    question = "Corrupt",
+                    content = UnreadableContent(raw = unknownFeedRecord, fallback = ""),
+                    status = AssistantTurnStatus.COMPLETED,
+                ),
+            )
+            store.commitTurns(id = metadata.id, turns = feedTurns)
+            assertNull(receipt.historySnapshot())
+            assertEquals(
+                listOf(7L),
+                store.recentCapabilityTurns(
+                    id = metadata.id,
+                    capabilityId = feedCapabilityId,
+                    beforeTurnId = 15L,
+                    limit = 5,
+                ).map { it.id },
+            )
+            val memory = InMemoryConversationStore()
+            memory.open()
+            memory.commit(metadata = metadata)
+            memory.commitTurns(id = metadata.id, turns = feedTurns)
+            assertEquals(
+                listOf(7L),
+                memory.recentCapabilityTurns(
+                    id = metadata.id,
+                    capabilityId = feedCapabilityId,
+                    beforeTurnId = 15L,
+                    limit = 5,
+                ).map { it.id },
+            )
         } finally {
             store.close()
             directory.deleteRecursively()

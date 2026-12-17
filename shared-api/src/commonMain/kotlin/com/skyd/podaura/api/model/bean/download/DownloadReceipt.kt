@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /** Queued and existing entries map target keys to IDs in the application's download queue. */
 @Serializable
-data class AssistantDownloadReceipt(
+data class DownloadReceipt(
     val batchId: String,
     val submissionId: String,
     val queued: Map<String, String>,

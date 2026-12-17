@@ -1,7 +1,5 @@
 package com.skyd.podaura.nano.runtime.client
 
-import ai.koog.agents.core.tools.ToolDescriptor
-import ai.koog.prompt.Prompt
 import ai.koog.prompt.executor.clients.ConnectionTimeoutConfig
 import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
 import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
@@ -13,13 +11,10 @@ import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.streaming.StreamFrame
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.runtime.NanoHttpFactory
-import com.skyd.podaura.nano.runtime.normalizeResponsesFrames
-import kotlinx.coroutines.flow.Flow
 import ai.koog.prompt.executor.clients.openai.base.models.Content as OpenAIContent
 
 internal fun nanoModel(modelId: String, responses: Boolean = false) = LLModel(
@@ -35,7 +30,6 @@ internal fun nanoModel(modelId: String, responses: Boolean = false) = LLModel(
 internal fun nanoOpenAiClient(
     connection: AssistantConnection,
     httpFactory: NanoHttpFactory,
-    responses: Boolean,
     timeoutConfig: ConnectionTimeoutConfig,
 ): OpenAILLMClient = object : OpenAILLMClient(
     apiKey = connection.apiKey,
@@ -47,15 +41,6 @@ internal fun nanoOpenAiClient(
     ),
     httpClientFactory = httpFactory,
 ) {
-    override fun executeStreaming(
-        prompt: Prompt,
-        model: LLModel,
-        tools: List<ToolDescriptor>
-    ): Flow<StreamFrame> {
-        val frames = super.executeStreaming(prompt = prompt, model = model, tools = tools)
-        return if (responses) frames.normalizeResponsesFrames() else frames
-    }
-
     // Koog 1.3 eagerly parses function arguments while converting provider responses.
     // Retain the raw string so malformed calls reach our budget gate before decoding.
     override fun processProviderChatResponse(response: OpenAIChatCompletionResponse): List<Message.Assistant> {

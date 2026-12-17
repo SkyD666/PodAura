@@ -1,6 +1,6 @@
 package com.skyd.podaura.nano.capabilities.downloads.model
 
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.nano.capabilities.SubscriptionReference
 import kotlinx.serialization.Serializable
 
@@ -11,7 +11,7 @@ data class DownloadChoice(val id: String, val title: String, val options: List<D
 data class DownloadOption(
     val id: String,
     val title: String,
-    val targets: List<AssistantDownloadTarget>
+    val targets: List<DownloadTarget>
 )
 
 @Serializable

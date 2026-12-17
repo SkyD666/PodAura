@@ -17,7 +17,6 @@ import com.skyd.podaura.model.bean.download.autorule.AutoDownloadRuleBean
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.SearchDomainDatabase
-import com.skyd.podaura.model.db.dao.FeedDao
 import com.skyd.podaura.model.db.instance
 import com.skyd.podaura.model.preference.createDataStore
 import com.skyd.podaura.model.preference.data.medialib.MediaLibLocationPreference
@@ -213,23 +212,19 @@ class DesktopSyncIntegrationTest {
                     )
                 }
             }
-            koin.declare(FeedRefreshStorage(root.path) { host.awaitLock("refresh") })
+            val beforeRefreshLock = AtomicReference<suspend () -> Unit>()
+            koin.declare(FeedRefreshStorage(root.path) {
+                beforeRefreshLock.getAndSet(null)?.invoke()
+                host.awaitLock("refresh")
+            })
             suspend fun wake() = withTimeout(20_000) {
                 assertNotNull(DesktopSync.acquire(host = host, background = true)).use { it.runBackground() }
                 assertTrue(host.locks.isEmpty())
             }
             // A failure before the first request leaves the same slot due for the next wake.
-            val feedDao = articles.feedDao()
-            val nextFeedRead = AtomicReference<suspend () -> Unit>()
-            nextFeedRead.set { error("Feed list unavailable") }
-            koin.declare<FeedDao>(object : FeedDao by feedDao {
-                override suspend fun getAllUnmutedFeedUrl(): List<String> {
-                    nextFeedRead.getAndSet(null)?.invoke()
-                    return feedDao.getAllUnmutedFeedUrl()
-                }
-            })
+            beforeRefreshLock.set { error("Refresh lock unavailable") }
             wake()
-            assertNull(nextFeedRead.get())
+            assertNull(beforeRefreshLock.get())
             assertTrue("/rss" !in requests.keys)
             assertEquals(DesktopSyncHistory(), DesktopSyncHistory.read(root.path))
             wake()
@@ -295,7 +290,7 @@ class DesktopSyncIntegrationTest {
             // Re-enable sync while the cancelled refresh is still cleaning up.
             recorded.copy(lastRun = 0).save(root.path)
             var checksAtCancellation = 0
-            nextFeedRead.set {
+            beforeRefreshLock.set {
                 try {
                     store.edit { it[RssSyncFrequencyPreference.key] = RssSyncFrequencyPreference.MANUAL }
                     awaitCancellation()
@@ -307,7 +302,7 @@ class DesktopSyncIntegrationTest {
                 }
             }
             wake()
-            assertNull(nextFeedRead.get())
+            assertNull(beforeRefreshLock.get())
             assertEquals(
                 expected = checksAtCancellation,
                 actual = host.conditionChecks.get(),

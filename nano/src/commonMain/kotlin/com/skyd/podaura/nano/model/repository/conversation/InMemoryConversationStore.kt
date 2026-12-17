@@ -2,6 +2,7 @@ package com.skyd.podaura.nano.model.repository.conversation
 
 import com.skyd.podaura.nano.model.bean.TurnAttachments
 import com.skyd.podaura.nano.model.bean.allParts
+import com.skyd.podaura.nano.model.bean.capabilityIdOrNull
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
@@ -119,7 +120,7 @@ class InMemoryConversationStore : ConversationStore {
     ) = mutex.withLock {
         records[id]?.turns.orEmpty().filter { (val id, val content) ->
             id < beforeTurnId && content.allParts().any { part ->
-                part.historySnapshot()?.capabilityId == capabilityId
+                part.capabilityIdOrNull() == capabilityId
             }
         }.takeLast(limit).map(AssistantSessionTurn::forModelHistory)
     }

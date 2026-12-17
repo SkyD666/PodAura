@@ -1,6 +1,6 @@
 package com.skyd.podaura.nano.capabilities.downloads.selection
 
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadExclusion
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonIgnoreUnknownKeys
 
 data class ValidatedDownloadPlan(
-    val targets: List<AssistantDownloadTarget>,
+    val targets: List<DownloadTarget>,
     val choices: List<DownloadChoice>,
     val issues: List<DownloadIssue>,
     val resolvedChoiceIds: Set<String> = emptySet(),

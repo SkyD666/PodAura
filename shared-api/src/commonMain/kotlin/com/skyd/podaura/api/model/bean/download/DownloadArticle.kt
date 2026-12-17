@@ -1,13 +1,13 @@
 package com.skyd.podaura.api.model.bean.download
 
-data class AssistantDownloadArticle(
+data class DownloadArticle(
     val articleId: String,
     val title: String,
     val feedUrl: String,
-    val attachments: List<AssistantDownloadAttachment>,
+    val attachments: List<DownloadAttachment>,
 )
 
-data class AssistantDownloadAttachment(
+data class DownloadAttachment(
     val url: String,
     val type: String?,
     val length: Long,

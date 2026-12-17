@@ -24,7 +24,6 @@ internal data class ArticleReferences(
     val items: List<ArticleReference>,
     val selectedId: String? = null,
     val pendingField: ArticleField? = null,
-    val lastDisplayedTitle: ArticleReference? = null,
     val needsSelection: Boolean = pendingField != null,
     val choiceIds: List<String> = emptyList(),
 ) : AssistantContent {
@@ -33,8 +32,7 @@ internal data class ArticleReferences(
             it.id.encodeToByteArray().size + it.title.encodeToByteArray().size +
                     (it.displayedTitle?.encodeToByteArray()?.size ?: 0) + 32
         } + (selectedId?.encodeToByteArray()?.size ?: 0) +
-                (lastDisplayedTitle?.let { it.id.encodeToByteArray().size + it.title.encodeToByteArray().size }
-                    ?: 0) + choiceIds.sumOf { it.encodeToByteArray().size + 8 } + 128
+                choiceIds.sumOf { it.encodeToByteArray().size + 8 } + 128
 
     override fun historySnapshot() = AssistantHistorySnapshot(
         capabilityId = ArticleSearchContent.CAPABILITY_ID,
@@ -44,9 +42,6 @@ internal data class ArticleReferences(
 
     fun forPrompt() = copy(
         items = items.map { it.copy(displayedTitle = it.displayedTitle?.forArticlePrompt(200)) },
-        lastDisplayedTitle = lastDisplayedTitle?.let {
-            ArticleReference(id = it.id, title = it.title.forArticlePrompt(200))
-        },
     )
 
     override fun promptHistorySnapshot() = forPrompt().historySnapshot()
@@ -58,7 +53,7 @@ internal data class ArticleReferences(
                 val decoded =
                     runCatching { articleHistoryJson.decodeFromString<ArticleReferences>(snapshot.payload) }
                         .getOrNull() ?: return null
-                val state = if (snapshot.summary.startsWith(REFERENCE_KIND_PREFIX) &&
+                return if (snapshot.summary.startsWith(REFERENCE_KIND_PREFIX) &&
                     snapshot.summary.removePrefix(REFERENCE_KIND_PREFIX) != AssistantAnswerKind.CLARIFICATION.name
                 ) {
                     decoded.copy(
@@ -67,18 +62,9 @@ internal data class ArticleReferences(
                         needsSelection = false,
                         choiceIds = emptyList(),
                     )
-                } else decoded
-                val legacy = state.lastDisplayedTitle ?: return state
-                return state.copy(
-                    items = state.items.map { item ->
-                        if (item.id == legacy.id) {
-                            item.copy(displayedTitle = item.displayedTitle ?: legacy.title)
-                        } else {
-                            item
-                        }
-                    },
-                    lastDisplayedTitle = null,
-                )
+                } else {
+                    decoded
+                }
             }
             val items = ArticleSearchContent.historyArticles(snapshot)
                 .take(ArticleSearchLimits.RECOMMENDATIONS)

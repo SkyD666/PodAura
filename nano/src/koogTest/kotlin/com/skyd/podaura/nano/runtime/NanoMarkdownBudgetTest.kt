@@ -8,8 +8,8 @@ import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -39,9 +39,12 @@ class NanoMarkdownBudgetTest {
     fun structuredOutputBoundaryAccepts8000AndRejects8001() = runTest {
         val valid = AssistantOutput(kind = AssistantAnswerKind.CLARIFICATION, text = "x".repeat(8_000))
         assertEquals(valid.text, validateOutput(selection = valid, capabilities = emptyList()).text)
-        assertEquals(AssistantError.INVALID_OUTPUT, assertFailsWith<AssistantException> {
-            validateOutput(selection = valid.copy(text = valid.text + "x"), capabilities = emptyList())
-        }.error)
+        assertEquals(
+            AssistantError.INVALID_OUTPUT,
+            assertFailsWith<AssistantException> {
+                validateOutput(selection = valid.copy(text = valid.text + "x"), capabilities = emptyList())
+            }.error,
+        )
     }
 
     @Test
@@ -69,19 +72,17 @@ class NanoMarkdownBudgetTest {
         withContext(Dispatchers.Default) {
             val prompts = AssistantPrompts(request = AssistantTurnRequest("hello"), catalog = CapabilityCatalog(emptyList()))
             for (responses in listOf(false, true)) {
-                val script = if (responses) HttpScript(responsesReply(responsesMessage("OK")), responsesStream())
-                else HttpScript(chatCompletion("OK"), chatSse())
+                val script = if (responses) {
+                    HttpScript(responsesReply(responsesMessage("OK")))
+                } else {
+                    HttpScript(chatCompletion("OK"))
+                }
                 NanoTransport(
                     connection = if (responses) astra() else testConnection(),
                     baseClient = script.client(),
                 ).use { transport ->
                     val executor = BudgetedExecutor(transport.executor)
                     executor.execute(prompt = prompts.snapshot(final = true), model = transport.model, tools = emptyList())
-                    collectReply(executor.executeStreaming(
-                        prompt = prompts.snapshot(final = true),
-                        model = transport.model,
-                        tools = emptyList(),
-                    )) {}
                 }
                 val field = if (responses) "max_output_tokens" else "max_completion_tokens"
                 script.requests.forEach { assertEquals(16_384, it[field]?.jsonPrimitive?.int) }
@@ -99,40 +100,4 @@ class NanoMarkdownBudgetTest {
             }
         }
     }
-    @Test
-    fun incompleteStreamsAreRejected() = runTest { withContext(Dispatchers.Default) {
-        val chat = chatSse()
-        val cases = listOf(
-            testConnection() to listOf(
-                chatSse(finishReason = null),
-                chat.copy(body = chat.body.removeSuffix("data: [DONE]\n\n")),
-                chat.copy(body = chat.body + "data: [DONE]\n\n"),
-            ),
-            astra() to listOf(
-                responsesStream(terminal = false),
-                responsesStream(duplicate = true),
-                responsesStream(terminalType = "response.failed"),
-                responsesStream(terminalType = "response.incomplete"),
-                responsesStream(status = "incomplete"),
-                responsesStream(finalText = "Different final text."),
-                HttpReply(responsesStream().body + "data: [DONE]\n\n", sse = true),
-            ),
-        )
-        val prompt = AssistantPrompts(
-            request = AssistantTurnRequest("What happened?"),
-            catalog = CapabilityCatalog(emptyList()),
-        ).snapshot(final = true)
-        for ((connection, replies) in cases) {
-            for (reply in replies) {
-                NanoTransport(connection = connection, baseClient = HttpScript(reply).client()).use { transport ->
-                    val executor = BudgetedExecutor(transport.executor)
-                    val failure = assertFailsWith<AssistantException> {
-                        collectReply(executor.executeStreaming(prompt = prompt, model = transport.model, tools = emptyList())) {}
-                    }
-                    assertEquals(AssistantError.STREAM_INTERRUPTED, failure.error)
-                }
-            }
-        }
-    } }
-
 }

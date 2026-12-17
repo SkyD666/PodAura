@@ -379,7 +379,7 @@ class AssistantSettingsScreenTest {
                 waitUntil { fixture.model.viewState.value.saved.readError != null }
                 capture("corrupt")
                 fixture.preferences.values.value = mutablePreferencesOf(
-                    stringPreferencesKey("nano.configuration.v1") to """{"version":1,"configId":"legacy","revision":2,"baseUrl":"https://api.anthropic.com/v1/","modelId":"old-model"}""",
+                    stringPreferencesKey("nano.configuration.v1") to """{"version":4,"profiles":[{"configId":"manual","revision":2,"name":"old-model","protocol":"openai-compatible","baseUrl":"https://api.anthropic.com/v1/","modelId":"old-model"}],"activeProfileId":"manual"}""",
                 )
                 onNodeWithText(fixture.reload).performClick()
                 waitUntil { fixture.model.viewState.value.saved.readError == null }

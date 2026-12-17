@@ -30,6 +30,11 @@ internal class ConversationPendingChanges(private val clock: () -> Long) {
 
     fun dueIds() = changes.filterValues { it.due <= clock() }.keys.toList()
 
+    fun nextDueDelayMillis(): Long? {
+        val earliest = changes.values.minOfOrNull { it.due } ?: return null
+        return (earliest - clock()).coerceAtLeast(0L)
+    }
+
     fun stageDraft(
         metadata: AssistantSessionState,
         text: String,

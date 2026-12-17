@@ -30,6 +30,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.uuid.Uuid
 
+private const val FORMAT_VERSION = 4
+
 /** One versioned preference outside the application's exported @Preference registry. */
 class AssistantSettingsRepository(
     private val dataStore: DataStore<Preferences>,
@@ -70,10 +72,7 @@ class AssistantSettingsRepository(
     val profiles: Flow<AssistantProfiles> = reloads.flatMapLatest {
         dataStore.data.map { it[key] }.distinctUntilChanged().map { raw ->
             try {
-                val decoded = decode(raw)
-                val catalog = if (decoded.version < 4) {
-                    mutex.withLock { read() }
-                } else decoded
+                val catalog = decode(raw)
                 AssistantProfiles(
                     profiles = catalog.profiles.map { it.settings() },
                     activeProfileId = catalog.activeProfileId,
@@ -251,11 +250,7 @@ class AssistantSettingsRepository(
         )
     }
 
-    private suspend fun read(): Catalog {
-        val catalog = decode(dataStore.data.first()[key])
-        if (catalog.version == 4) return catalog
-        return catalog.copy(version = 4).also { write(it) }
-    }
+    private suspend fun read(): Catalog = decode(dataStore.data.first()[key])
 
     private suspend fun write(catalog: Catalog) {
         dataStore.edit { it[key] = json.encodeToString(catalog) }
@@ -274,57 +269,41 @@ class AssistantSettingsRepository(
         ?: throw ConfigurationReadException(AssistantConfigurationReadError.UNKNOWN_PROTOCOL)
 
     private fun decode(raw: String?): Catalog {
-        if (raw == null) return Catalog(version = 4, profiles = emptyList(), activeProfileId = null)
+        if (raw == null) return Catalog(version = FORMAT_VERSION, profiles = emptyList(), activeProfileId = null)
         try {
             val fields = json.parseToJsonElement(raw).jsonObject
-            val version = fields["version"]?.let { it.jsonPrimitive.intOrNull ?: corrupt() } ?: 1
-            if (version > 4) throw ConfigurationReadException(AssistantConfigurationReadError.NEWER_FORMAT)
-            if (version !in 1..4) corrupt()
-            val catalog = if (version == 4) {
-                json.decodeFromString<Catalog>(raw)
-            } else {
-                val legacy = json.decodeFromString<Stored>(raw)
-                val profile = legacy.copy(
-                    configId = legacy.configId ?: Uuid.random().toString(),
-                    revision = if (legacy.configId == null) 1 else legacy.revision,
-                    name = legacy.modelId,
-                    protocol = if (version == 1) AssistantProtocol.OPENAI_COMPATIBLE.id else legacy.protocol,
-                    reasoningEffort = if (version >= 3) legacy.reasoningEffort else null,
-                )
-                val needsDefaultEffort = version < 3 && supportsAssistantReasoningEffort(
-                    baseUrl = profile.baseUrl,
-                    modelId = profile.modelId,
-                    protocol = profile.connectionProtocol(),
-                )
-                val upgraded = if (needsDefaultEffort) {
-                    profile.copy(reasoningEffort = AssistantReasoningEffort.LOW.id)
-                } else profile
-                Catalog(
-                    version = version,
-                    profiles = listOf(upgraded),
-                    activeProfileId = upgraded.configId
-                )
-            }
+            val version = fields["version"]?.jsonPrimitive?.intOrNull ?: corrupt()
+            if (version > FORMAT_VERSION) throw ConfigurationReadException(AssistantConfigurationReadError.NEWER_FORMAT)
+            if (version != FORMAT_VERSION) corrupt()
+            val catalog = json.decodeFromString<Catalog>(raw)
             val ids = mutableSetOf<String>()
             val credentials = mutableSetOf<String>()
             for (profile in catalog.profiles) {
                 val id = profile.configId
                 if (id.isNullOrBlank() || !ids.add(id) || !validLabel(profile.name) ||
                     !validLabel(profile.modelId) || profile.revision < 0
-                ) corrupt()
+                ) {
+                    corrupt()
+                }
                 if (profile.credentialId != null && !credentials.add(profile.credentialId)) corrupt()
                 val protocol = profile.connectionProtocol()
                 normalizeAssistantBaseUrl(input = profile.baseUrl, protocol = protocol)
                 val supported = supportsAssistantReasoningEffort(
-                    baseUrl = profile.baseUrl, modelId = profile.modelId, protocol = protocol
+                    baseUrl = profile.baseUrl,
+                    modelId = profile.modelId,
+                    protocol = protocol,
                 )
                 if (supported && profile.reasoningEffort?.let(AssistantReasoningEffort::fromId) == null ||
                     !supported && profile.reasoningEffort != null
-                ) corrupt()
+                ) {
+                    corrupt()
+                }
             }
             if (catalog.activeProfileId == null && ids.isNotEmpty() ||
                 catalog.activeProfileId != null && catalog.activeProfileId !in ids
-            ) corrupt()
+            ) {
+                corrupt()
+            }
             return catalog
         } catch (failure: ConfigurationReadException) {
             throw failure

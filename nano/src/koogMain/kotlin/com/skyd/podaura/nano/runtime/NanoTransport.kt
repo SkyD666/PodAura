@@ -71,7 +71,6 @@ internal class NanoTransport(
                 AssistantProtocol.OPENAI_COMPATIBLE -> nanoOpenAiClient(
                     connection = connection,
                     httpFactory = httpFactory,
-                    responses = responses,
                     timeoutConfig = timeoutConfig,
                 )
 

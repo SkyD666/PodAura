@@ -158,6 +158,6 @@ private fun issueText(issue: DownloadIssue): String = when (issue.kind) {
     DownloadIssueKind.STALE_CHOICE -> stringResource(Res.string.nano_download_stale_choice)
     DownloadIssueKind.CLARIFICATION_REQUIRED -> stringResource(
         Res.string.nano_download_clarification_required,
-        issue.title
+        issue.scopeClarification?.feed?.title ?: issue.title
     )
 }

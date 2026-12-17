@@ -1,9 +1,8 @@
 package com.skyd.podaura.nano.capabilities.feeds.model.repository
 
-import com.fleeksoft.ksoup.Ksoup
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
+import com.skyd.podaura.api.model.bean.feed.FeedRecord
 import com.skyd.podaura.api.model.repository.IFeedRepository
-import com.skyd.podaura.nano.capabilities.displayTitle
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchError
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchLimits
 import com.skyd.podaura.nano.core.AssistantException
@@ -17,20 +16,11 @@ class LocalFeedSearchRepository(private val repository: IFeedRepository) {
         search(FeedQuery(withinFeedUrls = listOf(feedUrl), limit = 1))
             .any { it.url == feedUrl }
 
-    internal suspend fun search(query: FeedQuery): List<LocalFeed> = withContext(Dispatchers.IO) {
+    internal suspend fun search(query: FeedQuery): List<FeedRecord> = withContext(Dispatchers.IO) {
         try {
             require(query.limit in 1..FeedSearchLimits.SEARCH_RESULTS + 1)
             require(query.keywords.size <= 6 && query.keywords.all { it.isNotBlank() && it.length <= 80 })
-            repository.query(query).take(query.limit).map { record ->
-                fun String.plain(limit: Int) = Ksoup.parse(take(16_384)).text().take(limit)
-                LocalFeed(
-                    record.url,
-                    record.displayTitle(),
-                    (record.customDescription?.takeIf(String::isNotBlank) ?: record.description)
-                        .orEmpty().plain(FeedSearchLimits.DESCRIPTION_CHARS),
-                    record.muted,
-                )
-            }
+            repository.query(query).take(query.limit)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -38,10 +28,3 @@ class LocalFeedSearchRepository(private val repository: IFeedRepository) {
         }
     }
 }
-
-internal data class LocalFeed(
-    val url: String,
-    val title: String,
-    val description: String,
-    val muted: Boolean
-)

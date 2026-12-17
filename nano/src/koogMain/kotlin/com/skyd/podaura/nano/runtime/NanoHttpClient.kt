@@ -7,8 +7,6 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantProtocol
 import com.skyd.podaura.nano.core.AssistantReasoningEffort
-import com.skyd.podaura.nano.runtime.client.AnthropicStreamGuard
-import com.skyd.podaura.nano.runtime.client.GeminiStreamGuard
 import com.skyd.podaura.nano.runtime.client.NanoAnthropicExchange
 import com.skyd.podaura.nano.runtime.client.NanoGeminiExchange
 import io.ktor.client.HttpClient
@@ -28,8 +26,7 @@ internal class NanoHttpFactory(
     private val reasoningEffort: AssistantReasoningEffort? = null,
     private val protocol: AssistantProtocol = AssistantProtocol.OPENAI_COMPATIBLE,
     private val gemini: NanoGeminiExchange? = null,
-) :
-    KoogHttpClient.Factory, AutoCloseable {
+) : KoogHttpClient.Factory, AutoCloseable {
     private var owned: KoogHttpClient? = null
     private val factory = KtorKoogHttpClient.Factory(baseClient)
     override fun create(
@@ -49,10 +46,14 @@ internal class NanoHttpFactory(
                 baseUrl = baseUrl,
                 headers = if (protocol == AssistantProtocol.GEMINI_GENERATE_CONTENT) {
                     headers + mapOf("x-goog-api-key" to queryParameters.getValue("key"))
-                } else headers,
+                } else {
+                    headers
+                },
                 queryParameters = if (protocol == AssistantProtocol.GEMINI_GENERATE_CONTENT) {
                     queryParameters - "key"
-                } else queryParameters,
+                } else {
+                    queryParameters
+                },
                 requestTimeoutMillis = requestTimeoutMillis,
                 connectTimeoutMillis = connectTimeoutMillis,
                 socketTimeoutMillis = socketTimeoutMillis,
@@ -165,36 +166,6 @@ private class NanoHttpClient(
         parameters: Map<String, String>,
         headers: Map<String, String>,
     ): Flow<O> = flow {
-        val body = prepareBody(body = requestBody, bodyType = requestBodyType)
-        val responsesGuard = responses?.let { ResponsesStreamGuard() }
-        val anthropicGuard = anthropic?.let { AnthropicStreamGuard() }
-        val geminiGuard = gemini?.let { GeminiStreamGuard() }
-        var done = false
-        delegate.sse(
-            path = path,
-            requestBody = body,
-            requestBodyType = String::class,
-            dataFilter = { raw ->
-                if (responsesGuard != null) {
-                    responsesGuard.accept(raw)
-                } else if (anthropicGuard != null) {
-                    if (!anthropicGuard.accept(raw)) return@sse false
-                } else if (geminiGuard != null) {
-                    geminiGuard.accept(raw)
-                } else if (!raw.isNullOrBlank()) {
-                    if (done) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                    if (raw.trim() == "[DONE]") done = true
-                }
-                dataFilter(raw)
-            },
-            decodeStreamingResponse = decodeStreamingResponse,
-            processStreamingChunk = processStreamingChunk,
-            parameters = parameters,
-            headers = headers,
-        ).collect { emit(it) }
-        if (responsesGuard != null) responsesGuard.finish()
-        else if (anthropicGuard != null) anthropicGuard.finish()
-        else if (geminiGuard != null) geminiGuard.finish()
-        else if (!done) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
+        throw AssistantException(AssistantError.UNAVAILABLE)
     }
 }

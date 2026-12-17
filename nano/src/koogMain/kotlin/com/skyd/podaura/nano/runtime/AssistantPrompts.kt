@@ -5,7 +5,6 @@ import ai.koog.prompt.dsl.prompt
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.params.LLMParams
-import com.skyd.podaura.nano.core.AssistantCompletionRequest
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
@@ -185,26 +184,6 @@ internal class AssistantPrompts(
             0 to 200,
         )
     }
-}
-
-internal fun completionPrompt(request: AssistantCompletionRequest): Prompt {
-    val history = request.history.filter { it.reply.isNotBlank() }
-    for (count in history.size downTo 0) {
-        val value = prompt(
-            id = "nano_completion",
-            params = LLMParams(maxTokens = AssistantLimits.OUTPUT_TOKENS)
-        ) {
-            system("$ASSISTANT_IDENTITY\n${request.instructions}")
-            history.takeLast(count).forEach { previous ->
-                user(previous.question)
-                assistant(previous.reply)
-            }
-            user(request.question)
-            user(nanoJson.encodeToString(request.data))
-        }
-        if (promptBytes(value) <= AssistantLimits.PROMPT_BYTES) return value
-    }
-    throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
 }
 
 private const val ASSISTANT_IDENTITY = "You are Nano, PodAura's podcast and RSS assistant."

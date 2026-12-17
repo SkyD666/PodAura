@@ -11,8 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.ui.screen.download.DownloadListFocus
 import com.skyd.podaura.nano.capabilities.downloads.OpenDownloads
 import com.skyd.podaura.nano.core.AssistantAction
@@ -78,13 +78,13 @@ class NanoDownloadPluginTest {
     @Test
     fun focusReadsOnlyTheClickedCardsSubmissionsAndKeepsPartialReceipts() = runBlocking {
         val read = mutableListOf<String>()
-        val downloads = object : IAssistantDownloadRepository by TestDownloads() {
-            override suspend fun receipt(batchId: String, submissionId: String): AssistantDownloadReceipt? {
+        val downloads = object : IDownloadQueueRepository by TestDownloads() {
+            override suspend fun receipt(batchId: String, submissionId: String): DownloadReceipt? {
                 assertEquals("session:12", batchId)
                 read += submissionId
                 if (submissionId == "missing") return null
                 if (submissionId == "unreadable") error("Unreadable receipt")
-                return AssistantDownloadReceipt(
+                return DownloadReceipt(
                     batchId = batchId,
                     submissionId = submissionId,
                     queued = mapOf("added" to "new-$submissionId"),

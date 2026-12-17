@@ -7,14 +7,18 @@ import com.skyd.fundation.credential.CredentialStore
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleRecord
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
+import com.skyd.podaura.api.model.bean.feed.FeedChanges
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.api.model.bean.feed.FeedRecord
+import com.skyd.podaura.api.model.bean.feed.FeedRemovalPreview
+import com.skyd.podaura.api.model.bean.feed.FeedRemovalRequest
+import com.skyd.podaura.api.model.bean.feed.FeedTarget
 import com.skyd.podaura.api.model.repository.IArticleRepository
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
@@ -59,7 +63,7 @@ class NanoAssemblyTest {
             })
             app.koin.declare<IArticleRepository>(TestArticles)
             app.koin.declare<IFeedRepository>(TestFeeds)
-            app.koin.declare<IAssistantDownloadRepository>(TestDownloads())
+            app.koin.declare<IDownloadQueueRepository>(TestDownloads())
             assertTrue(app.koin.get<NanoPages>().available)
             val nanoCredentials = app.koin.get<CredentialStore>()
             assertEquals(null, nanoCredentials.get("nano-test"))
@@ -96,15 +100,26 @@ internal object TestFeeds : IFeedRepository {
             muted = false,
         ),
     ).filter { query.withinFeedUrls?.contains(it.url) != false }
+
+    override suspend fun add(url: String, changes: FeedChanges, allowPartial: Boolean) = error("Unexpected add")
+    override suspend fun edit(url: String, changes: FeedChanges, allowPartial: Boolean) = error("Unexpected edit")
+    override suspend fun reorderFeed(url: String, position: Int) = error("Unexpected reorder")
+    override suspend fun refresh(target: FeedTarget?, full: Boolean, includeMuted: Boolean) =
+        error("Unexpected refresh")
+
+    override suspend fun markRead(target: FeedTarget) = error("Unexpected mark read")
+    override suspend fun articleProtection() = error("Unexpected article protection lookup")
+    override suspend fun previewRemoval(request: FeedRemovalRequest) = error("Unexpected removal preview")
+    override suspend fun executeRemoval(preview: FeedRemovalPreview) = error("Unexpected removal")
 }
 
-internal class TestDownloads : IAssistantDownloadRepository {
+internal class TestDownloads : IDownloadQueueRepository {
     var checkedLink: String? = null
 
-    override suspend fun articlesByIds(articleIds: List<String>): List<AssistantDownloadArticle> =
+    override suspend fun articlesByIds(articleIds: List<String>): List<DownloadArticle> =
         error("A direct link does not require articles")
 
-    override suspend fun articlesInFeed(scope: AssistantDownloadScope): List<AssistantDownloadArticle> =
+    override suspend fun articlesInFeed(scope: DownloadArticleScope): List<DownloadArticle> =
         error("A direct link does not require a subscription")
 
     override suspend fun checkDirectLink(url: String): Boolean {
@@ -115,8 +130,8 @@ internal class TestDownloads : IAssistantDownloadRepository {
     override suspend fun submit(
         batchId: String,
         submissionId: String,
-        targets: List<AssistantDownloadTarget>,
-    ): AssistantDownloadReceipt = error("A model turn may only prepare a plan")
+        targets: List<DownloadTarget>,
+    ): DownloadReceipt = error("A model turn may only prepare a plan")
 
-    override suspend fun receipt(batchId: String, submissionId: String): AssistantDownloadReceipt? = null
+    override suspend fun receipt(batchId: String, submissionId: String): DownloadReceipt? = null
 }

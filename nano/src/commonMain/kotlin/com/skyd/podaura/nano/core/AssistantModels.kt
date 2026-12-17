@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.core
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 /** Capability-owned context must freeze mutable selections before it enters a conversation. */
 interface AssistantContext {
@@ -50,14 +49,6 @@ data class AssistantHistoryTurn(
 
 /** Capability-owned local facts supplied by the application for this turn. */
 interface AssistantRequestEvidence
-
-/** A tool-free completion. The caller supplies trusted instructions and a separate data message. */
-data class AssistantCompletionRequest(
-    val instructions: String,
-    val question: String,
-    val history: List<AssistantHistoryTurn>,
-    val data: JsonObject,
-)
 
 data class AssistantTurnRequest(
     val question: String,

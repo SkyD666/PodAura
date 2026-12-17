@@ -6,12 +6,12 @@ import androidx.paging.PagingDataEvent
 import androidx.paging.PagingDataPresenter
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.model.bean.article.ArticleBean
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.feed.FeedViewBean
 import com.skyd.podaura.model.db.AppDatabase
-import com.skyd.podaura.model.db.dao.FeedDao
 import com.skyd.podaura.model.db.instance
 import com.skyd.podaura.model.preference.createDataStore
 import com.skyd.podaura.model.preference.dataStoreFileName
@@ -37,10 +37,12 @@ import kotlinx.coroutines.withTimeout
 import org.koin.core.context.stopKoin
 import java.lang.reflect.Proxy
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class FeedRepositoryRefreshTest {
@@ -73,6 +75,7 @@ class FeedRepositoryRefreshTest {
             koin.declare(DownloadArticleProtectionResolver(unused(), reader.enclosureDao()))
             koin.declare(RssHelper { error("Unexpected network access") })
             val feeds = koin.get<FeedRepository>()
+            assertSame(feeds, koin.get<IFeedRepository>())
             val articles = koin.get<ArticleRepository>()
             withTimeout(10_000) {
                 val feedPages = watchPages(feeds.requestGroupAnyPaging())
@@ -192,13 +195,20 @@ class FeedRepositoryRefreshTest {
         assertFalse(repository.refreshing.value)
     }
 
-    private fun repository(refresh: (List<String>, Boolean) -> Flow<Unit>): FeedRepository {
-        val feeds = Proxy.newProxyInstance(
-            FeedDao::class.java.classLoader, arrayOf(FeedDao::class.java),
-        ) { _, method, _ ->
-            check(method.name == "getAllUnmutedFeedUrl") { "Unexpected call: ${method.name}" }
-            listOf("active")
-        } as FeedDao
+    private var database: AppDatabase? = null
+
+    @AfterTest
+    fun closeDatabase() {
+        database?.close()
+    }
+
+    private suspend fun repository(refresh: (List<String>, Boolean) -> Flow<Unit>): FeedRepository {
+        val db = AppDatabase.instance(
+            Room.inMemoryDatabaseBuilder<AppDatabase>().setDriver(BundledSQLiteDriver())
+        )
+        database = db
+        db.feedDao().innerSetFeed(FeedBean(url = "active"))
+        db.feedDao().innerSetFeed(FeedBean(url = "muted", mute = true))
         @Suppress("UNCHECKED_CAST")
         val articles = Proxy.newProxyInstance(
             IArticleRepository::class.java.classLoader, arrayOf(IArticleRepository::class.java),
@@ -207,14 +217,15 @@ class FeedRepositoryRefreshTest {
             refresh(args[0] as List<String>, args[1] as Boolean)
         } as IArticleRepository
         return FeedRepository(
-            groupDao = unused(),
-            feedDao = feeds,
-            articleDao = unused(),
+            database = db,
+            dataStore = unused(),
             rssHelper = RssHelper {},
             pagingConfig = PagingConfig(pageSize = 10),
             feedSheetRepository = unused(),
+            reorder = ReorderFeedRepository(db.feedDao(), PagingConfig(pageSize = 10)),
             downloadArticleProtectionResolver = DownloadArticleProtectionResolver(unused(), unused()),
             articleRepo = articles,
+            refreshes = FeedRefreshCoordinator(allFeedUrls = db.feedDao()::getAllFeedUrl),
         )
     }
 

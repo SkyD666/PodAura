@@ -9,4 +9,6 @@ data class FeedQuery(
     val muted: Boolean? = null,
     val withinFeedUrls: List<String>? = null,
     val limit: Int = 20,
+    val offset: Int = 0,
+    val groupId: String? = null,
 )

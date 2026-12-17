@@ -17,6 +17,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.skyd.podaura.ui.activity.player.PlayActivity
+import com.skyd.podaura.ui.notification.PlatformArticleNotification
+import com.skyd.podaura.ui.notification.ProvideNotificationPermissionCoordinator
 import com.skyd.podaura.ui.player.LocalPlayerSession
 import com.skyd.podaura.ui.player.PlayerSession
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
@@ -60,8 +62,11 @@ class MainActivity : BaseComposeActivity(), PlayerSession {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentBase {
-            CompositionLocalProvider(LocalPlayerSession provides this@MainActivity) {
-                AppEntrance()
+            ProvideNotificationPermissionCoordinator {
+                PlatformArticleNotification.PermissionHandler()
+                CompositionLocalProvider(LocalPlayerSession provides this@MainActivity) {
+                    AppEntrance()
+                }
             }
         }
     }

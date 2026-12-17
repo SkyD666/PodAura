@@ -126,8 +126,11 @@ class FeedSheetRepository(
             }
         }
         val oldFeed = feedDao.getFeedView(url)
-        oldFeed.feed.customIcon?.let { icon -> tryDeleteFeedIconFile(icon) }
+        val previousIcon = oldFeed.feed.customIcon
         feedDao.updateFeed(oldFeed.feed.copy(customIcon = filePath))
+        if (previousIcon != null && previousIcon != filePath && feedDao.containsByCustomIcon(previousIcon) == 0) {
+            tryDeleteFeedIconFile(previousIcon)
+        }
         emit(feedDao.getFeedView(url))
     }.flowOn(Dispatchers.IO)
 
@@ -152,8 +155,12 @@ class FeedSheetRepository(
         feedDao.observeNotificationsEnabled(url).flowOn(Dispatchers.IO)
 
     override fun removeFeed(url: String): Flow<Int> = flow {
-        feedDao.getFeedView(url).feed.customIcon?.let { icon -> tryDeleteFeedIconFile(icon) }
-        emit(feedDao.removeFeed(url))
+        val previousIcon = feedDao.getFeedView(url).feed.customIcon
+        val removed = feedDao.removeFeed(url)
+        if (previousIcon != null && feedDao.containsByCustomIcon(previousIcon) == 0) {
+            tryDeleteFeedIconFile(previousIcon)
+        }
+        emit(removed)
     }.flowOn(Dispatchers.IO)
 
     override fun clearFeedArticles(url: String): Flow<ArticleDeleteResult> = flow {

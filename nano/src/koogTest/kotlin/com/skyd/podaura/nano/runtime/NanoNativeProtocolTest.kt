@@ -3,35 +3,35 @@ package com.skyd.podaura.nano.runtime
 import ai.koog.prompt.dsl.prompt
 import com.skyd.podaura.nano.capabilities.articles.RecordingCatalog
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
+import com.skyd.podaura.nano.core.AssistantConnection
+import com.skyd.podaura.nano.core.AssistantError
+import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantProtocol
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.core.assistantEndpointPath
-import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
-import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.plugins.api.createClientPlugin
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.toList
-import com.skyd.podaura.nano.core.AssistantError
-import com.skyd.podaura.nano.core.AssistantException
-import com.skyd.podaura.nano.core.AssistantConnection
-import com.skyd.podaura.nano.core.AssistantProtocol
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.respond
-import io.ktor.client.engine.mock.toByteArray
-import io.ktor.http.HttpHeaders
-import io.ktor.http.headersOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -118,23 +118,24 @@ class NanoNativeProtocolTest {
             ),
         )
         coroutineScope {
-            scripts.map { script -> async {
-                val runtime = KoogAssistantRuntime(
-                    capabilities = testCapabilities(LocalArticleSearchRepository(RecordingCatalog()), emptyFeedSource()),
-
-                    httpClient = script::client,
-                )
-                val events = runtime.run(request = AssistantTurnRequest("Find something"), connection = script.connection).toList()
-                assertEquals(AssistantRunEvent.Completed, events.last())
-                assertEquals(listOf(AssistantRunEvent.ReplyDelta("What topic?")), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
-                assertEquals(1, script.requests.size)
-                val expected = script.connection.timeouts
-                for (timeout in script.timeouts) {
-                    assertEquals(expected.connectMillis, timeout.connectTimeoutMillis)
-                    assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
-                    assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
+            scripts.map { script ->
+                async {
+                    val runtime = KoogAssistantRuntime(
+                        capabilities = testCapabilities(LocalArticleSearchRepository(RecordingCatalog()), emptyFeedSource()),
+                        httpClient = script::client,
+                    )
+                    val events = runtime.run(request = AssistantTurnRequest("Find something"), connection = script.connection).toList()
+                    assertEquals(AssistantRunEvent.Completed, events.last())
+                    assertEquals(listOf(AssistantRunEvent.ReplyDelta("What topic?")), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
+                    assertEquals(1, script.requests.size)
+                    val expected = script.connection.timeouts
+                    for (timeout in script.timeouts) {
+                        assertEquals(expected.connectMillis, timeout.connectTimeoutMillis)
+                        assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
+                        assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
+                    }
                 }
-            } }.awaitAll()
+            }.awaitAll()
         }
     }
 
@@ -155,7 +156,14 @@ class NanoNativeProtocolTest {
                 coroutineScope {
                     val job = launch {
                         NanoConnectionProbe(
-                            connection = { AssistantConnection(baseUrl = "https://example.test/v1/", modelId = "test", apiKey = TEST_KEY, protocol = protocol) },
+                            connection = {
+                                AssistantConnection(
+                                    baseUrl = "https://example.test/v1/",
+                                    modelId = "test",
+                                    apiKey = TEST_KEY,
+                                    protocol = protocol,
+                                )
+                            },
                             httpClient = { client },
                         ).verify()
                     }
@@ -183,7 +191,12 @@ class NanoNativeProtocolTest {
             val engineJob = requireNotNull(client.engine.coroutineContext[Job])
             assertFailsWith<Exception> {
                 NanoTransport(
-                    connection = AssistantConnection(baseUrl = "https://example.test/v1/", modelId = "test", apiKey = TEST_KEY, protocol = protocol),
+                    connection = AssistantConnection(
+                        baseUrl = "https://example.test/v1/",
+                        modelId = "test",
+                        apiKey = TEST_KEY,
+                        protocol = protocol,
+                    ),
                     baseClient = client,
                 )
             }
@@ -196,7 +209,9 @@ class NanoNativeProtocolTest {
     fun geminiManualModelCannotChangeTheRequestPathOrQuery() = nativeTest {
         val script = NativeScript(protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT, replies = listOf(HttpReply(geminiText("OK"))))
         val connection = AssistantConnection(
-            baseUrl = script.connection.baseUrl, modelId = "model/with?query#fragment", apiKey = TEST_KEY,
+            baseUrl = script.connection.baseUrl,
+            modelId = "model/with?query#fragment",
+            apiKey = TEST_KEY,
             protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
         )
         NanoTransport(connection = connection, baseClient = script.client()).use { transport ->
@@ -209,20 +224,18 @@ class NanoNativeProtocolTest {
     }
 
     @Test
-    fun claudeProbeRoundTripsThinkingAndRedactedBlocksBeforeStructureAndStream() = nativeTest {
+    fun claudeProbeRoundTripsThinkingAndRedactedBlocks() = nativeTest {
         val exact = """[{"type":"thinking","thinking":"private","signature":"signed"},{"type":"redacted_thinking","data":"opaque"},{"type":"tool_use","id":"call-1","name":"nano_echo","input":{"value":"nano-capability"}}]"""
         val script = NativeScript(
             protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
             replies = listOf(
                 HttpReply(claude(content = exact, reason = "tool_use")),
                 HttpReply(claudeText("Acknowledged")),
-                HttpReply(claudeText("{\"value\":\"nano-capability\"}")),
-                HttpReply(body = claudeStream(), sse = true),
             ),
         )
         val result = NanoConnectionProbe(connection = { script.connection }, httpClient = script::client).verify()
         assertTrue(result.success, result.error.toString())
-        assertEquals(4, script.requests.size)
+        assertEquals(2, script.requests.size)
         assertTrue(script.paths.all { it == "/gateway/v1/messages" })
         val messages = script.requests[1]["messages"] as JsonArray
         val assistant = messages.map { it.jsonObject }.first { it["role"].toString() == "\"assistant\"" }
@@ -240,15 +253,12 @@ class NanoNativeProtocolTest {
                 replies = listOf(
                     HttpReply(gemini(parts = exact)),
                     HttpReply(geminiText("Acknowledged")),
-                    HttpReply(geminiText("{\"value\":\"nano-capability\"}")),
-                    HttpReply(body = geminiStream(), sse = true),
                 ),
             )
             val result = NanoConnectionProbe(connection = { script.connection }, httpClient = script::client).verify()
             assertTrue(result.success, result.error.toString())
-            assertEquals(4, script.requests.size)
-            assertEquals("/gateway/v1beta/models/native-model:generateContent", script.paths.first())
-            assertEquals("/gateway/v1beta/models/native-model:streamGenerateContent", script.paths.last())
+            assertEquals(2, script.requests.size)
+            assertTrue(script.paths.all { it == "/gateway/v1beta/models/native-model:generateContent" })
             val contents = script.requests[1]["contents"] as JsonArray
             val model = contents.map { it.jsonObject }.first { it["role"].toString() == "\"model\"" }
             assertEquals(nanoJson.parseToJsonElement(exact), model["parts"])
@@ -276,67 +286,13 @@ class NanoNativeProtocolTest {
             NanoTransport(connection = script.connection, baseClient = script.client()).use { transport ->
                 val error = assertFailsWith<AssistantException> {
                     BudgetedExecutor(transport.executor).execute(
-                        prompt = prompt("failure") { user("hello") }, model = transport.model, tools = emptyList(),
+                        prompt = prompt("failure") { user("hello") },
+                        model = transport.model,
+                        tools = emptyList(),
                     )
                 }
                 assertEquals(AssistantError.INVALID_OUTPUT, error.error)
             }
-        }
-    }
-
-    @Test
-    fun nativeStreamsRejectMissingTerminalTruncationRefusalAndErrorsAfterTerminal() = nativeTest {
-        val claude = claudeStream()
-        val gemini = geminiStream()
-        val failures = listOf(
-            AssistantProtocol.ANTHROPIC_MESSAGES to claude.substringBefore("data: {\"type\":\"message_stop\"}"),
-            AssistantProtocol.ANTHROPIC_MESSAGES to claude.replace("end_turn", "max_tokens"),
-            AssistantProtocol.ANTHROPIC_MESSAGES to claude.replace("end_turn", "refusal"),
-            AssistantProtocol.ANTHROPIC_MESSAGES to (claude + event("""{"type":"error","error":{"type":"overloaded_error"}}""")),
-            AssistantProtocol.GEMINI_GENERATE_CONTENT to gemini.replace(",\"finishReason\":\"STOP\"", ""),
-            AssistantProtocol.GEMINI_GENERATE_CONTENT to gemini.replace("STOP", "MAX_TOKENS"),
-            AssistantProtocol.GEMINI_GENERATE_CONTENT to gemini.replace("STOP", "SAFETY"),
-            AssistantProtocol.GEMINI_GENERATE_CONTENT to (gemini + event("""{"error":{"code":500}}""")),
-        )
-        for ((protocol, body) in failures) {
-            val script = NativeScript(protocol = protocol, replies = listOf(HttpReply(body = body, sse = true)))
-            NanoTransport(connection = script.connection, baseClient = script.client()).use { transport ->
-                val error = assertFailsWith<AssistantException> {
-                    collectReply(BudgetedExecutor(transport.executor).executeStreaming(
-                        prompt = prompt("failure") { user("hello") }, model = transport.model, tools = emptyList(),
-                    )) {}
-                }
-                assertEquals(AssistantError.STREAM_INTERRUPTED, error.error)
-            }
-        }
-    }
-
-    @Test
-    fun nativeStreamsRequireProtocolTerminationAndExcludeThoughts() = nativeTest {
-        for ((protocol, body) in listOf(
-            AssistantProtocol.ANTHROPIC_MESSAGES to claudeStream(),
-            AssistantProtocol.ANTHROPIC_MESSAGES to claudeStream()
-                .replace("\"index\":0", "\"index\":1")
-                .replace(
-                    event("""{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"""),
-                    event("""{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"opaque"}}""") +
-                        event("""{"type":"content_block_stop","index":0}""") +
-                        event("""{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"""),
-                ).replace(
-                    event("""{"type":"message_stop"}"""),
-                    event("""{"type":"message_delta","delta":{},"usage":{"output_tokens":2}}""") +
-                        event("""{"type":"message_stop"}"""),
-                ),
-            AssistantProtocol.GEMINI_GENERATE_CONTENT to geminiStream(),
-        )) {
-            val script = NativeScript(protocol = protocol, replies = listOf(HttpReply(body = body, sse = true)))
-            val text = StringBuilder()
-            NanoTransport(connection = script.connection, baseClient = script.client()).use { transport ->
-                collectReply(transport.executor.executeStreaming(
-                    prompt = prompt("native-stream") { user("hello") }, model = transport.model, tools = emptyList(),
-                )) { text.append(it) }
-            }
-            assertEquals("OK", text.toString())
         }
     }
 }
@@ -348,9 +304,11 @@ internal class NativeScript(val protocol: AssistantProtocol, replies: List<HttpR
     val timeouts = mutableListOf<HttpTimeoutConfig>()
     val connection = AssistantConnection(
         baseUrl = if (protocol == AssistantProtocol.ANTHROPIC_MESSAGES) "https://example.test/gateway/v1/" else "https://example.test/gateway/v1beta/",
-        modelId = "native-model", apiKey = TEST_KEY, protocol = protocol,
+        modelId = "native-model",
+        apiKey = TEST_KEY,
+        protocol = protocol,
     )
-    fun client() = HttpClient(SseMockEngine { request ->
+    fun client() = HttpClient(MockEngine { request ->
         timeouts += requireNotNull(request.getCapabilityOrNull(HttpTimeoutCapability))
         assertFalse(request.url.toString().contains(TEST_KEY))
         if (protocol == AssistantProtocol.ANTHROPIC_MESSAGES) {
@@ -363,8 +321,9 @@ internal class NativeScript(val protocol: AssistantProtocol, replies: List<HttpR
         paths += request.url.encodedPath
         val reply = pending.removeFirst()
         respond(
-            content = reply.body, status = reply.status,
-            headers = headersOf(HttpHeaders.ContentType, if (reply.sse) "text/event-stream" else "application/json"),
+            content = reply.body,
+            status = reply.status,
+            headers = headersOf(HttpHeaders.ContentType, "application/json"),
         )
     }) { followRedirects = false }
 }
@@ -375,17 +334,6 @@ private fun claudeText(text: String) = claude("""[{"type":"text","text":${nanoJs
 internal fun gemini(parts: String, reason: String = "STOP") =
     """{"candidates":[{"content":{"role":"model","parts":$parts},"finishReason":"$reason","index":0}]}"""
 private fun geminiText(text: String) = gemini("""[{"text":${nanoJson.encodeToString(text)}}]""")
-private fun event(raw: String) = "data: $raw\n\n"
-private fun claudeStream() = listOf(
-    """{"type":"message_start","message":{"id":"message","type":"message","role":"assistant","model":"native-model","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}""",
-    """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
-    """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"OK"}}""",
-    """{"type":"content_block_stop","index":0}""",
-    """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}""",
-    """{"type":"message_stop"}""",
-).joinToString(separator = "", transform = ::event)
-private fun geminiStream() = event("""{"candidates":[{"content":{"role":"model","parts":[{"text":"private","thought":true}]},"index":0}]}""") +
-    event(geminiText("OK"))
 
 private fun nativeTest(block: suspend () -> Unit) = runTest {
     withContext(Dispatchers.Default) { block() }

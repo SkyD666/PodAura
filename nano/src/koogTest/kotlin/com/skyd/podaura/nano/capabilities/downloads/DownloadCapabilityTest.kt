@@ -5,14 +5,14 @@ import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleRecord
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadAttachment
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.api.model.bean.feed.FeedRecord
 import com.skyd.podaura.api.model.repository.IArticleRepository
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.nano.capabilities.ArticleTargets
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
@@ -37,6 +37,7 @@ import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelection
 import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadLink
 import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelectionValidator
 import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
+import com.skyd.podaura.nano.capabilities.feeds.StubFeedRepository
 import com.skyd.podaura.nano.capabilities.feeds.feedSearchModule
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantRunEvent
@@ -109,7 +110,7 @@ class DownloadCapabilityTest {
         )
         val events = scriptedRun(script, repository, AssistantTurnRequest(question))
         assertEquals(listOf("1", "3", "4"), events.plan().targets.map {
-            (it as AssistantDownloadTarget.Attachment).articleId
+            (it as DownloadTarget.Attachment).articleId
         })
         assertEquals(4, script.requests.size)
         assertFalse("submit_download" in script.requests[1].toString())
@@ -172,6 +173,123 @@ class DownloadCapabilityTest {
     }
 
     @Test
+    fun downloadSnapshotsAndReceiptsHideSubscriptionLinksWithoutChangingLocalLabelsOrRequests() = runTest {
+        val title = "Morning <live> HTTPS://other.test/private http://news.test/rss"
+        val feed = DownloadFeedReference(title = title, feedUrl = feedUrl)
+        val question = "Download https://media.test/file.mp3"
+        val repository = Downloads(emptyList())
+        val validator = DownloadSelectionValidator(
+            repository = repository,
+            scope = ArticleSearchScope.All,
+            timeZone = TimeZone.UTC,
+        )
+        val selection = DownloadFeedSelection(feedId = "known")
+        val plan = validator.validate(
+            selection = DownloadSelection(feeds = listOf(selection, selection.copy(latest = 1))),
+            request = AssistantTurnRequest(question),
+            knownArticles = emptyMap(),
+            feeds = mapOf("known" to feed),
+        )
+        val expected = "Morning <live> [link] [link]"
+        assertEquals(
+            listOf(DownloadIssueKind.CLARIFICATION_REQUIRED, DownloadIssueKind.NO_MATCH),
+            plan.issues.map { it.kind },
+        )
+        assertEquals(listOf(expected, expected), plan.issues.map { it.title })
+        val card = DownloadContent(issues = plan.issues)
+        val record = checkNotNull(DownloadHistoryCodec.encodeContent(card))
+        val restored = DownloadHistoryCodec.decodeContent(record) as DownloadContent
+        val evidence = DownloadRequestEvidence(
+            currentTurnId = 7,
+            localFeeds = listOf(feed),
+            resumed = listOf(restored),
+        )
+        val capability = DownloadCapability(
+            repository = repository,
+            request = AssistantTurnRequest(question = question, evidence = listOf(evidence)),
+            scope = ArticleSearchScope.All,
+            articleTargets = ArticleTargets(emptyList()),
+            feedCandidates = { emptyMap() },
+            findSubscriptions = { emptyList() },
+        )
+        val snapshot = capability.snapshot(textLimit = 150)
+        val subscription = snapshot.getValue("subscriptions").jsonArray.single().jsonObject
+        assertEquals(expected, subscription.getValue("title").jsonPrimitive.content)
+        val legacy = card.copy(issues = listOf(plan.issues.first().copy(title = title), plan.issues.last()))
+        for (receipt in listOf(
+            snapshot.getValue("submitted").jsonArray.single().jsonObject,
+            checkNotNull(restored.savedToolReceipt(turnId = 7, compact = true)),
+            checkNotNull(legacy.savedToolReceipt(turnId = 7, compact = false)),
+        )) {
+            val labels = receipt.getValue("issues").jsonArray.map { it.jsonObject.getValue("title").jsonPrimitive.content }
+            assertEquals(listOf(expected, expected), labels)
+            val pending = receipt.getValue("pending").jsonObject.getValue("entries").jsonArray.single().jsonObject
+            assertEquals(question, pending.getValue("originalRequest").jsonPrimitive.content)
+        }
+        assertEquals(card, restored)
+        assertEquals(feed, restored.availableScopeClarifications.single().feed)
+    }
+
+    @Test
+    fun downloadReceiptsKeepLinksFromQuestionsExclusionsAndEpisodeChoices() = runTest {
+        val question = "Download https://media.test/file.mp3"
+        val article = episode("episode", audio("first"), audio("second"))
+            .copy(title = "Notes https://episode.test/page")
+        val validator = DownloadSelectionValidator(
+            repository = Downloads(listOf(article)),
+            scope = ArticleSearchScope.All,
+            timeZone = TimeZone.UTC,
+        )
+        suspend fun validate(
+            selection: DownloadSelection,
+            request: AssistantTurnRequest = AssistantTurnRequest(question),
+        ) = validator.validate(
+            selection = selection,
+            request = request,
+            knownArticles = mapOf(article.articleId to article.title),
+            feeds = emptyMap(),
+        )
+        fun checkIssue(plan: ValidatedDownloadPlan, kind: DownloadIssueKind, title: String) {
+            val receipt = DownloadContent(issues = plan.issues).receipt(currentTurnId = 7)
+            val issue = receipt.getValue("issues").jsonArray.single().jsonObject
+            assertEquals(kind.name, issue.getValue("kind").jsonPrimitive.content)
+            assertEquals(title, issue.getValue("title").jsonPrimitive.content)
+        }
+        checkIssue(
+            plan = validate(DownloadSelection(feeds = listOf(DownloadFeedSelection()))),
+            kind = DownloadIssueKind.CLARIFICATION_REQUIRED,
+            title = question,
+        )
+        val selection = DownloadSelection(articleIds = listOf(article.articleId))
+        val missing = DownloadExclusion(kind = DownloadExclusionKind.EPISODE, value = "https://missing.test/page")
+        checkIssue(
+            plan = validate(selection.copy(exclusions = listOf(missing))),
+            kind = DownloadIssueKind.CLARIFICATION_REQUIRED,
+            title = missing.value,
+        )
+        val exclusions = listOf(missing.copy(value = article.title))
+        checkIssue(
+            plan = validate(selection.copy(exclusions = exclusions)),
+            kind = DownloadIssueKind.NO_MATCH,
+            title = question,
+        )
+        val choice = validate(selection).choices.single()
+        val pending = PendingDownloadSelection(originTurnId = 7, choices = listOf(choice))
+        val evidence = DownloadRequestEvidence(pendingSelections = listOf(pending))
+        checkIssue(
+            plan = validate(
+                selection = DownloadSelection(
+                    choices = listOf(DownloadChoiceSelection(choiceId = choice.id, allOptions = true)),
+                    exclusions = exclusions,
+                ),
+                request = AssistantTurnRequest(question = question, evidence = listOf(evidence)),
+            ),
+            kind = DownloadIssueKind.CLARIFICATION_REQUIRED,
+            title = article.title,
+        )
+    }
+
+    @Test
     fun localScopeUsesRequestedQuantityBeyondTheSearchDisplayLimit() = runTest {
         val question = "下载这个播客最新 130 集"
         val repository = Downloads((1..135).map { episode(it.toString(), audio(it.toString())) })
@@ -230,7 +348,7 @@ class DownloadCapabilityTest {
         fun selectFile(id: String) = selected(DownloadSelection(articleIds = listOf("a"), attachmentIds = listOf(id)))
 
         for (name in listOf("short", "full")) {
-            val id = AssistantDownloadTarget.Attachment(articleId = "a", url = audio(name).url).key
+            val id = DownloadTarget.Attachment(articleId = "a", url = audio(name).url).key
             val script = HttpScript(
                 chatToolCalls("search_articles", "search" to """{"keywords":["example"]}"""),
                 chatToolCalls("list_download_attachments", "list" to """{"articleId":"a"}"""),
@@ -238,14 +356,14 @@ class DownloadCapabilityTest {
                 chatCompletion("Done"),
             )
             val plan = scriptedRun(script = script, repository = repository, request = request).plan()
-            val expected = AssistantDownloadTarget.Attachment(articleId = "a", url = audio(name).url)
+            val expected = DownloadTarget.Attachment(articleId = "a", url = audio(name).url)
             assertEquals(listOf(expected), plan.targets)
             assertTrue(plan.choices.isEmpty())
             val prompt = script.requests.last().toString()
             assertTrue("$name.mp3" in prompt && id in prompt && "Audio" in prompt)
         }
 
-        val full = AssistantDownloadTarget.Attachment(articleId = "a", url = audio("full").url)
+        val full = DownloadTarget.Attachment(articleId = "a", url = audio("full").url)
         for (specificFile in listOf(full.key, full.url)) {
             val direct = HttpScript(selectFile(specificFile), chatCompletion("Done"))
             val result = scriptedRun(script = direct, repository = repository, request = request)
@@ -268,7 +386,7 @@ class DownloadCapabilityTest {
                 knownArticles = mapOf(row.articleId to row.title),
                 feeds = emptyMap(),
             )
-            assertEquals(listOf(AssistantDownloadTarget.Attachment(articleId = row.articleId, url = expected.url)), plan.targets)
+            assertEquals(listOf(DownloadTarget.Attachment(articleId = row.articleId, url = expected.url)), plan.targets)
         }
     }
 
@@ -279,7 +397,7 @@ class DownloadCapabilityTest {
         val repository = Downloads(listOf(row, other))
         val validator = DownloadSelectionValidator(repository = repository, scope = ArticleSearchScope.All, timeZone = TimeZone.UTC)
         for (id in listOf("a", "b")) {
-            val listed = AssistantDownloadTarget.Attachment(articleId = id, url = audio("original").url)
+            val listed = DownloadTarget.Attachment(articleId = id, url = audio("original").url)
             assertFailsWith<AssistantException> {
                 validator.validate(
                     selection = DownloadSelection(articleIds = listOf("a"), attachmentIds = listOf("file-1")),
@@ -294,7 +412,7 @@ class DownloadCapabilityTest {
 
     @Test
     fun attachmentPicksPreserveArticleClarificationAndIndependentFeedFormats() = runTest {
-        val picked = AssistantDownloadTarget.Attachment(articleId = "a", url = audio("full").url)
+        val picked = DownloadTarget.Attachment(articleId = "a", url = audio("full").url)
         val pdf = attachment("notes.pdf", "application/pdf")
         val first = episode("a", audio("full"), pdf).copy(title = "Episode")
         val second = episode("b", audio("preview")).copy(title = "Episode")
@@ -312,14 +430,14 @@ class DownloadCapabilityTest {
         assertEquals(listOf(picked), direct.targets)
         val ambiguous = validate(selection.copy(articleIds = emptyList(), articleAlternatives = listOf(listOf("a", "b"))))
         assertTrue(ambiguous.targets.isEmpty())
-        assertEquals(listOf(picked, AssistantDownloadTarget.Attachment(articleId = "b", url = audio("preview").url)),
+        assertEquals(listOf(picked, DownloadTarget.Attachment(articleId = "b", url = audio("preview").url)),
             ambiguous.choices.single().options.flatMap { it.targets })
 
         val distinctRequests = validate(selection.copy(
             recommendationPositions = listOf(1),
             feeds = listOf(DownloadFeedSelection(feedId = "feed", latest = 1, attachmentFormat = "pdf")),
         ))
-        assertEquals(listOf(picked, AssistantDownloadTarget.Attachment(articleId = "a", url = pdf.url)), distinctRequests.targets)
+        assertEquals(listOf(picked, DownloadTarget.Attachment(articleId = "a", url = pdf.url)), distinctRequests.targets)
     }
 
     @Test
@@ -353,7 +471,7 @@ class DownloadCapabilityTest {
         reversed.execute(AttachmentPage(articleId = "a", offset = 1))
         reversed.execute(AttachmentPage(articleId = "a", offset = 0))
         val page = reversed.snapshot(labelLimit = 150, compact = true).single().jsonObject.getValue("files").jsonArray
-        assertEquals(listOf(full.url, preview.url).map { AssistantDownloadTarget.Attachment(articleId = "a", url = it).key },
+        assertEquals(listOf(full.url, preview.url).map { DownloadTarget.Attachment(articleId = "a", url = it).key },
             page.map { it.jsonObject.getValue("attachmentId").jsonPrimitive.content })
     }
 
@@ -425,7 +543,7 @@ class DownloadCapabilityTest {
             knownArticles = repository.articles.keys.associateWith { it },
             feeds = emptyMap(),
         )
-        assertEquals(listOf(audioTarget("unambiguous"), AssistantDownloadTarget.Attachment(
+        assertEquals(listOf(audioTarget("unambiguous"), DownloadTarget.Attachment(
             articleId = "unambiguous", url = "https://media.test/notes.pdf"
         )), plan.targets)
         assertEquals(listOf("match1", "match2"), plan.choices.single().options.map { it.title })
@@ -459,7 +577,7 @@ class DownloadCapabilityTest {
             repository = repository,
             request = AssistantTurnRequest("从 https://media.test 下载 download?filename=episode.mp3，也检查一下 watch 页面。"),
         ).plan()
-        assertEquals(listOf(AssistantDownloadTarget.DirectLink(file)), plan.targets)
+        assertEquals(listOf(DownloadTarget.DirectLink(file)), plan.targets)
         assertEquals(listOf(DownloadIssue(title = "watch", kind = DownloadIssueKind.FILE_LINK_REQUIRED)), plan.issues)
         assertEquals(listOf(file, page).sorted(), repository.probed.sorted())
     }
@@ -501,7 +619,7 @@ class DownloadCapabilityTest {
         )
         val recovered = scriptedRun(script = script, repository = repository, request = request)
         assertTrue(link in script.requests.last().toString())
-        assertEquals(listOf(AssistantDownloadTarget.DirectLink(link)), recovered.plan().targets)
+        assertEquals(listOf(DownloadTarget.DirectLink(link)), recovered.plan().targets)
 
         val question = "Download the recommended episode"
         val references = ArticleReferences(items = listOf(ArticleReference(id = "a", title = "A")))
@@ -537,7 +655,7 @@ class DownloadCapabilityTest {
         )
         fun expectedExcept(suffix: String? = null) = article.attachments
             .filterNot { suffix != null && it.url.endsWith(suffix) }
-            .map { AssistantDownloadTarget.Attachment(articleId = article.articleId, url = it.url) }
+            .map { DownloadTarget.Attachment(articleId = article.articleId, url = it.url) }
         val pdf = DownloadExclusion(DownloadExclusionKind.FORMAT, "pdf")
         for (question in listOf("下载全部附件，PDF 留在服务器", "Please leave the documents behind", "添付資料以外を手元に")) {
             assertEquals(expectedExcept(".pdf"), plan(question, pdf).targets)
@@ -569,8 +687,8 @@ class DownloadCapabilityTest {
             knownArticles = emptyMap(),
             feeds = feeds,
         )
-        fun target(article: AssistantDownloadArticle) =
-            AssistantDownloadTarget.Attachment(articleId = article.articleId, url = article.attachments.single().url)
+        fun target(article: DownloadArticle) =
+            DownloadTarget.Attachment(articleId = article.articleId, url = article.attachments.single().url)
 
         val namedFeed = plan("Download all episodes of Astronomy except the episode Astronomy, and Science and Society", namesake.title, compound.title)
         assertEquals(listOf(target(newest), target(other)), namedFeed.targets)
@@ -632,8 +750,8 @@ class DownloadCapabilityTest {
             knownArticles = emptyMap(),
             feeds = feeds,
         )
-        fun target(article: AssistantDownloadArticle) =
-            AssistantDownloadTarget.Attachment(articleId = article.articleId, url = article.attachments.single().url)
+        fun target(article: DownloadArticle) =
+            DownloadTarget.Attachment(articleId = article.articleId, url = article.attachments.single().url)
 
         for (filename in listOf("trailer.mp4", "\"trailer.mp4\"", "`trailer.mp4`")) {
             val fresh = plan(
@@ -693,7 +811,7 @@ class DownloadCapabilityTest {
         val url = "https://media.test/test.mp3"
         val question = "Garde-moi ce fichier hors ligne：$url"
         val selected = DownloadSelection(directLinks = listOf(DownloadLink(url)))
-        assertEquals(listOf(AssistantDownloadTarget.DirectLink(url)), scriptedRun(
+        assertEquals(listOf(DownloadTarget.DirectLink(url)), scriptedRun(
             script = scriptOf(selected),
             repository = repository,
             request = AssistantTurnRequest(question),
@@ -837,7 +955,7 @@ class DownloadCapabilityTest {
                 title = "节".repeat(150) + article.title,
                 options = article.attachments.mapIndexed { position, file ->
                     DownloadOption(id = position.toString(), title = "附".repeat(150) + file.url.substringAfterLast('/'),
-                        targets = listOf(AssistantDownloadTarget.Attachment(article.articleId, file.url)))
+                        targets = listOf(DownloadTarget.Attachment(article.articleId, file.url)))
                 },
             )
         }
@@ -940,7 +1058,7 @@ class DownloadCapabilityTest {
         script: HttpScript,
         repository: Downloads,
         request: AssistantTurnRequest,
-        feedSource: IFeedRepository = object : IFeedRepository {
+        feedSource: IFeedRepository = object : StubFeedRepository() {
             override suspend fun query(query: FeedQuery) = emptyList<FeedRecord>()
         },
     ) = withContext(Dispatchers.Default) {
@@ -964,7 +1082,7 @@ class DownloadCapabilityTest {
             modules(nanoModule, downloadModule, feedSearchModule, articleSearchModule, module {
                 single<IArticleRepository> { articleSource }
                 single<IFeedRepository> { feedSource }
-                single<IAssistantDownloadRepository> { repository }
+                single<IDownloadQueueRepository> { repository }
             })
         }
         try {
@@ -979,17 +1097,17 @@ class DownloadCapabilityTest {
     }
 
     private class Downloads(
-        rows: List<AssistantDownloadArticle>,
+        rows: List<DownloadArticle>,
         private val dates: Map<String, Long> = emptyMap(),
-    ) : IAssistantDownloadRepository {
+    ) : IDownloadQueueRepository {
         val articles = rows.associateBy { it.articleId }.toMutableMap()
         private val probeLock = Mutex()
         val probed = mutableListOf<String>()
-        val scopes = mutableListOf<AssistantDownloadScope>()
+        val scopes = mutableListOf<DownloadArticleScope>()
 
         override suspend fun articlesByIds(articleIds: List<String>) = articleIds.mapNotNull(articles::get)
 
-        override suspend fun articlesInFeed(scope: AssistantDownloadScope): List<AssistantDownloadArticle> {
+        override suspend fun articlesInFeed(scope: DownloadArticleScope): List<DownloadArticle> {
             scopes += scope
             val matching = articles.values.filter { article ->
                 val published = dates[article.articleId]
@@ -1005,7 +1123,7 @@ class DownloadCapabilityTest {
             return url.endsWith(".mp3")
         }
 
-        override suspend fun submit(batchId: String, submissionId: String, targets: List<AssistantDownloadTarget>) =
+        override suspend fun submit(batchId: String, submissionId: String, targets: List<DownloadTarget>) =
             error("Validation must never submit downloads")
 
         override suspend fun receipt(batchId: String, submissionId: String) =
@@ -1015,10 +1133,10 @@ class DownloadCapabilityTest {
     private companion object {
         const val feedUrl = "https://subscriptions.test/feed?token=private"
 
-        fun episode(id: String, vararg attachments: AssistantDownloadAttachment) =
-            AssistantDownloadArticle(articleId = id, title = id, feedUrl = feedUrl, attachments = attachments.toList())
+        fun episode(id: String, vararg attachments: DownloadAttachment) =
+            DownloadArticle(articleId = id, title = id, feedUrl = feedUrl, attachments = attachments.toList())
 
-        fun attachment(name: String, type: String) = AssistantDownloadAttachment(
+        fun attachment(name: String, type: String) = DownloadAttachment(
             url = "https://media.test/$name",
             type = type,
             length = 123L,
@@ -1031,7 +1149,7 @@ class DownloadCapabilityTest {
 
         fun audio(id: String) = attachment("$id.mp3", "audio/mpeg")
 
-        fun audioTarget(id: String) = AssistantDownloadTarget.Attachment(articleId = id, url = audio(id).url)
+        fun audioTarget(id: String) = DownloadTarget.Attachment(articleId = id, url = audio(id).url)
 
         fun scriptOf(selection: DownloadSelection) = HttpScript(selected(selection), chatCompletion("Done"))
 

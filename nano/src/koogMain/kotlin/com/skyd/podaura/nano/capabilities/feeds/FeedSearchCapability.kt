@@ -8,6 +8,7 @@ import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedRecommendation
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchContent
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchLimits
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.RecommendedFeed
+import com.skyd.podaura.nano.capabilities.feeds.model.bean.toModelRecommendation
 import com.skyd.podaura.nano.capabilities.feeds.model.repository.LocalFeedSearchRepository
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
@@ -28,7 +29,7 @@ import org.koin.dsl.module
 
 internal class FeedSearchCapability private constructor(source: LocalFeedSearchRepository) :
     KoogCapability, SubscriptionTargetSource {
-    private val tool = SearchFeedsTool(source, permittedUrls = null)
+    private val tool = SearchFeedsTool(source)
     override val id = FeedSearchContent.CAPABILITY_ID
     override val tools = listOf(tool)
     override val selectionSchema = JsonStructure.create<FeedSelection>().schema.schema
@@ -42,28 +43,38 @@ internal class FeedSearchCapability private constructor(source: LocalFeedSearchR
     override fun admit(call: MessagePart.Tool.Call) = tool.admit(call)
 
     override fun currentSubscriptions() = tool.evidence.mapValues { (_, entry) ->
-        SubscriptionReference(title = entry.feed.title, feedUrl = entry.feedUrl)
+        SubscriptionReference(title = entry.card.title, feedUrl = entry.feedUrl)
     }
 
     override fun snapshot(textLimit: Int) = buildJsonObject {
         put("successfulSearches", tool.records.size)
-        put("queries", nanoJson.encodeToJsonElement(tool.records))
-        put("feeds", nanoJson.encodeToJsonElement(tool.evidence.values.map {
-            it.feed.copy(description = it.feed.description.take(textLimit))
+        // Limit the rebuilt prompt, never the pages the model can query or the IDs it can still use.
+        val compact = textLimit == 0
+        val queries = if (compact) tool.records.takeLast(2) else tool.records
+        val limit = if (compact) FeedSearchLimits.SEARCH_RESULTS else FeedSearchLimits.CANDIDATES
+        val recent = queries.flatMap { it.resultIds }.asReversed().distinct().take(limit).asReversed()
+        put("queries", nanoJson.encodeToJsonElement(queries))
+        put("feeds", feedToolJson.encodeToJsonElement(recent.map { id ->
+            val feed = tool.evidence.getValue(id).details
+            val labelLimit = if (compact) 48 else 200
+            feed.copy(
+                title = feed.title.take(labelLimit),
+                groupName = feed.groupName?.take(labelLimit),
+                description = feed.description.take(textLimit),
+                settings = feed.settings?.copy(
+                    publisherTitle = feed.settings.publisherTitle?.take(labelLimit),
+                    nickname = feed.settings.nickname?.take(labelLimit),
+                ),
+            )
         }))
     }
 
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) = runCatching {
         nanoJson.encodeToJsonElement(
-            nanoJson.decodeFromString<List<RecommendedFeed>>(snapshot.payload).take(20).map {
-                it.copy(
-                    feed = it.feed.copy(
-                        title = it.feed.title.take(200),
-                        description = it.feed.description.take(textLimit)
-                    ),
-                    reason = it.reason.take(120)
-                )
-            })
+            nanoJson.decodeFromString<List<RecommendedFeed>>(snapshot.payload)
+                .take(FeedSearchLimits.SEARCH_RESULTS)
+                .map { it.toModelRecommendation(textLimit) }
+        )
     }.getOrNull()
 
     override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
@@ -74,7 +85,7 @@ internal class FeedSearchCapability private constructor(source: LocalFeedSearchR
         val feeds = selection.feeds.distinctBy { it.feedId }.map { choice ->
             require(choice.reason.length <= FeedSearchLimits.REASON_CHARS)
             val found = tool.evidence.getValue(choice.feedId)
-            RecommendedFeed(feed = found.feed, reason = choice.reason, feedUrl = found.feedUrl)
+            RecommendedFeed(feed = found.card, reason = choice.reason, feedUrl = found.feedUrl)
         }
         val content = FeedSearchContent(feeds = feeds, hadCandidates = tool.evidence.isNotEmpty())
         return CapabilityResult(

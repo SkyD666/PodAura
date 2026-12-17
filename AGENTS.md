@@ -1,4 +1,6 @@
-# Model Autonomy
+# Model Autonomy in Nano
+
+In this section, “the model” means the language model Nano calls at runtime during an in-app conversation. This design rule does not govern how the coding agent reading this file handles development tasks.
 
 Nano's primary design rule is that the model controls the entire course of a request, from the first user message through the final reply. It decides whether to query or act, which tools to use and in what order, when to change course, when to ask the user, and when to answer. This applies to errors and follow-up choices as well as successful operations.
 

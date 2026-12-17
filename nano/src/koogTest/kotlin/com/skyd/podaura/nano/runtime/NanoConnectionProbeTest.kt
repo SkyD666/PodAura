@@ -1,8 +1,8 @@
 package com.skyd.podaura.nano.runtime
 
-import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantError
+import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import kotlinx.coroutines.CompletableDeferred
@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 class NanoConnectionProbeTest {
     @Test
-    fun officialTerraProbeUsesResponsesForToolsStructuredOutputAndStreaming() = runTest {
+    fun officialTerraProbeUsesResponsesForToolCallAndAcknowledgement() = runTest {
         withContext(Dispatchers.Default) {
             for (effort in AssistantReasoningEffort.entries) {
                 val connection = AssistantConnection(
@@ -38,23 +38,18 @@ class NanoConnectionProbeTest {
                 val script = HttpScript(
                     responsesReply(responsesReasoning(), responsesCall("1", VALUE)),
                     responsesReply(responsesMessage("Received.")),
-                    responsesReply(responsesMessage(VALUE)),
-                    responsesStream(),
                 )
                 val result = NanoConnectionProbe(
                     connection = { connection },
                     httpClient = script::client,
                 ).verify()
                 assertTrue(result.success)
-                assertEquals(4, script.requests.size)
+                assertEquals(2, script.requests.size)
                 val expected = connection.timeouts
                 script.timeouts.forEach { timeout ->
                     assertEquals(expected.connectMillis, timeout!!.connectTimeoutMillis)
                     assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
-                }
-                // Ktor SSE disables its request timer; collectReply and the outer turn bound it.
-                script.timeouts.take(3).forEach { timeout ->
-                    assertEquals(expected.requestMillis, timeout!!.requestTimeoutMillis)
+                    assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
                 }
                 assertTrue(script.paths.all { it == "/v1/responses" })
                 script.requests.forEach {
@@ -65,30 +60,41 @@ class NanoConnectionProbeTest {
                     .single { it["type"] == JsonPrimitive("function_call_output") }
                 assertEquals(JsonPrimitive("1"), toolResult["call_id"])
                 assertEquals(JsonPrimitive(VALUE), toolResult["output"])
-                assertEquals(JsonPrimitive(true), script.requests.last()["stream"])
             }
         }
     }
 
     @Test
-    fun syntheticProbeRequiresRealToolResultStructuredOutputAndStreaming() = runTest {
+    fun syntheticProbeRequiresRealToolResultAndNonBlankAcknowledgement() = runTest {
         withContext(Dispatchers.Default) {
-            val script = HttpScript(chatToolCalls("nano_echo", "1" to VALUE), chatCompletion("Received."),
-                chatCompletion(VALUE), chatSse())
+            val script = HttpScript(
+                chatToolCalls("nano_echo", "1" to VALUE),
+                chatCompletion("Received."),
+            )
             assertTrue(NanoConnectionProbe(::testConnection, script::client).verify().success)
-            assertEquals(4, script.requests.size)
+            assertEquals(2, script.requests.size)
             assertTrue(script.paths.all { it == "/gateway/v1/chat/completions" })
             val result = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
                 .single { it["role"] == JsonPrimitive("tool") }
             assertEquals("1", result["tool_call_id"]!!.jsonPrimitive.content)
             assertEquals(VALUE, result["content"]!!.jsonPrimitive.content)
-            assertTrue(script.requests[2].toString().contains("value"))
-            assertEquals(JsonPrimitive(true), script.requests[3]["stream"])
             assertFalse(script.requests.any { it.toString().contains("search_articles") || it.toString().contains(TEST_KEY) })
+
             val unsupported = HttpScript(chatCompletion("I ran the test."))
-            assertEquals(AssistantError.TOOLS_UNSUPPORTED,
-                NanoConnectionProbe(::testConnection, unsupported::client).verify().error)
+            assertEquals(
+                AssistantError.TOOLS_UNSUPPORTED,
+                NanoConnectionProbe(::testConnection, unsupported::client).verify().error,
+            )
             assertEquals(1, unsupported.requests.size)
+
+            val blankAck = HttpScript(
+                chatToolCalls("nano_echo", "1" to VALUE),
+                chatCompletion(" "),
+            )
+            assertEquals(
+                AssistantError.INVALID_OUTPUT,
+                NanoConnectionProbe(::testConnection, blankAck::client).verify().error,
+            )
         }
     }
 
@@ -96,11 +102,25 @@ class NanoConnectionProbeTest {
     fun threeCallsAlwaysReachTheProviderAsToolResultsInBothProtocols() = runTest {
         withContext(Dispatchers.Default) {
             val reasoning = "private probe reasoning"
-            val chat = HttpScript(chatToolCalls("nano_echo", "1" to VALUE, "2" to VALUE, "3" to VALUE,
-                reasoning = reasoning), chatCompletion("Received."), chatCompletion(VALUE), chatSse())
-            val responses = HttpScript(responsesReply(responsesReasoning(), responsesCall("1", VALUE),
-                responsesCall("2", VALUE), responsesCall("3", VALUE)), responsesReply(responsesMessage("Received.")),
-                responsesReply(responsesMessage(VALUE)), responsesStream())
+            val chat = HttpScript(
+                chatToolCalls(
+                    "nano_echo",
+                    "1" to VALUE,
+                    "2" to VALUE,
+                    "3" to VALUE,
+                    reasoning = reasoning,
+                ),
+                chatCompletion("Received."),
+            )
+            val responses = HttpScript(
+                responsesReply(
+                    responsesReasoning(),
+                    responsesCall("1", VALUE),
+                    responsesCall("2", VALUE),
+                    responsesCall("3", VALUE),
+                ),
+                responsesReply(responsesMessage("Received.")),
+            )
             assertTrue(NanoConnectionProbe(::testConnection, chat::client).verify().success)
             assertTrue(NanoConnectionProbe(::astra, responses::client).verify().success)
             val chatResults = chat.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
@@ -112,41 +132,48 @@ class NanoConnectionProbeTest {
             assertTrue(chat.requests[1].toString().contains(reasoning))
             assertTrue(responses.requests[1].toString().contains(ENCRYPTED))
             listOf(chat, responses).forEach { script ->
-                assertEquals(4, script.requests.size)
+                assertEquals(2, script.requests.size)
                 assertTrue(script.requests[1]["tools"] == null || script.requests[1]["tools"] == JsonArray(emptyList()))
-                assertTrue(script.requests.drop(2).none { it.toString().contains(reasoning) || it.toString().contains(ENCRYPTED) })
             }
         }
     }
 
     @Test
-    fun malformedAndUnknownCallsCountBeforeDecodeAndRepairStillFitsSevenRequests() = runTest {
+    fun malformedAndUnknownCallsCountBeforeDecodeWithinToolBudget() = runTest {
         withContext(Dispatchers.Default) {
-            val script = HttpScript(chatToolCalls("nano_echo", "bad" to "{"),
-                chatToolCalls("unknown", "unknown" to VALUE), chatToolCalls("nano_echo", "good" to VALUE),
-                chatCompletion("Received."), chatCompletion("not JSON"), chatCompletion(VALUE), chatSse())
+            val script = HttpScript(
+                chatToolCalls("nano_echo", "bad" to "{"),
+                chatToolCalls("unknown", "unknown" to VALUE),
+                chatToolCalls("nano_echo", "good" to VALUE),
+                chatCompletion("Received."),
+            )
             assertTrue(NanoConnectionProbe(::testConnection, script::client).verify().success)
-            assertEquals(7, script.requests.size)
+            assertEquals(4, script.requests.size)
             assertTrue(script.requests[1].toString().contains("INVALID_ARGUMENT"))
             assertTrue(script.requests[2].toString().contains("UNKNOWN_TOOL"))
-            assertTrue(script.requests[5].toString().contains("previous output was invalid"))
-            val invalid = HttpScript(chatToolCalls("nano_echo", "1" to "{", "2" to "{", "3" to "{"),
-                chatCompletion("Received."))
-            assertEquals(AssistantError.BUDGET_EXHAUSTED,
-                NanoConnectionProbe(::testConnection, invalid::client).verify().error)
+            val invalid = HttpScript(
+                chatToolCalls("nano_echo", "1" to "{", "2" to "{", "3" to "{"),
+                chatCompletion("Received."),
+            )
+            assertEquals(
+                AssistantError.BUDGET_EXHAUSTED,
+                NanoConnectionProbe(::testConnection, invalid::client).verify().error,
+            )
             assertEquals(2, invalid.requests.size)
         }
     }
 
     @Test
-    fun excessCallsGetErrorsAndInvalidStructureGetsOnlyOneRepair() = runTest {
+    fun excessCallsGetErrorsAndToolCallInAcknowledgementFails() = runTest {
         withContext(Dispatchers.Default) {
-            val script = HttpScript(chatToolCalls("nano_echo", "1" to VALUE, "2" to VALUE, "3" to VALUE, "4" to VALUE),
-                chatCompletion("Received."), chatCompletion("{}"), chatCompletion("{\"value\":\"wrong\"}"))
+            val script = HttpScript(
+                chatToolCalls("nano_echo", "1" to VALUE, "2" to VALUE, "3" to VALUE, "4" to VALUE),
+                chatToolCalls("nano_echo", "5" to VALUE),
+            )
             val result = NanoConnectionProbe(::testConnection, script::client).verify()
             assertFalse(result.success)
             assertEquals(AssistantError.INVALID_OUTPUT, result.error)
-            assertEquals(4, script.requests.size)
+            assertEquals(2, script.requests.size)
             val results = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
                 .filter { it["role"] == JsonPrimitive("tool") }
             assertEquals(4, results.size)
@@ -157,30 +184,14 @@ class NanoConnectionProbeTest {
     @Test
     fun probeCannotDiscardToolResultsWhenReasoningExceedsThePromptBudget() = runTest {
         withContext(Dispatchers.Default) {
-            val largeReasoning = JsonObject(responsesReasoning() +
-                ("encrypted_content" to JsonPrimitive("x".repeat(60 * 1024))))
+            val largeReasoning = JsonObject(
+                responsesReasoning() + ("encrypted_content" to JsonPrimitive("x".repeat(60 * 1024)))
+            )
             val script = HttpScript(responsesReply(largeReasoning, responsesCall("1", VALUE)))
             val result = NanoConnectionProbe(::astra, script::client).verify()
             assertFalse(result.success)
             assertEquals(AssistantError.BUDGET_EXHAUSTED, result.error)
             assertEquals(1, script.requests.size)
-        }
-    }
-
-    @Test
-    fun incompleteStreamingNeverPassesVerificationInEitherProtocol() = runTest {
-        withContext(Dispatchers.Default) {
-            val complete = chatSse()
-            val chat = HttpScript(chatToolCalls("nano_echo", "1" to VALUE), chatCompletion("Received."),
-                chatCompletion(VALUE), complete.copy(body = complete.body.removeSuffix("data: [DONE]\n\n")))
-            val responses = HttpScript(responsesReply(responsesCall("1", VALUE)), responsesReply(responsesMessage("Received.")),
-                responsesReply(responsesMessage(VALUE)), responsesStream(terminal = false))
-            assertEquals(AssistantError.STREAM_INTERRUPTED,
-                NanoConnectionProbe(::testConnection, chat::client).verify().error)
-            assertEquals(AssistantError.STREAM_INTERRUPTED,
-                NanoConnectionProbe(::astra, responses::client).verify().error)
-            assertEquals(4, chat.requests.size)
-            assertEquals(4, responses.requests.size)
         }
     }
 
@@ -195,10 +206,17 @@ class NanoConnectionProbeTest {
                 HttpClient(MockEngine {
                     requests++
                     entered.complete(Unit)
-                    try { awaitCancellation() } finally { cancelled.complete(Unit) }
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled.complete(Unit)
+                    }
                 })
             })
-            val job = launch { probe.verify(); returned = true }
+            val job = launch {
+                probe.verify()
+                returned = true
+            }
             withTimeout(5_000) { entered.await() }
             job.cancelAndJoin()
             withTimeout(5_000) { cancelled.await() }

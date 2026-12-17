@@ -49,6 +49,7 @@ internal class ConversationModelRequests(
         slots.withPermit {
             val answer = StringBuilder()
             var content: AssistantContent? = null
+            var completed = false
             runtime.continueFromReceipt(
                 request = continuation,
                 receipt = data,
@@ -58,11 +59,13 @@ internal class ConversationModelRequests(
                 when (event) {
                     is AssistantRunEvent.ReplyDelta -> answer.append(event.text)
                     is AssistantRunEvent.ContentReady -> content = event.content
+                    AssistantRunEvent.Completed -> completed = true
                     is AssistantRunEvent.Failed -> throw AssistantException(event.error)
 
                     else -> Unit
                 }
             }
+            if (!completed) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
             ContinuationResult(text = answer.toString(), content = content)
         }
     } ?: throw AssistantException(AssistantError.TIMEOUT)

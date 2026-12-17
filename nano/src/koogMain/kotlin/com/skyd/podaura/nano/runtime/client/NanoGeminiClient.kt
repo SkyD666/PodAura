@@ -14,7 +14,6 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.runtime.NanoHttpFactory
 import com.skyd.podaura.nano.runtime.nanoJson
-import com.skyd.podaura.nano.runtime.normalizeNativeFrames
 import io.ktor.http.encodeURLPathPart
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -47,13 +46,6 @@ internal fun nanoGeminiClient(
                 tools = tools
             )
         )
-
-        override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>) =
-            super.executeStreaming(
-                prompt = prompt,
-                model = model.copy(id = model.id.encodeURLPathPart()),
-                tools = tools
-            ).normalizeNativeFrames("STOP")
     }
 }
 
@@ -66,7 +58,7 @@ internal class NanoGeminiExchange {
 
     fun response(raw: String): String {
         val response = nanoJson.parseToJsonElement(raw) as? JsonObject ?: invalid()
-        val candidate = geminiCandidate(response = response, streaming = false)
+        val candidate = geminiCandidate(response)
         val content = candidate["content"] as? JsonObject ?: invalid()
         if (pending != null) invalid()
         pending = content
@@ -149,40 +141,15 @@ internal class NanoGeminiExchange {
     private fun invalid(): Nothing = throw AssistantException(AssistantError.INVALID_OUTPUT)
 }
 
-internal class GeminiStreamGuard {
-    private var finished = false
-
-    fun accept(raw: String?) {
-        if (raw.isNullOrBlank()) return
-        if (finished) invalid()
-        val response = nanoJson.parseToJsonElement(raw) as? JsonObject ?: invalid()
-        val candidate = geminiCandidate(response = response, streaming = true)
-        val content = candidate["content"] as? JsonObject
-        (content?.get("parts") as? JsonArray)?.forEach {
-            val part = it as? JsonObject ?: invalid()
-            if (part["functionCall"] != null || part["text"] == null) invalid()
-        }
-        if (candidate["finishReason"]?.jsonPrimitive?.content == "STOP") finished = true
-    }
-
-    fun finish() {
-        if (!finished) invalid()
-    }
-
-    private fun invalid(): Nothing = throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-}
-
-private fun geminiCandidate(response: JsonObject, streaming: Boolean): JsonObject {
-    fun invalid(): Nothing = throw AssistantException(
-        if (streaming) AssistantError.STREAM_INTERRUPTED else AssistantError.INVALID_OUTPUT
-    )
+private fun geminiCandidate(response: JsonObject): JsonObject {
+    fun invalid(): Nothing = throw AssistantException(AssistantError.INVALID_OUTPUT)
     if (response["error"] != null) invalid()
     val feedback = response["promptFeedback"] as? JsonObject
     if (feedback?.get("blockReason") != null) invalid()
     val candidates = response["candidates"] as? JsonArray ?: invalid()
     val candidate = candidates.singleOrNull() as? JsonObject ?: invalid()
     val reason = candidate["finishReason"]?.jsonPrimitive?.content
-    if (reason != "STOP" && !(streaming && reason == null)) invalid()
+    if (reason != "STOP") invalid()
     (candidate["safetyRatings"] as? JsonArray)?.forEach {
         if ((it as? JsonObject)?.get("blocked") == JsonPrimitive(true)) invalid()
     }

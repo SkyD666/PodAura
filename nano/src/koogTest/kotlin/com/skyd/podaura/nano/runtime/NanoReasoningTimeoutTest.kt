@@ -21,7 +21,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -65,7 +66,7 @@ class NanoReasoningTimeoutTest {
     }
 
     @Test
-    fun higherEffortsAllowSlowToolsAndSilentReasoningBeforeFinalText() = runTest {
+    fun higherEffortsAllowSlowToolsAndReasoningRequests() = runTest {
         for (effort in AssistantReasoningEffort.entries.filter { it != AssistantReasoningEffort.LOW }) {
             val timeouts = timeouts(effort)
             val executor = BudgetedExecutor(delegate = SlowExecutor(100_000), timeouts = timeouts)
@@ -73,10 +74,8 @@ class NanoReasoningTimeoutTest {
                 repeat(2) {
                     executor.execute(prompt = prompt, model = model, tools = emptyList())
                 }
-                collectReply(
-                    frames = executor.executeStreaming(prompt = prompt, model = model, tools = emptyList()),
-                    timeouts = timeouts,
-                ) { event(AssistantRunEvent.ReplyDelta(it)) }
+                val reply = executor.execute(prompt = prompt, model = model, tools = emptyList())
+                event(AssistantRunEvent.ReplyDelta(reply.textContent()))
             }.toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
             assertEquals(listOf("OK"), events.filterIsInstance<AssistantRunEvent.ReplyDelta>().map { it.text })
@@ -99,7 +98,7 @@ class NanoReasoningTimeoutTest {
     }
 
     @Test
-    fun geminiCanFinishASlowRequestAndThenWaitForTheFirstStreamedText() = runTest {
+    fun geminiCanFinishSlowRequestsWithinItsExtendedTimeout() = runTest {
         val connections = listOf(
             AssistantConnection(
                 baseUrl = "https://example.test/v1beta/",
@@ -118,10 +117,8 @@ class NanoReasoningTimeoutTest {
             val executor = BudgetedExecutor(delegate = SlowExecutor(55_000), timeouts = timeouts)
             val events = assistantRunEvents(request = request, timeouts = timeouts) { event ->
                 executor.execute(prompt = prompt, model = model, tools = emptyList())
-                collectReply(
-                    frames = executor.executeStreaming(prompt = prompt, model = model, tools = emptyList()),
-                    timeouts = timeouts,
-                ) { event(AssistantRunEvent.ReplyDelta(it)) }
+                val reply = executor.execute(prompt = prompt, model = model, tools = emptyList())
+                event(AssistantRunEvent.ReplyDelta(reply.textContent()))
             }.toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
             assertTrue(AssistantRunEvent.ReplyDelta("OK") in events)
@@ -153,10 +150,8 @@ class NanoReasoningTimeoutTest {
         val events = mutableListOf<AssistantRunEvent>()
         val job = launch {
             assistantRunEvents(request = request, timeouts = timeouts) { event ->
-                collectReply(
-                    frames = executor.executeStreaming(prompt = prompt, model = model, tools = emptyList()),
-                    timeouts = timeouts,
-                ) { event(AssistantRunEvent.ReplyDelta(it)) }
+                val reply = executor.execute(prompt = prompt, model = model, tools = emptyList())
+                event(AssistantRunEvent.ReplyDelta(reply.textContent()))
             }.toList(events)
         }
         runCurrent()
@@ -195,13 +190,8 @@ class NanoReasoningTimeoutTest {
             return Message.Assistant(content = "OK", metaInfo = ResponseMetaInfo.Empty, finishReason = "stop")
         }
 
-        override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>) = flow {
-            emit(StreamFrame.ReasoningDelta(text = "private"))
-            waitForModel()
-            emit(StreamFrame.TextDelta("OK"))
-            emit(StreamFrame.TextComplete("OK"))
-            emit(StreamFrame.End("stop"))
-        }
+        override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>): Flow<StreamFrame> =
+            emptyFlow()
 
         override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult = error("unused")
         override fun close() = Unit

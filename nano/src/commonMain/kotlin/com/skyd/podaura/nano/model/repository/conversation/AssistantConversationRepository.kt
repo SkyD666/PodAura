@@ -12,6 +12,7 @@ import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantRuntime
 import com.skyd.podaura.nano.core.UnreadableContext
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
+import com.skyd.podaura.nano.model.bean.compactForStorage
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationsState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
@@ -32,8 +33,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -91,6 +93,8 @@ class AssistantConversationRepository internal constructor(
     private var workspace = ConversationWorkspace()
     private val writer = ConversationWriter(store)
     private val pending = ConversationPendingChanges(saveClock)
+    private val flushSignals = Channel<Unit>(Channel.CONFLATED)
+    private val flushJob: Job
     private val runs = mutableMapOf<Uuid, ConversationGeneration>()
 
     private data class Continuation(val turnId: Long, val job: Job)
@@ -106,14 +110,33 @@ class AssistantConversationRepository internal constructor(
 
     init {
         scope.launch { writes.withLock { initialize() } }
-        scope.launch {
-            while (isActive) {
-                delay(100.milliseconds)
-                writes.withLock {
+        flushJob = scope.launch { runFlushLoop() }
+    }
+
+    private suspend fun CoroutineScope.runFlushLoop() {
+        while (isActive) {
+            val waitMillis = stateMutex.withLock {
+                if (state.value.storage == ConversationStorageState.READY) {
+                    pending.nextDueDelayMillis()
+                } else {
+                    null
+                }
+            }
+            when {
+                waitMillis == null -> {
+                    if (flushSignals.receiveCatching().isClosed) break
+                }
+
+                waitMillis > 0L -> {
+                    val signal = withTimeoutOrNull(waitMillis.milliseconds) {
+                        flushSignals.receiveCatching()
+                    }
+                    if (signal?.isClosed == true) break
+                }
+
+                else -> writes.withLock {
                     if (state.value.storage == ConversationStorageState.READY) {
-                        val ids = stateMutex.withLock {
-                            pending.dueIds()
-                        }
+                        val ids = stateMutex.withLock { pending.dueIds() }
                         for (id in ids) {
                             if (!flush(id)) break
                         }
@@ -121,6 +144,10 @@ class AssistantConversationRepository internal constructor(
                 }
             }
         }
+    }
+
+    private fun signalFlush() {
+        flushSignals.trySend(Unit)
     }
 
     private suspend fun initialize(open: suspend () -> Unit = store::open): Boolean {
@@ -145,6 +172,7 @@ class AssistantConversationRepository internal constructor(
             stateMutex.withLock {
                 mutableState.value = state.value.copy(storage = ConversationStorageState.READY)
             }
+            signalFlush()
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -185,6 +213,7 @@ class AssistantConversationRepository internal constructor(
             stateMutex.withLock {
                 mutableState.value = state.value.copy(storage = ConversationStorageState.READY)
             }
+            signalFlush()
         } catch (_: Exception) {
             storageFailure()
         }
@@ -210,6 +239,7 @@ class AssistantConversationRepository internal constructor(
                 selectionEnd = selectionEnd,
             ) ?: return false
             projectPendingLocked(change)
+            signalFlush()
             return true
         }
 
@@ -228,11 +258,13 @@ class AssistantConversationRepository internal constructor(
     suspend fun updatePosition(id: Uuid, position: ConversationPosition) = stateMutex.withLock {
         val current = editableMetadataLocked(id) ?: return@withLock
         projectPendingLocked(pending.stagePosition(metadata = current, position = position))
+        signalFlush()
     }
 
     suspend fun recordCardView(id: Uuid, view: ConversationCardView) = stateMutex.withLock {
         val current = editableMetadataLocked(id) ?: return@withLock
         projectPendingLocked(pending.stageCardView(metadata = current, view = view))
+        signalFlush()
     }
 
     suspend fun flushPending() = writes.withLock {
@@ -556,15 +588,18 @@ class AssistantConversationRepository internal constructor(
                 throw AssistantException(AssistantError.STALE_INPUT)
             }
             val metadata = pending[id]?.metadata ?: checkNotNull(runMetadata[id])
+            val updatedCheckpoints = run.checkpoints.toMutableMap().apply { put(slot, content) }
             val nextContent = AssistantReplyContent(
                 parts = emptyList(),
                 kind = AssistantAnswerKind.RESULTS,
                 text = "",
-                savedResults = run.checkpoints.toMutableMap()
-                    .apply { put(slot, content) }.values.toList(),
-            )
+                savedResults = updatedCheckpoints.values.toList(),
+            ).compactForStorage()
             nextContent.requireStoredSize()
-            run.checkpoints[slot] = content
+            run.checkpoints.clear()
+            updatedCheckpoints.keys.zip(nextContent.savedResults).forEach { (key, value) ->
+                run.checkpoints[key] = value
+            }
             val next = turn.copy(content = nextContent)
             run.turn = next
             stageLocked(metadata = metadata, turn = next, delayMillis = 0)
@@ -783,6 +818,7 @@ class AssistantConversationRepository internal constructor(
     ) {
         val next = pending.stage(metadata = metadata, turn = turn, delayMillis = delayMillis)
         projectPendingLocked(next)
+        signalFlush()
     }
 
     private fun projectPendingLocked(value: PendingConversationChange) {
@@ -958,6 +994,9 @@ class AssistantConversationRepository internal constructor(
     /** Best effort shutdown; periodic bounded saves remain the crash guarantee. */
     fun close(): Job = scope.launch {
         withContext(NonCancellable) {
+            flushJob.cancel()
+            flushSignals.close()
+            flushJob.join()
             val jobs = stateMutex.withLock {
                 closing = true
                 (runs.values.mapNotNull { it.job } + continuations.values.map { it.job }).also { jobs ->

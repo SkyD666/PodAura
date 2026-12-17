@@ -1,6 +1,7 @@
 package com.skyd.podaura.model.bean.group
 
 import com.skyd.compone.component.blockString
+import com.skyd.podaura.api.model.bean.feed.DEFAULT_FEED_GROUP_ID
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.model.bean.BaseBean
 import com.skyd.podaura.model.preference.appearance.feed.FeedDefaultGroupExpandPreference
@@ -40,7 +41,7 @@ open class GroupVo(
     }
 
     companion object {
-        const val DEFAULT_GROUP_ID = "default"
+        const val DEFAULT_GROUP_ID = DEFAULT_FEED_GROUP_ID
         fun GroupVo.isDefaultGroup(): Boolean = this.groupId == DEFAULT_GROUP_ID
     }
 }

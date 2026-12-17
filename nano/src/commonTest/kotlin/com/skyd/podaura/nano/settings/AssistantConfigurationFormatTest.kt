@@ -6,8 +6,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.skyd.fundation.credential.CredentialStore
-import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.AssistantProtocol
+import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.assistantEndpointPath
 import com.skyd.podaura.nano.core.normalizeAssistantBaseUrl
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,33 +43,36 @@ class AssistantConfigurationFormatTest {
     }
 
     @Test
-    fun legacyEffortDefaultsToLowAndEveryLevelSurvivesReopeningWithoutReplacingCredentials() = runTest {
-        for (version in 1..2) {
-            val raw = """{"version":$version,"protocol":"openai-compatible","configId":"stable","revision":7,"baseUrl":"https://api.openai.com/v1/","modelId":"gpt-6.1-terra","credentialId":"key","consentFor":"https://api.openai.com/v1/","consentVersion":1}"""
-            val store = Store().apply { values.value = mutablePreferencesOf(key to raw) }
-            val credentials = Credentials().apply { values["key"] = "secret" }
-            val repository = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
-            val original = repository.connection()
-            assertEquals(AssistantReasoningEffort.LOW, original.reasoningEffort)
+    fun reasoningEffortSurvivesReopeningWithoutReplacingCredentials() = runTest {
+        val store = Store()
+        val credentials = Credentials()
+        val repository = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
+        repository.save(
+            baseUrl = "https://api.openai.com/v1/",
+            modelId = "gpt-6.1-terra",
+            apiKey = "secret",
+            reasoningEffort = AssistantReasoningEffort.LOW,
+        )
+        val initial = repository.snapshot()
+        val credentialId = credentials.values.keys.single()
+        assertEquals(AssistantReasoningEffort.LOW, repository.connection().reasoningEffort)
+        assertTrue(store.values.value[key]!!.contains("\"version\":4"))
+        for (effort in AssistantReasoningEffort.entries) {
+            val before = repository.snapshot()
+            repository.save(
+                editing = before,
+                baseUrl = before.baseUrl,
+                modelId = before.modelId,
+                apiKey = null,
+                reasoningEffort = effort,
+            )
+            val reopened = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
+            assertEquals(effort, reopened.connection().reasoningEffort)
+            assertEquals(effort, reopened.snapshot().reasoningEffort)
+            assertEquals(initial.configId, reopened.snapshot().configId)
+            assertEquals(before.revision + 1, reopened.snapshot().revision)
+            assertEquals(mapOf(credentialId to "secret"), credentials.values)
             assertTrue(store.values.value[key]!!.contains("\"version\":4"))
-            for (effort in AssistantReasoningEffort.entries) {
-                val before = repository.snapshot()
-                repository.save(
-                    editing = before,
-                    baseUrl = before.baseUrl,
-                    modelId = before.modelId,
-                    apiKey = null,
-                    reasoningEffort = effort,
-                )
-                val reopened = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
-                assertEquals(effort, reopened.connection().reasoningEffort)
-                assertEquals(effort, reopened.snapshot().reasoningEffort)
-                assertEquals("stable", reopened.snapshot().configId)
-                assertEquals(before.revision + 1, reopened.snapshot().revision)
-                assertEquals(mapOf("key" to "secret"), credentials.values)
-                assertTrue(store.values.value[key]!!.contains("\"version\":4"))
-            }
-            assertEquals(AssistantReasoningEffort.LOW, original.reasoningEffort)
         }
     }
 
@@ -95,9 +98,9 @@ class AssistantConfigurationFormatTest {
     }
 
     @Test
-    fun invalidV3EffortNeverSilentlyDowngradesOrOverwritesConfiguration() = runTest {
+    fun invalidEffortNeverSilentlyDowngradesOrOverwritesConfiguration() = runTest {
         for (effort in listOf("null", "\"none\"", "\"future\"", "42")) {
-            val raw = """{"version":3,"protocol":"openai-compatible","baseUrl":"https://api.openai.com/v1/","modelId":"gpt-6.1-sol","reasoningEffort":$effort}"""
+            val raw = """{"version":4,"profiles":[{"configId":"id","revision":1,"name":"Sol","protocol":"openai-compatible","baseUrl":"https://api.openai.com/v1/","modelId":"gpt-6.1-sol","reasoningEffort":$effort}],"activeProfileId":"id"}"""
             val store = Store().apply { values.value = mutablePreferencesOf(key to raw) }
             val repository = AssistantSettingsRepository(dataStore = store, credentialStore = Credentials())
             assertEquals(AssistantConfigurationReadError.CORRUPT, repository.snapshot().readError)
@@ -113,8 +116,8 @@ class AssistantConfigurationFormatTest {
             "{}" to AssistantConfigurationReadError.CORRUPT,
             """{"version":"oops"}""" to AssistantConfigurationReadError.CORRUPT,
             """{"version":5,"future":"preserve"}""" to AssistantConfigurationReadError.NEWER_FORMAT,
-            """{"version":2,"baseUrl":"https://example.org/v1/","modelId":"model","protocol":"future"}""" to AssistantConfigurationReadError.UNKNOWN_PROTOCOL,
-            """{"version":2,"baseUrl":"https://example.org/v1/","modelId":"model"}""" to AssistantConfigurationReadError.UNKNOWN_PROTOCOL,
+            """{"version":4,"profiles":[{"configId":"id","revision":1,"name":"Model","baseUrl":"https://example.org/v1/","modelId":"model","protocol":"future"}],"activeProfileId":"id"}""" to AssistantConfigurationReadError.UNKNOWN_PROTOCOL,
+            """{"version":4,"profiles":[{"configId":"id","revision":1,"name":"Model","baseUrl":"https://example.org/v1/","modelId":"model"}],"activeProfileId":"id"}""" to AssistantConfigurationReadError.UNKNOWN_PROTOCOL,
         )
         for ((raw, error) in samples) {
             val store = Store().apply { values.value = mutablePreferencesOf(key to raw) }
@@ -125,7 +128,9 @@ class AssistantConfigurationFormatTest {
             assertFails { repository.connection() }
             assertFails {
                 repository.save(
-                    baseUrl = "https://new.example/v1/", modelId = "model", apiKey = "secret",
+                    baseUrl = "https://new.example/v1/",
+                    modelId = "model",
+                    apiKey = "secret",
                 )
             }
             repository.reload()
@@ -139,25 +144,32 @@ class AssistantConfigurationFormatTest {
     }
 
     @Test
-    fun migrationRetainsCustomAndUnknownProviderIds() = runTest {
-        val raw = """{"version":1,"configId":"stable","revision":7,"baseUrl":"https://api.anthropic.com/v1/","modelId":"old-manual-model","credentialId":"key","consentFor":"https://api.anthropic.com/v1/","consentVersion":1}"""
-        val store = Store().apply { values.value = mutablePreferencesOf(key to raw) }
-        val credentials = Credentials().apply { values["key"] = "secret" }
+    fun customAndUnknownProviderIdsAreRetainedAcrossEdits() = runTest {
+        val store = Store()
+        val credentials = Credentials()
         val repository = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
-        assertEquals(AssistantProtocol.OPENAI_COMPATIBLE, repository.connection().protocol)
-        assertTrue(store.values.value[key]!!.contains("\"version\":4"))
+        repository.save(
+            baseUrl = "https://api.anthropic.com/v1/",
+            modelId = "manual-model",
+            apiKey = "secret",
+            protocol = AssistantProtocol.OPENAI_COMPATIBLE,
+        )
+        val id = repository.snapshot().configId
         for (provider in listOf("custom", "future-provider")) {
             repository.save(
-                baseUrl = "https://api.anthropic.com/v1/", modelId = "old-manual-model", apiKey = null,
-                editing = repository.snapshot(), providerId = provider,
+                baseUrl = "https://api.anthropic.com/v1/",
+                modelId = "manual-model",
+                apiKey = null,
+                editing = repository.snapshot(),
+                providerId = provider,
             )
             val saved = repository.snapshot()
             assertEquals(provider, saved.providerId)
-            assertEquals("stable", saved.configId)
-            assertEquals("old-manual-model", saved.modelId)
+            assertEquals(id, saved.configId)
+            assertEquals("manual-model", saved.modelId)
             assertTrue(store.values.value[key]!!.contains("\"version\":4"))
         }
-        assertEquals(9, repository.snapshot().revision)
+        assertEquals(3, repository.snapshot().revision)
     }
 
     @Test
@@ -166,14 +178,17 @@ class AssistantConfigurationFormatTest {
         val credentials = Credentials()
         val repository = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
         repository.save(
-            baseUrl = "https://example.org/v1", modelId = "model", apiKey = "old",
+            baseUrl = "https://example.org/v1",
+            modelId = "model",
+            apiKey = "old",
         )
         val fixed = repository.connection()
         assertFails {
             repository.save(
                 editing = repository.snapshot(),
-                baseUrl = "https://example.org/v1", modelId = "model", apiKey = null,
-
+                baseUrl = "https://example.org/v1",
+                modelId = "model",
+                apiKey = null,
                 protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
             )
         }
@@ -181,8 +196,9 @@ class AssistantConfigurationFormatTest {
         assertFails {
             repository.save(
                 editing = repository.snapshot(),
-                baseUrl = "https://example.org/v1", modelId = "model", apiKey = "new",
-
+                baseUrl = "https://example.org/v1",
+                modelId = "model",
+                apiKey = "new",
                 protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
             )
         }
@@ -191,34 +207,15 @@ class AssistantConfigurationFormatTest {
         store.failWrite = false
         repository.save(
             editing = repository.snapshot(),
-            baseUrl = "https://example.org/v1", modelId = "model", apiKey = "new",
-
+            baseUrl = "https://example.org/v1",
+            modelId = "model",
+            apiKey = "new",
             protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
         )
         assertEquals(AssistantProtocol.ANTHROPIC_MESSAGES, repository.connection().protocol)
         repository.delete(id = repository.snapshot().configId!!, replacementId = null)
         assertEquals("old", fixed.apiKey)
         assertEquals(AssistantProtocol.OPENAI_COMPATIBLE, fixed.protocol)
-    }
-
-    @Test
-    fun legacyTemporaryKeyRequiresOnePersistentKeyAfterUpgrade() = runTest {
-        val raw = """{"version":3,"protocol":"openai-compatible","baseUrl":"https://example.org/","modelId":"legacy"}"""
-        val store = Store().apply { values.value = mutablePreferencesOf(key to raw) }
-        val credentials = Credentials()
-        val repository = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
-        val migrated = repository.snapshot()
-        assertEquals("legacy", migrated.name)
-        assertFalse(migrated.hasApiKey)
-        repository.save(
-            baseUrl = migrated.baseUrl,
-            modelId = migrated.modelId,
-            apiKey = "persistent",
-            editing = migrated,
-        )
-        val restarted = AssistantSettingsRepository(dataStore = store, credentialStore = credentials)
-        assertEquals(migrated.configId, restarted.snapshot().configId)
-        assertEquals("persistent", restarted.connection().apiKey)
     }
 
     @Test

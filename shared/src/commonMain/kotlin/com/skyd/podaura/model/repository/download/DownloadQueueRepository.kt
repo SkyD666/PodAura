@@ -5,12 +5,12 @@ import com.skyd.downloader.DownloadBatchReceipt
 import com.skyd.downloader.Downloader
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadAttachment
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.media.MediaTypes
 import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
 import com.skyd.podaura.model.db.dao.ArticleDao
@@ -33,12 +33,12 @@ import io.ktor.http.takeFrom
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
 
-class AssistantDownloadRepository(
+class DownloadQueueRepository(
     private val articleDao: ArticleDao,
     private val downloader: Downloader,
     private val directLinkClient: HttpClient,
-) : IAssistantDownloadRepository {
-    override suspend fun articlesByIds(articleIds: List<String>): List<AssistantDownloadArticle> =
+) : IDownloadQueueRepository {
+    override suspend fun articlesByIds(articleIds: List<String>): List<DownloadArticle> =
         articleIds.distinct().chunked(500).flatMap { ids ->
             val articles = articleDao.getArticleWithEnclosureListByIds(ids).associateBy {
                 it.article.articleId
@@ -47,8 +47,8 @@ class AssistantDownloadRepository(
         }
 
     override suspend fun articlesInFeed(
-        scope: AssistantDownloadScope,
-    ): List<AssistantDownloadArticle> {
+        scope: DownloadArticleScope,
+    ): List<DownloadArticle> {
         val query = buildArticleRepositoryQuery(
             scope = ArticleSearchScope.Restricted(feedUrls = setOf(scope.feedUrl)),
             query = ArticleQuery(
@@ -62,15 +62,15 @@ class AssistantDownloadRepository(
     }
 
     override suspend fun checkDirectLink(url: String): Boolean =
-        directLinkClient.verifyAssistantDownloadLink(url)
+        directLinkClient.verifyDownloadLink(url)
 
     override suspend fun submit(
         batchId: String,
         submissionId: String,
-        targets: List<AssistantDownloadTarget>,
-    ): AssistantDownloadReceipt {
+        targets: List<DownloadTarget>,
+    ): DownloadReceipt {
         receipt(batchId = batchId, submissionId = submissionId)?.let { return it }
-        val articles = targets.filterIsInstance<AssistantDownloadTarget.Attachment>()
+        val articles = targets.filterIsInstance<DownloadTarget.Attachment>()
             .map { it.articleId }
             .distinct()
             .chunked(500)
@@ -82,7 +82,7 @@ class AssistantDownloadRepository(
             try {
                 requireNotNull(target.url.downloadHttpUrl())
                 when (target) {
-                    is AssistantDownloadTarget.Attachment -> {
+                    is DownloadTarget.Attachment -> {
                         val row = requireNotNull(articles[target.articleId])
                         require(row.articleWithEnclosure.enclosures.any { it.url == target.url })
                         val feed = row.feed
@@ -99,7 +99,7 @@ class AssistantDownloadRepository(
                         )
                     }
 
-                    is AssistantDownloadTarget.DirectLink -> {
+                    is DownloadTarget.DirectLink -> {
                         val sourceUrl = target.url.substringBefore('#')
                         DownloadBatchItem(
                             key = target.key,
@@ -121,20 +121,20 @@ class AssistantDownloadRepository(
             submissionId = submissionId,
             items = items,
             failedKeys = failed,
-        ).toAssistantReceipt()
+        ).toDownloadReceipt()
     }
 
-    override suspend fun receipt(batchId: String, submissionId: String): AssistantDownloadReceipt? =
+    override suspend fun receipt(batchId: String, submissionId: String): DownloadReceipt? =
         downloader.getBatchReceipt(batchId = batchId, submissionId = submissionId)
-            ?.toAssistantReceipt()
+            ?.toDownloadReceipt()
 }
 
-private fun ArticleWithEnclosureBean.toDownloadArticle() = AssistantDownloadArticle(
+private fun ArticleWithEnclosureBean.toDownloadArticle() = DownloadArticle(
     articleId = article.articleId,
     title = article.title?.takeUnless { it.isBlank() } ?: article.articleId,
     feedUrl = article.feedUrl,
     attachments = enclosures.map { enclosure ->
-        AssistantDownloadAttachment(
+        DownloadAttachment(
             url = enclosure.url,
             type = enclosure.type,
             length = enclosure.length,
@@ -143,7 +143,7 @@ private fun ArticleWithEnclosureBean.toDownloadArticle() = AssistantDownloadArti
     },
 )
 
-private fun DownloadBatchReceipt.toAssistantReceipt() = AssistantDownloadReceipt(
+private fun DownloadBatchReceipt.toDownloadReceipt() = DownloadReceipt(
     batchId = batchId,
     submissionId = submissionId,
     queued = queued,
@@ -163,7 +163,7 @@ private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 private val HEAD_UNAVAILABLE_CODES = setOf(400, 401, 403, 404, 405, 501)
 private const val MAX_DIRECT_LINK_REDIRECTS = 10
 
-internal suspend fun HttpClient.verifyAssistantDownloadLink(url: String): Boolean {
+internal suspend fun HttpClient.verifyDownloadLink(url: String): Boolean {
     var current = url.downloadHttpUrl() ?: return false
     repeat(MAX_DIRECT_LINK_REDIRECTS + 1) {
         val probe = prepareHead(current.toString()).execute { response ->

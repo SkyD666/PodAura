@@ -561,6 +561,30 @@ class PlaylistDataForAssistantTest {
     }
 
     @Test
+    fun sourceTitlesAreDecodedAndRedactedOnlyWhenDescribingPlaylistRows() {
+        val entry = PlaylistEntry(
+            url = "https://media.test/track.mp3?signature=local",
+            title = "Episode at https://episodes.test/1",
+            articleId = "episode",
+            addedAt = 0,
+            finished = null,
+            feedTitle = "<b>Morning</b> HTTPS&#58;//other.test/?token=secret news",
+            feedUrl = "https://source.test/private",
+        )
+        val card = PlaylistCard(media = listOf(entry))
+        val record = assertNotNull(PlaylistHistoryCodec.encodeContent(card))
+        val restored = PlaylistHistoryCodec.decodeContent(record) as PlaylistCard
+        for (item in listOf(card, restored)) {
+            val data = item.toAssistantData(turn = 3)
+            val row = data.describe(limit = 40).getValue("media").jsonArray.single().jsonObject
+            assertEquals("Morning [link] news", row.getValue("sourceTitle").jsonPrimitive.content)
+            assertEquals(entry.title, row.getValue("title").jsonPrimitive.content)
+            assertEquals(entry.feedUrl, data.source(row.getValue("sourceRef").jsonPrimitive.content))
+            assertEquals(entry, data.row(1))
+        }
+    }
+
+    @Test
     fun readingMediaKeepsOriginalPositionsAndAttachmentDetails() {
         val media = listOf("first.mp3", "speech.m4a", "film.mp4").map { file ->
             PlaylistEntry(

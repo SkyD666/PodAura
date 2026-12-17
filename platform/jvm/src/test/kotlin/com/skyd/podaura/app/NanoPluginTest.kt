@@ -11,7 +11,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.window.Dialog
 import androidx.navigation3.runtime.NavKey
 import com.skyd.podaura.api.model.repository.IArticleRepository
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
@@ -60,10 +60,10 @@ class NanoPluginTest {
         {"choices":[{
             "id":"format", "title":"Episode format",
             "options":[{"id":"1", "title":"MP3", "targets":[{
-                "type":"com.skyd.podaura.api.model.bean.AssistantDownloadTarget.Attachment",
+                "type":"Attachment",
                 "articleId":"local-id", "url":"https://media.test/episode.mp3"
             }]},{"id":"2", "title":"Bonus MP3", "targets":[{
-                "type":"com.skyd.podaura.api.model.bean.AssistantDownloadTarget.DirectLink",
+                "type":"DirectLink",
                 "url":"https://media.test/bonus.mp3"
             }]}]
         }],"submissions":[{"id":"turn:2","messageId":2,"requestedCount":1,"state":"INTERRUPTED"}]}
@@ -146,11 +146,11 @@ class NanoPluginTest {
             try {
                 val enabled = downloadPlugin in plugins
                 val downloads = TestDownloads()
-                app.koin.declare<IAssistantDownloadRepository>(downloads)
+                app.koin.declare<IDownloadQueueRepository>(downloads)
                 app.koin.declare<IArticleRepository>(TestArticles)
                 app.koin.declare<IFeedRepository>(TestFeeds)
                 app.koin.loadModules(modules = listOf(nanoAppModule(plugins)), allowOverride = false)
-                assertSame(downloads, app.koin.get<IAssistantDownloadRepository>())
+                assertSame(downloads, app.koin.get<IDownloadQueueRepository>())
                 val question = if (enabled) "Download $link" else "Find local articles and subscriptions. Download $link"
                 val requests = mutableListOf<String>()
                 val download = """{"directLinks":[{"url":"$link","before":"Download "}]}"""
@@ -182,15 +182,9 @@ class NanoPluginTest {
                     val request = exchange.requestBody.bufferedReader().use { it.readText() }
                     val index = requests.size
                     requests += request
-                    val streaming = Json.parseToJsonElement(request).jsonObject["stream"]?.jsonPrimitive?.content == "true"
-                    val response = if (streaming) {
-                        val chunk = """{"id":"local","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"Both found"},"finish_reason":"stop"}]}"""
-                        "data: $chunk\n\ndata: [DONE]\n\n"
-                    } else {
-                        replies.getOrElse(index) { textReply("Unexpected extra request") }
-                    }
+                    val response = replies.getOrElse(index) { textReply("Unexpected extra request") }
                     val body = response.toByteArray()
-                    exchange.responseHeaders.add("Content-Type", if (streaming) "text/event-stream" else "application/json")
+                    exchange.responseHeaders.add("Content-Type", "application/json")
                     exchange.sendResponseHeaders(200, body.size.toLong())
                     exchange.responseBody.use { it.write(body) }
                 }

@@ -4,13 +4,16 @@ import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleRecord
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.repository.IArticleRepository
+import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
+import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.runtime.emptyFeedSource
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantError
+import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.runtime.ENCRYPTED
@@ -33,6 +36,8 @@ import io.ktor.client.engine.mock.MockEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -104,6 +109,54 @@ class ArticleSearchResponsesTest {
     }
 
     @Test
+    fun sourceLinksStayOnLocalCardsAcrossSearchLookupAndHistory() = runTest {
+        withContext(Dispatchers.Default) {
+            val link = "https://feed.test/rss?key=private-token&amp;lang=zh"
+            val article = ArticleRecord(
+                articleId = "a",
+                title = "An episode",
+                sourceNickname = "<b>My show</b> $link",
+                sourceTitle = "Publisher $link",
+                content = "Notes at https://notes.test/episode",
+            )
+            val source = LocalArticleSearchRepository(object : IArticleRepository {
+                override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery) =
+                    listOf(if (query.withinArticleIds == null) article else article.copy(sourceNickname = null))
+            })
+            val lookup = responsesCall(
+                id = "source",
+                name = "lookup_article_field",
+                arguments = """{"articleId":"a","articleField":"SOURCE"}""",
+            )
+            val script = HttpScript(response(call("search")), response(lookup), selection(), response(message("Done")))
+            val runtime = KoogAssistantRuntime(
+                capabilities = testCapabilities(articles = source, feeds = emptyFeedSource()),
+                httpClient = script::client,
+            )
+            val question = "Find an episode from https://user.test/show"
+            val events = runtime.run(request = AssistantTurnRequest(question), connection = astra()).toList()
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            assertTrue("My show" in script.requests[1].toString())
+            assertTrue("Publisher" in script.requests[2].toString())
+            assertTrue("https://notes.test/episode" in script.requests[1].toString())
+            val card = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content
+            val stored = assertNotNull(ArticleHistoryCodec.encodeContent(card))
+            val restored = assertIs<ArticleSearchContent>(ArticleHistoryCodec.decodeContent(stored))
+            val localName = assertNotNull(restored.answer).articles.single().article.sourceName
+            assertEquals("My show https://feed.test/rss?key=private-token&lang=zh", localName)
+
+            val previous = AssistantHistoryTurn(question = question, reply = "", content = restored.historySnapshot())
+            val followUp = AssistantTurnRequest(question = "Tell me more", history = listOf(previous))
+            val next = runtime.run(request = followUp, connection = astra()).toList()
+            assertEquals(AssistantRunEvent.Completed, next.last())
+            val replay = script.requests.last().toString()
+            assertTrue("My show" in replay)
+            assertTrue("https://user.test/show" in replay)
+            assertFalse("private-token" in script.requests.toString())
+        }
+    }
+
+    @Test
     fun compactPromptKeepsCandidatesAndTheLookupAvailable() = runTest {
         withContext(Dispatchers.Default) {
             val batches = (1..3).associate { batch ->
@@ -111,7 +164,7 @@ class ArticleSearchResponsesTest {
                     ArticleRecord(
                         articleId = "new-$batch-$index",
                         title = "候".repeat(200),
-                        sourceTitle = "源".repeat(20),
+                        sourceTitle = "源".repeat(20) + " https://feed.test?token=private-token",
                     )
                 }
             }
@@ -145,6 +198,7 @@ class ArticleSearchResponsesTest {
 
             val tools = articleSnapshot(script.requests.first())
             val ranking = articleSnapshot(script.requests[1])
+            assertFalse("private-token" in ranking.toString())
             assertEquals(ArticleSearchLimits.RECOMMENDATIONS, tools.getValue("lookup").jsonObject.getValue("items").jsonArray.size)
             assertTrue("lookup" in ranking)
             assertEquals(ArticleSearchLimits.CANDIDATES, ranking.getValue("candidates").jsonArray.size)

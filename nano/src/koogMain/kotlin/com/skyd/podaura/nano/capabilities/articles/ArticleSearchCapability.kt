@@ -86,14 +86,14 @@ internal class ArticleSearchCapability private constructor(
         put("candidates", buildJsonArray {
             tool.evidence.values.forEach { evidence ->
                 add(buildJsonObject {
+                    val article = evidence.toModelArticle(textLimit)
                     val hit = if (textLimit == 0) {
-                        evidence.copy(
-                            title = evidence.title.forArticlePrompt(80),
-                            sourceName = evidence.sourceName.forArticlePrompt(40),
-                            snippet = "",
+                        article.copy(
+                            title = article.title.forArticlePrompt(80),
+                            sourceName = article.sourceName.forArticlePrompt(40),
                         )
                     } else {
-                        evidence.bounded(textLimit)
+                        article
                     }
                     put("hit", nanoJson.encodeToJsonElement(hit))
                     put(
@@ -117,7 +117,7 @@ internal class ArticleSearchCapability private constructor(
             nanoJson.encodeToJsonElement(
                 articleSearchHistory(
                     listOf(AssistantHistoryTurn(question = "", reply = "", content = snapshot))
-                ).single().articles.map { it.copy(article = it.article.bounded(textLimit)) }
+                ).single().articles.map { it.copy(article = it.article.toModelArticle(textLimit)) }
             )
         }
 

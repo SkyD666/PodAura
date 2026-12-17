@@ -1,25 +1,31 @@
 package com.skyd.podaura.di
 
 import com.skyd.podaura.api.model.repository.IArticleRepository
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
-import com.skyd.podaura.api.model.repository.IFeedRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
+import com.skyd.podaura.api.model.repository.IFeedGroupRepository
 import com.skyd.podaura.model.repository.article.ArticleQueryRepository
-import com.skyd.podaura.model.repository.download.AssistantDownloadRepository
-import com.skyd.podaura.model.repository.feed.FeedQueryRepository
+import com.skyd.podaura.model.repository.download.DownloadQueueRepository
+import com.skyd.podaura.model.repository.feed.FeedGroupRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 
-private val assistantDirectLink = named("assistantDirectLink")
+private val directLinkVerification = named("directLinkVerification")
 
 /** Public host capabilities used by independently built features. */
 internal val sharedApiModule = module {
-    single<IFeedRepository> { FeedQueryRepository(get()) }
+    single<IFeedGroupRepository> {
+        FeedGroupRepository(
+            database = get(),
+            reorder = get(),
+            preferences = get(),
+        )
+    }
     single<IArticleRepository> { ArticleQueryRepository(get(), get()) }
 
-    single(assistantDirectLink) {
+    single(directLinkVerification) {
         HttpClient {
             followRedirects = false
             install(HttpTimeout) {
@@ -29,11 +35,11 @@ internal val sharedApiModule = module {
             }
         }
     }.onClose { it?.close() }
-    single<IAssistantDownloadRepository> {
-        AssistantDownloadRepository(
+    single<IDownloadQueueRepository> {
+        DownloadQueueRepository(
             articleDao = get(),
             downloader = get(),
-            directLinkClient = get(assistantDirectLink),
+            directLinkClient = get(directLinkVerification),
         )
     }
 }

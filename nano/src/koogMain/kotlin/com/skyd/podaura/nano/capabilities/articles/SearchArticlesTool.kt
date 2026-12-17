@@ -13,6 +13,7 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchPage
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchQuery
 import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantArticle
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.runtime.nanoJson
 import kotlinx.coroutines.CancellationException
@@ -76,12 +77,13 @@ internal class SearchArticlesTool(
                 .filter { it.articleId.isNotBlank() && it.articleId.length <= 256 }
                 .distinctBy { it.articleId }
                 .take(query.limit)
-                .map { it.bounded() }
                 .filter { it.articleId in evidence || evidence.size < ArticleSearchLimits.CANDIDATES }
                 .onEach {
                     evidence[it.articleId] = it
                     knownIds += it.articleId
-                }.toList()
+                }
+                .map { it.toModelArticle() }
+                .toList()
             records += QueryRecord(
                 args.copy(keywords = query.keywords), query.publishedFromMillis,
                 query.publishedBeforeMillis, items.map { it.articleId }, page.hasMore,
@@ -143,8 +145,11 @@ internal class SearchArticlesTool(
     )
 }
 
-internal fun AssistantArticle.bounded(snippetChars: Int = ArticleSearchLimits.SNIPPET_CHARS) = copy(
+/** Project local card data for tool replies, rebuilt prompts and history. */
+internal fun AssistantArticle.toModelArticle(
+    snippetChars: Int = ArticleSearchLimits.SNIPPET_CHARS
+) = copy(
     title = title.take(200),
-    sourceName = sourceName.take(100),
+    sourceName = sourceName.toModelFeedText(limit = 100),
     snippet = snippet.take(snippetChars),
 )

@@ -1,12 +1,12 @@
 package com.skyd.podaura.nano.capabilities.downloads.selection
 
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadAttachment
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadChoice
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadExclusion
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadExclusionKind
@@ -17,6 +17,7 @@ import com.skyd.podaura.nano.capabilities.downloads.model.DownloadOption
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadScopeClarification
 import com.skyd.podaura.nano.capabilities.downloads.model.DownloadScopeField
 import com.skyd.podaura.nano.capabilities.downloads.model.downloadEvidence
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantFailure
@@ -38,7 +39,7 @@ import kotlin.uuid.Uuid
 
 /** Checks a structured selection against local data. The model interprets the user's message. */
 internal class DownloadSelectionValidator(
-    private val repository: IAssistantDownloadRepository,
+    private val repository: IDownloadQueueRepository,
     private val scope: ArticleSearchScope,
     private val timeZone: TimeZone,
 ) {
@@ -48,7 +49,7 @@ internal class DownloadSelectionValidator(
         knownArticles: Map<String, String>,
         feeds: Map<String, DownloadFeedReference>,
         recentArticleIds: List<String> = emptyList(),
-        listedAttachments: Map<String, AssistantDownloadTarget.Attachment> = emptyMap(),
+        listedAttachments: Map<String, DownloadTarget.Attachment> = emptyMap(),
     ): ValidatedDownloadPlan {
         checkSelection(selection.exclusions.all {
             it.value.isNotBlank() && (it.episodeTitle == null || it.episodeTitle.isNotBlank() && it.kind != DownloadExclusionKind.EPISODE) &&
@@ -119,7 +120,7 @@ internal class DownloadSelectionValidator(
         checkSelection(ids.all(articleTitles::containsKey))
 
         val choices = mutableListOf<DownloadChoice>()
-        val targets = mutableListOf<AssistantDownloadTarget>()
+        val targets = mutableListOf<DownloadTarget>()
         val issues = mutableListOf<DownloadIssue>()
 
         fun titleKey(id: String) = articleTitles.getValue(id).trim().lowercase()
@@ -134,7 +135,7 @@ internal class DownloadSelectionValidator(
         val currentFiles = if (selection.attachmentIds.any { it !in listedAttachments }) {
             articles.values.flatMap { row ->
                 row.attachments.map { file ->
-                    AssistantDownloadTarget.Attachment(
+                    DownloadTarget.Attachment(
                         articleId = row.articleId,
                         url = file.url
                     )
@@ -150,7 +151,7 @@ internal class DownloadSelectionValidator(
             ?: throw AssistantException(DownloadSelectionError.ATTACHMENT_NOT_IN_SELECTED_ARTICLES)
         }.distinct()
         val format = saved?.attachmentFormat ?: selection.attachmentFormat
-        val feedRows = mutableListOf<Pair<DownloadFeedSelection, List<AssistantDownloadArticle>>>()
+        val feedRows = mutableListOf<Pair<DownloadFeedSelection, List<DownloadArticle>>>()
         for (proposal in selection.feeds.distinct()) {
             checkSelection(proposal.attachmentFormat == null || proposal.attachmentFormat.isFormat())
             val feed = proposal.feedId?.let {
@@ -191,14 +192,15 @@ internal class DownloadSelectionValidator(
                     publishedFrom = filter.publishedFrom,
                     publishedBefore = filter.publishedBefore,
                 )
+                // A follow-up can move the scope back to its original card, leaving only this title.
                 issues += DownloadIssue(
-                    title = feed?.title ?: pendingScope.originalClause,
+                    title = feed?.title?.toModelFeedText() ?: pendingScope.originalClause,
                     kind = DownloadIssueKind.CLARIFICATION_REQUIRED,
                     scopeClarification = pendingScope,
                 )
                 continue
             }
-            val query = AssistantDownloadScope(
+            val query = DownloadArticleScope(
                 feedUrl = feed.feedUrl,
                 publishedFromMillis = from,
                 publishedBeforeMillis = before,
@@ -249,13 +251,13 @@ internal class DownloadSelectionValidator(
             id in ids && articles[id]?.let { row -> exclusions.none { it.excludes(row) } } == true
         })
         val missingAttachments = mutableMapOf<String, DownloadIssue>()
-        fun missingAttachment(article: AssistantDownloadArticle) {
+        fun missingAttachment(article: DownloadArticle) {
             missingAttachments[article.articleId] =
                 DownloadIssue(article.title, DownloadIssueKind.MISSING_ATTACHMENT)
         }
 
         fun collect(
-            article: AssistantDownloadArticle,
+            article: DownloadArticle,
             attachmentFormat: String?,
             urls: List<String> = emptyList()
         ) {
@@ -316,7 +318,7 @@ internal class DownloadSelectionValidator(
                 }
             if (eligible.isEmpty()) {
                 issues += DownloadIssue(
-                    title = feeds.getValue(checkNotNull(filter.feedId)).title,
+                    title = feeds.getValue(checkNotNull(filter.feedId)).title.toModelFeedText(),
                     kind = DownloadIssueKind.NO_MATCH
                 )
             }
@@ -336,7 +338,7 @@ internal class DownloadSelectionValidator(
         }.distinct()
         for ((url, failure) in checkLinks(urls)) {
             if (failure == null) {
-                targets += AssistantDownloadTarget.DirectLink(url)
+                targets += DownloadTarget.DirectLink(url)
             } else {
                 issues += DownloadIssue(downloadLinkLabel(url), failure)
             }
@@ -377,7 +379,7 @@ internal class DownloadSelectionValidator(
         val origin = chosen.map { it.first }.distinct().singleOrNull() ?: invalidSelection()
         val ids = chosen
             .flatMap { it.third }
-            .filterIsInstance<AssistantDownloadTarget.Attachment>()
+            .filterIsInstance<DownloadTarget.Attachment>()
             .map { it.articleId }
             .distinct()
         val articles = repository.articlesByIds(ids)
@@ -400,12 +402,12 @@ internal class DownloadSelectionValidator(
                 originTurnId = origin,
             )
         }
-        val targets = mutableListOf<AssistantDownloadTarget>()
+        val targets = mutableListOf<DownloadTarget>()
         val issues = mutableListOf<DownloadIssue>()
         val resolved = mutableSetOf<String>()
         for ((_, choice, selected) in chosen) {
             val live = selected
-                .filterIsInstance<AssistantDownloadTarget.Attachment>()
+                .filterIsInstance<DownloadTarget.Attachment>()
                 .filter { target ->
                     articles[target.articleId]?.attachments?.any { it.url == target.url } == true
                 }
@@ -434,7 +436,7 @@ internal class DownloadSelectionValidator(
         )
     }
 
-    fun authorized(article: AssistantDownloadArticle): Boolean = when (scope) {
+    fun authorized(article: DownloadArticle): Boolean = when (scope) {
         ArticleSearchScope.All -> true
         is ArticleSearchScope.Restricted -> article.articleId in scope.articleIds || article.feedUrl in scope.feedUrls
     }
@@ -465,7 +467,7 @@ internal class DownloadSelectionValidator(
     )
 }
 
-private fun AssistantDownloadAttachment.label() = listOfNotNull(
+private fun DownloadAttachment.label() = listOfNotNull(
     downloadLinkLabel(url).takeIf(String::isNotBlank),
     type?.takeIf(String::isNotBlank),
     length.takeIf { it > 0 }?.let { bytes ->
@@ -480,7 +482,7 @@ private fun AssistantDownloadAttachment.label() = listOfNotNull(
     },
 ).distinct().joinToString(" · ")
 
-private fun AssistantDownloadAttachment.matches(requested: String): Boolean {
+private fun DownloadAttachment.matches(requested: String): Boolean {
     val mime = type.orEmpty().substringBefore(';').trim().lowercase()
     val format = requested.lowercase()
     val extension = downloadLinkLabel(url, maxLength = Int.MAX_VALUE)
@@ -498,7 +500,7 @@ private fun AssistantDownloadAttachment.matches(requested: String): Boolean {
     }
 }
 
-private fun List<DownloadExclusion>.verifiedFiles(rows: Collection<AssistantDownloadArticle>) =
+private fun List<DownloadExclusion>.verifiedFiles(rows: Collection<DownloadArticle>) =
     filterTo(mutableSetOf()) { filter ->
         filter.kind == DownloadExclusionKind.FILENAME && rows.any { row ->
             row.attachments.any { filter.excludes(row, it) }
@@ -520,12 +522,12 @@ private fun List<DownloadExclusion>.unverified(
 /** A normalized file extension, media category, or MIME type in the model output. */
 private fun String.isFormat() = isNotBlank() && length <= 80 && none(Char::isWhitespace)
 
-private fun DownloadExclusion.excludes(article: AssistantDownloadArticle) =
+private fun DownloadExclusion.excludes(article: DownloadArticle) =
     kind == DownloadExclusionKind.EPISODE && value.equals(article.title, ignoreCase = true)
 
 private fun DownloadExclusion.excludes(
-    article: AssistantDownloadArticle,
-    file: AssistantDownloadAttachment
+    article: DownloadArticle,
+    file: DownloadAttachment
 ): Boolean {
     if (episodeTitle != null && !episodeTitle.equals(article.title, ignoreCase = true)) return false
     return when (kind) {
@@ -538,7 +540,7 @@ private fun DownloadExclusion.excludes(
     }
 }
 
-private fun AssistantDownloadArticle.options(
+private fun DownloadArticle.options(
     format: String?,
     allAttachments: Boolean,
     exclusions: List<DownloadExclusion>,
@@ -548,11 +550,11 @@ private fun AssistantDownloadArticle.options(
         (format == null || file.matches(format)) && exclusions.none { it.excludes(this, file) }
     }
 
-    fun option(label: String, files: List<AssistantDownloadAttachment>) = DownloadOption(
+    fun option(label: String, files: List<DownloadAttachment>) = DownloadOption(
         id = "",
         title = label,
         targets = files.map {
-            AssistantDownloadTarget.Attachment(
+            DownloadTarget.Attachment(
                 articleId = articleId,
                 url = it.url
             )

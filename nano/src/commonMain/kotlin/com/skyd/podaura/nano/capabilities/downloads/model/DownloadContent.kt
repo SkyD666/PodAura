@@ -1,6 +1,7 @@
 package com.skyd.podaura.nano.capabilities.downloads.model
 
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.SavedToolContent
@@ -60,7 +61,11 @@ internal data class DownloadContent(
                 visibleIssues.forEach { issue ->
                     add(buildJsonObject {
                         put("kind", issue.kind.name)
-                        put("title", issue.title)
+                        // Older pending cards stored the original feed title in the issue too.
+                        put(
+                            "title",
+                            issue.scopeClarification?.feed?.title?.toModelFeedText() ?: issue.title
+                        )
                     })
                 }
             })
@@ -169,7 +174,7 @@ internal data class DownloadOutcome(
     val items: List<DownloadItemOutcome> = emptyList(),
 ) {
     constructor(
-        receipt: AssistantDownloadReceipt,
+        receipt: DownloadReceipt,
         labelsByKey: Map<String, DownloadTargetLabel>
     ) : this(
         added = receipt.queued.size,

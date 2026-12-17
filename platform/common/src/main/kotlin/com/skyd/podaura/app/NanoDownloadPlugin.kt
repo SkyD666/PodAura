@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.nano.capabilities.downloads.OpenDownloads
 import com.skyd.podaura.nano.capabilities.downloads.downloadModule
 import com.skyd.podaura.ui.screen.download.DownloadBottomSheet
@@ -17,7 +17,7 @@ import org.koin.core.scope.Scope
 internal val downloadPlugin = createDownloadPlugin { request, dismiss ->
     DownloadBottomSheet(
         loadFocus = {
-            get<IAssistantDownloadRepository>().downloadListFocus(
+            get<IDownloadQueueRepository>().downloadListFocus(
                 batchId = request.batchId,
                 submissionIds = request.submissionIds,
             )
@@ -60,7 +60,7 @@ internal data class DownloadSheetRequest(
     }
 }
 
-internal suspend fun IAssistantDownloadRepository.downloadListFocus(
+internal suspend fun IDownloadQueueRepository.downloadListFocus(
     batchId: String,
     submissionIds: List<String>,
 ): DownloadListFocus {

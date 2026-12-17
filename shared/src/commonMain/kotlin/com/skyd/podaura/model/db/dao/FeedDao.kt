@@ -3,6 +3,7 @@ package com.skyd.podaura.model.db.dao
 import androidx.paging.PagingSource
 import androidx.room3.Dao
 import androidx.room3.DaoReturnTypeConverters
+import androidx.room3.Embedded
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
@@ -34,10 +35,12 @@ interface FeedDao {
     suspend fun setFeed(feedBean: FeedBean) {
         val isNew = getFeed(feedBean.url) == null
         innerSetFeed(feedBean)
-        if (isNew) insertDefaultNotificationRule(
-            feedBean.nickname ?: feedBean.title ?: feedBean.url,
-            Json.encodeToString(listOf(feedBean.url)),
-        )
+        if (isNew) {
+            insertDefaultNotificationRule(
+                feedBean.nickname ?: feedBean.title ?: feedBean.url,
+                managedNotificationTargetJson(feedBean.url),
+            )
+        }
     }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -55,7 +58,7 @@ interface FeedDao {
     suspend fun insertDefaultNotificationRule(name: String, feedUrlsJson: String)
 
     fun observeNotificationsEnabled(feedUrl: String): Flow<Boolean> =
-        observeDefaultNotificationRule(Json.encodeToString(listOf(feedUrl)))
+        observeDefaultNotificationRule(managedNotificationTargetJson(feedUrl))
 
     @Query(
         "SELECT EXISTS(SELECT 1 FROM $ARTICLE_NOTIFICATION_RULE_TABLE_NAME " +
@@ -65,7 +68,7 @@ interface FeedDao {
     fun observeDefaultNotificationRule(feedUrlsJson: String): Flow<Boolean>
 
     suspend fun removeDefaultNotificationRule(feedUrl: String): Int =
-        deleteDefaultNotificationRule(Json.encodeToString(listOf(feedUrl)))
+        deleteDefaultNotificationRule(managedNotificationTargetJson(feedUrl))
 
     @Query(
         "DELETE FROM $ARTICLE_NOTIFICATION_RULE_TABLE_NAME " +
@@ -205,7 +208,7 @@ interface FeedDao {
             val feed = getFeed(feedUrl) ?: return
             insertDefaultNotificationRule(
                 feed.nickname ?: feed.title ?: feedUrl,
-                Json.encodeToString(listOf(feedUrl))
+                managedNotificationTargetJson(feedUrl),
             )
         } else {
             removeDefaultNotificationRule(feedUrl)
@@ -224,7 +227,7 @@ interface FeedDao {
         "SELECT * FROM $FEED_VIEW_NAME " +
                 "WHERE :groupId IS NULL AND ${FeedBean.GROUP_ID_COLUMN} IS NULL " +
                 "OR ${FeedBean.GROUP_ID_COLUMN} = :groupId " +
-                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN}"
+                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN}, ${FeedBean.URL_COLUMN}"
     )
     fun getFeedViewPagingSourceInGroup(groupId: String?): PagingSource<Int, FeedViewBean>
 
@@ -281,13 +284,30 @@ interface FeedDao {
     @Transaction
     @Query(
         "SELECT ${FeedBean.URL_COLUMN} FROM $FEED_TABLE_NAME " +
-                "WHERE :groupId IS NULL AND ${FeedBean.GROUP_ID_COLUMN} IS NULL " +
-                "OR ${FeedBean.GROUP_ID_COLUMN} = :groupId"
+                "WHERE ${FeedBean.GROUP_ID_COLUMN} IS :groupId " +
+                "AND (:includeMuted OR ${FeedBean.MUTE_COLUMN} = 0) " +
+                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN}, ${FeedBean.URL_COLUMN}"
     )
-    suspend fun getFeedUrlsByGroupId(groupId: String?): List<String>
+    suspend fun getFeedUrlsByGroupId(groupId: String?, includeMuted: Boolean = true): List<String>
 
     @RawQuery
-    suspend fun queryFeeds(sql: RoomRawQuery): List<FeedBean>
+    suspend fun queryFeeds(sql: RoomRawQuery): List<FeedQueryRow>
+
+    suspend fun managedNotificationFeedUrls(feedUrls: List<String>): Set<String> {
+        if (feedUrls.isEmpty()) return emptySet()
+        val encodedToUrl = feedUrls.associateBy(::managedNotificationTargetJson)
+        return encodedToUrl.keys
+            .chunked(999)
+            .flatMap { managedNotificationTargets(it) }
+            .mapNotNullTo(mutableSetOf()) { encodedToUrl[it] }
+    }
+
+    @Query(
+        "SELECT ${ArticleNotificationRuleBean.FEED_URLS_COLUMN} FROM $ARTICLE_NOTIFICATION_RULE_TABLE_NAME " +
+                "WHERE ${ArticleNotificationRuleBean.IS_MANAGED_COLUMN} = 1 " +
+                "AND ${ArticleNotificationRuleBean.FEED_URLS_COLUMN} IN (:targets)"
+    )
+    suspend fun managedNotificationTargets(targets: List<String>): List<String>
 
     @Transaction
     @RawQuery(observedEntities = [FeedBean::class, ArticleBean::class])
@@ -313,11 +333,11 @@ interface FeedDao {
     suspend fun getAllUnmutedFeedUrl(): List<String>
 
     @Transaction
-    @Query("SELECT COUNT(*) FROM $FEED_TABLE_NAME WHERE ${FeedBean.URL_COLUMN} LIKE :url")
+    @Query("SELECT COUNT(*) FROM $FEED_TABLE_NAME WHERE ${FeedBean.URL_COLUMN} = :url")
     suspend fun containsByUrl(url: String): Int
 
     @Transaction
-    @Query("SELECT COUNT(*) FROM $FEED_TABLE_NAME WHERE ${FeedBean.CUSTOM_ICON_COLUMN} LIKE :customIcon")
+    @Query("SELECT COUNT(*) FROM $FEED_TABLE_NAME WHERE ${FeedBean.CUSTOM_ICON_COLUMN} = :customIcon")
     suspend fun containsByCustomIcon(customIcon: String): Int
 
     @Transaction
@@ -373,7 +393,7 @@ interface FeedDao {
         "SELECT * FROM `$FEED_TABLE_NAME` " +
                 "WHERE ${FeedBean.GROUP_ID_COLUMN} IS NULL AND :groupId IS NULL " +
                 "OR ${FeedBean.GROUP_ID_COLUMN} = :groupId " +
-                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN} " +
+                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN}, ${FeedBean.URL_COLUMN} " +
                 "LIMIT 1 OFFSET :index"
     )
     suspend fun getNth(groupId: String?, index: Int): FeedBean?
@@ -402,6 +422,9 @@ interface FeedDao {
     }
 }
 
+private fun managedNotificationTargetJson(feedUrl: String): String =
+    Json.encodeToString(listOf(feedUrl))
+
 private fun FeedWithArticleBean.normalizedArticles() = articles.map { articleWithEnclosure ->
     val feedUrl = feed.url
     val articleId = articleWithEnclosure.article.articleId
@@ -416,3 +439,9 @@ private fun FeedWithArticleBean.normalizedArticles() = articles.map { articleWit
         articleWithEnclosure
     }
 }
+
+data class FeedQueryRow(
+    @Embedded val feed: FeedBean,
+    val groupName: String?,
+    val position: Int,
+)

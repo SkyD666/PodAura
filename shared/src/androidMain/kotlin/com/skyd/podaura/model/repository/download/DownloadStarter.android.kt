@@ -1,30 +1,28 @@
 package com.skyd.podaura.model.repository.download
 
-import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.app.NotificationManagerCompat
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import com.skyd.downloader.download.DownloadConstraints
 import com.skyd.podaura.model.download.ArticleDownloadSource
 import com.skyd.podaura.model.preference.dataStore
-import kotlinx.coroutines.CompletableDeferred
+import com.skyd.podaura.ui.notification.LocalNotificationPermissionCoordinator
+import com.skyd.podaura.ui.notification.NotificationPermissionCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class AndroidDownloadStarter private constructor(
@@ -44,16 +42,7 @@ class AndroidDownloadStarter private constructor(
         automatic: Boolean,
         constraints: DownloadConstraints,
     ): Boolean {
-        val coordinator = permissionCoordinator
-        val notificationsAllowed = if (automatic || coordinator == null) {
-            true
-        } else {
-            runCatching { coordinator.awaitPermission() }.getOrDefault(false)
-        }
-        val showSilentDownloadNotice = !notificationsAllowed &&
-                coordinator != null &&
-                runCatching { coordinator.consumeSilentDownloadNotice() }
-                    .getOrDefault(false)
+        val showSilentDownloadNotice = !automatic && shouldShowSilentDownloadNotice()
         val queued = super.download(
             url = url,
             type = type,
@@ -65,6 +54,50 @@ class AndroidDownloadStarter private constructor(
             withContext(Dispatchers.Main.immediate) { onNotificationPermissionDenied() }
         }
         return queued
+    }
+
+    private suspend fun shouldShowSilentDownloadNotice(): Boolean {
+        val coordinator = permissionCoordinator ?: return false
+        return try {
+            val allowed = awaitDownloadPermission(coordinator) && downloadChannelEnabled()
+            !allowed && claimOnce(SILENT_NOTICE_SHOWN_KEY)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A notification failure must not block the download.
+            false
+        }
+    }
+
+    private suspend fun awaitDownloadPermission(
+        coordinator: NotificationPermissionCoordinator,
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+        permissionMutex.withLock {
+            if (coordinator.needsPermissionRequest) {
+                val firstPrompt = claimOnce(PERMISSION_REQUESTED_KEY)
+                // Another caller may have started a request while DataStore was suspended.
+                if (!firstPrompt && coordinator.needsPermissionRequest) return@withLock false
+            }
+            coordinator.awaitPermission()
+        }
+    }
+
+    private fun downloadChannelEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val channel = context.getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(DOWNLOAD_NOTIFICATION_CHANNEL_ID)
+        return channel?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    private suspend fun claimOnce(key: Preferences.Key<Boolean>): Boolean {
+        var claimed = false
+        dataStore.edit { preferences ->
+            if (preferences[key] != true) {
+                preferences[key] = true
+                claimed = true
+            }
+        }
+        return claimed
     }
 
     override fun openNotificationSettings() {
@@ -88,6 +121,15 @@ class AndroidDownloadStarter private constructor(
     }
 
     companion object {
+        private val permissionMutex = Mutex()
+        private val PERMISSION_REQUESTED_KEY = booleanPreferencesKey(
+            "downloadNotificationPermissionRequested"
+        )
+        private val SILENT_NOTICE_SHOWN_KEY = booleanPreferencesKey(
+            "downloadSilentNotificationNoticeShown"
+        )
+        private const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "downloadChannel"
+
         internal fun withPermissionCoordinator(
             context: Context,
             permissionCoordinator: NotificationPermissionCoordinator,
@@ -100,102 +142,13 @@ class AndroidDownloadStarter private constructor(
     }
 }
 
-internal class NotificationPermissionCoordinator(
-    context: Context,
-    private val launchPermissionRequest: () -> Unit,
-) {
-    private val applicationContext = context.applicationContext
-
-    suspend fun awaitPermission(): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (notificationsEnabled()) return@withContext true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return@withContext false
-        }
-        if (applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return@withContext false
-        }
-        val result = pendingRequest ?: CompletableDeferred<Boolean>().also { deferred ->
-            pendingRequest = deferred
-            if (claimOnce(PERMISSION_REQUESTED_KEY)) {
-                runCatching { launchPermissionRequest() }
-                    .onFailure { complete(false) }
-            } else {
-                complete(false)
-            }
-        }
-        result.await()
-    }
-
-    fun complete(granted: Boolean) {
-        pendingRequest?.complete(granted && notificationsEnabled())
-        pendingRequest = null
-    }
-
-    suspend fun consumeSilentDownloadNotice(): Boolean = claimOnce(SILENT_NOTICE_SHOWN_KEY)
-
-    private suspend fun claimOnce(key: Preferences.Key<Boolean>): Boolean {
-        var claimed = false
-        dataStore.edit { preferences ->
-            if (preferences[key] != true) {
-                preferences[key] = true
-                claimed = true
-            }
-        }
-        return claimed
-    }
-
-    private fun notificationsEnabled(): Boolean {
-        if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) {
-            return false
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = applicationContext.getSystemService(NotificationManager::class.java)
-                .getNotificationChannel(DOWNLOAD_NOTIFICATION_CHANNEL_ID)
-            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        }
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-    }
-
-    private companion object {
-        var pendingRequest: CompletableDeferred<Boolean>? = null
-        val PERMISSION_REQUESTED_KEY = booleanPreferencesKey(
-            "downloadNotificationPermissionRequested"
-        )
-        val SILENT_NOTICE_SHOWN_KEY = booleanPreferencesKey(
-            "downloadSilentNotificationNoticeShown"
-        )
-        const val DOWNLOAD_NOTIFICATION_CHANNEL_ID = "downloadChannel"
-    }
-}
-
-private class PermissionCoordinatorHolder {
-    var coordinator: NotificationPermissionCoordinator? = null
-}
-
 @Composable
 actual fun rememberDownloadStarter(
     onNotificationPermissionDenied: () -> Unit,
 ): DownloadStarter {
     val context = LocalContext.current
     val latestDeniedCallback by rememberUpdatedState(onNotificationPermissionDenied)
-    val holder = remember { PermissionCoordinatorHolder() }
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        holder.coordinator?.complete(granted)
-    }
-    val coordinator = remember(context, launcher) {
-        NotificationPermissionCoordinator(context) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-    }
-    SideEffect { holder.coordinator = coordinator }
+    val coordinator = LocalNotificationPermissionCoordinator.current
     return remember(context, coordinator) {
         AndroidDownloadStarter.withPermissionCoordinator(
             context = context.applicationContext,

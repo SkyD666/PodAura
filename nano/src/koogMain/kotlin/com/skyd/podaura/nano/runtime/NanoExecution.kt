@@ -17,16 +17,8 @@ import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.timeout
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -41,7 +33,7 @@ internal fun promptBytes(prompt: Prompt, tools: List<ToolDescriptor> = emptyList
             // ToolDescriptor is not @Serializable in Koog 1.3.0. The wire body has a second exact guard.
             nanoJson.encodeToString(tools.map { it.toString() }).encodeToByteArray().size
 
-/** Count the actual executor boundary, including manual structured output and streaming. */
+/** Count the actual executor boundary for every model request. */
 internal class BudgetedExecutor(
     private val delegate: PromptExecutor,
     private val timeouts: AssistantTimeouts = AssistantTimeouts.STANDARD,
@@ -92,15 +84,7 @@ internal class BudgetedExecutor(
         model: LLModel,
         tools: List<ToolDescriptor>
     ): Flow<StreamFrame> = flow {
-        admit(prompt, tools)
-        try {
-            delegate.executeStreaming(prompt = prompt, model = model, tools = tools)
-                .collect { emit(it) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            throw AssistantException(failure.assistantError())
-        }
+        throw AssistantException(AssistantError.UNAVAILABLE)
     }
 
     override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult =
@@ -153,107 +137,4 @@ private fun requestLimitError(body: String?): AssistantFailure {
             else -> AssistantError.REQUEST_LIMITED
         }
     }
-}
-
-/** No TextComplete replay, reasoning, tool payloads, or synthesized typing events. */
-@OptIn(FlowPreview::class)
-internal suspend fun collectReply(
-    frames: Flow<StreamFrame>,
-    timeouts: AssistantTimeouts = AssistantTimeouts.STANDARD,
-    delta: suspend (String) -> Unit,
-) {
-    val finished = withTimeoutOrNull(timeouts.requestMillis.milliseconds) {
-        coroutineScope {
-            val firstText = CompletableDeferred<Unit>()
-            val watchdog = launch {
-                if (withTimeoutOrNull(timeouts.idleMillis.milliseconds) { firstText.await() } == null) {
-                    throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                }
-            }
-            val text = StringBuilder()
-            var complete = false
-            var ended = false
-            try {
-                frames.timeout(timeouts.idleMillis.milliseconds).collect { frame ->
-                    if (ended) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                    when (frame) {
-                        is StreamFrame.TextDelta -> {
-                            if (complete) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                            if (frame.text.isNotEmpty()) {
-                                firstText.complete(Unit)
-                                val remaining = AssistantLimits.REPLY_CHARS - text.length
-                                val part = frame.text.take(remaining)
-                                if (part.isNotEmpty()) {
-                                    text.append(part)
-                                    delta(part)
-                                }
-                                if (part.length < frame.text.length) {
-                                    throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                                }
-                            }
-                        }
-
-                        is StreamFrame.TextComplete -> {
-                            if (complete || frame.text != text.toString()) {
-                                throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                            }
-                            complete = true
-                        }
-
-                        is StreamFrame.End -> {
-                            if (frame.finishReason != "stop" || !complete || text.isBlank()) {
-                                throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                            }
-                            ended = true
-                        }
-
-                        is StreamFrame.ToolCallDelta, is StreamFrame.ToolCallComplete ->
-                            throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-
-                        else -> Unit
-                    }
-                }
-                if (!ended) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-            } catch (_: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-            } finally {
-                watchdog.cancel()
-            }
-        }
-        true
-    }
-    if (finished != true) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-}
-
-/** Emit public completion only after the protocol's HTTP guard has validated the whole stream. */
-internal fun Flow<StreamFrame>.normalizeNativeFrames(success: String): Flow<StreamFrame> = flow {
-    val text = StringBuilder()
-    var end: StreamFrame.End? = null
-    collect { frame ->
-        if (end != null) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-        when (frame) {
-            is StreamFrame.TextDelta -> {
-                text.append(frame.text)
-                if (text.length > AssistantLimits.REPLY_CHARS) throw AssistantException(
-                    AssistantError.STREAM_INTERRUPTED
-                )
-                emit(frame)
-            }
-
-            is StreamFrame.TextComplete -> Unit
-            is StreamFrame.End -> {
-                if (frame.finishReason != success) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-                end = frame
-            }
-
-            is StreamFrame.ToolCallDelta, is StreamFrame.ToolCallComplete ->
-                throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-
-            else -> Unit
-        }
-    }
-    val terminal = end ?: throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-    emit(StreamFrame.TextComplete(text.toString()))
-    emit(StreamFrame.End("stop", terminal.metaInfo))
 }

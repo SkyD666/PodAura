@@ -8,9 +8,6 @@ import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import okio.ByteString.Companion.encodeUtf8
 import kotlin.uuid.Uuid
 
@@ -63,7 +60,6 @@ internal class PlaylistActionHistory(
     private val cards = tools.resumed.allParts().filterIsInstance<PlaylistCard>()
         .mapNotNull { card -> card.resultId?.let { it to card } }.toMap().toMutableMap()
     private val available = cards.values.flatMap { it.actions }.mapTo(mutableSetOf()) { it.key }
-    private val legacyCards = cards.values.filter { it.actions.isEmpty() }
     private var repairGeneration = 0
 
     fun current(card: PlaylistCard) = cards[card.resultId] ?: card
@@ -101,7 +97,6 @@ internal class PlaylistActionHistory(
             action.operation == call.operation && (action.key in available || action.recovery == PlaylistRecovery.UNKNOWN ||
                     action.facts.isEmpty() || card.pendingActionKey == action.key)
         }
-        if (exact == null && candidates.isEmpty()) legacyCreate(call)?.let { return it }
         val replayable = if (call.actionId == null) candidates else emptyList()
         val raw = replayable.firstOrNull { it.first.inputHash == call.inputHash }
         val unresolved = candidates.firstOrNull { (action, card) ->
@@ -124,9 +119,6 @@ internal class PlaylistActionHistory(
                     throw cancelled
                 } catch (failure: Exception) {
                     // A reference from the interrupted run may no longer be registered.
-                    if (exact == null && raw == null) {
-                        legacyPlayback(call, plan = null)?.let { return it }
-                    }
                     if (exact != null || raw == null) {
                         throw failure
                     }
@@ -164,9 +156,7 @@ internal class PlaylistActionHistory(
                 replayed = true,
             )
         }
-        legacyCreate(call)?.let { return it }
         val checked = plan ?: resolve()
-        legacyPlayback(call = call, plan = checked)?.let { return it }
         val key = Uuid.random().toString()
         val id = if (call.operation == PlaylistOperation.CREATE) key else checked.id
         val action = PlaylistRecordedAction(
@@ -194,66 +184,6 @@ internal class PlaylistActionHistory(
         if (recovery == null || plan?.operation != PlaylistOperation.CREATE) return false
         // A retry may add or remove the name guard after the original create already ran.
         return plan.copy(ifNameAbsent = !plan.ifNameAbsent).identityHash() == planHash
-    }
-
-    private fun legacyCreate(call: PlaylistToolCall): PlaylistStep? {
-        if (call.operation != PlaylistOperation.CREATE) return null
-        val card = legacyCards.firstOrNull { old ->
-            old.facts.any { fact ->
-                fact.playlistOperation == PlaylistOperation.CREATE &&
-                        fact["newName"] == JsonPrimitive(call.newName?.take(PLAYLIST_FACT_NAME_CHARS)) ||
-                        fact.playlistOutcome == PlaylistOutcome.EDIT_OUTCOME_UNKNOWN && PlaylistFactKey.OPERATION !in fact
-            }
-        } ?: return null
-        // Old receipts cannot identify an individual create across tool calls.
-        val fact = buildJsonObject {
-            put(PlaylistFactKey.OPERATION, PlaylistOperation.CREATE.name)
-            put("newName", call.newName?.take(PLAYLIST_FACT_NAME_CHARS))
-            put(PlaylistFactKey.OUTCOME, PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name)
-            put("detailsUnavailable", true)
-        }
-        val receipt =
-            PlaylistCard(resultId = card.resultId, usesTurnReply = true, facts = listOf(fact))
-        return PlaylistStep(display = receipt, receipt = receipt, replayed = true)
-    }
-
-    private fun legacyPlayback(call: PlaylistToolCall, plan: PlaylistPlan?): PlaylistStep? {
-        if (call.operation != PlaylistOperation.PLAY) return null
-        val id = plan?.id
-        val matches = legacyCards.flatMap { card ->
-            card.facts.mapIndexedNotNull { index, fact ->
-                val play = fact.playlistOperation == PlaylistOperation.PLAY
-                val unidentified = PlaylistFactKey.OPERATION !in fact && fact.playlistOutcome?.isUnknown == true
-                if (!play && !unidentified) return@mapIndexedNotNull null
-                // Older playback results kept the last operation's target on the card.
-                val target = fact["targetId"]
-                    ?: card.playlist?.takeIf { play && index == card.facts.lastIndex }
-                        ?.let { JsonPrimitive(it.id) }
-                if (id != null && target != null && target != JsonPrimitive(id)) return@mapIndexedNotNull null
-                val identified =
-                    if (target != null && "targetId" !in fact) JsonObject(fact + ("targetId" to target)) else fact
-                card to identified
-            }
-        }
-        val (card, fact) = matches.firstOrNull() ?: return null
-        val verified = matches.size == 1 && id != null && fact["targetId"] == JsonPrimitive(id) &&
-                plan.startUrl == null && plan.startArticle == null && !plan.missingStart
-        val playback = if (verified) {
-            fact
-        } else {
-            buildJsonObject {
-                put(PlaylistFactKey.OPERATION, PlaylistOperation.PLAY.name)
-                put(PlaylistFactKey.OUTCOME, PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name)
-                if (id != null) put("targetId", id)
-            }
-        }
-        val receipt = PlaylistCard(
-            resultId = card.resultId,
-            usesTurnReply = true,
-            facts = listOf(playback),
-            playlist = card.playlist?.takeIf { it.id == id },
-        )
-        return PlaylistStep(display = receipt, receipt = receipt, targetId = id, replayed = true)
     }
 
     private fun PlaylistRecordedAction.receipt(slot: String?) = PlaylistCard(

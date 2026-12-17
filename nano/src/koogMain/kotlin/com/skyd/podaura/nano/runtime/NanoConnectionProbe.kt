@@ -2,11 +2,7 @@ package com.skyd.podaura.nano.runtime
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.executeStructured
 import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.structure.StructuredRequest
-import ai.koog.prompt.structure.StructuredRequestConfig
-import ai.koog.prompt.structure.json.JsonStructure
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantConnectionResult
@@ -58,11 +54,13 @@ internal class NanoConnectionProbe(
                     }
                     val response = executor.execute(conversation, transport.model, tools)
                     pendingResults = false
-                    if (response.finishReason == "length" || response.finishReason == "content_filter") {
-                        throw AssistantException(AssistantError.INVALID_OUTPUT)
-                    }
                     val calls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
-                    if (calls.isEmpty()) break
+                    if (calls.isEmpty()) {
+                        if (successful && response.textContent().isBlank()) {
+                            throw AssistantException(AssistantError.INVALID_OUTPUT)
+                        }
+                        break
+                    }
                     val results = calls.map { call ->
                         // Count raw attempts before JSON decoding, including unknown and excess calls.
                         attempts++
@@ -83,11 +81,13 @@ internal class NanoConnectionProbe(
                             }
                         }
                         MessagePart.Tool.Result(
-                            id = call.id, tool = call.tool,
-                            output = if (error == null) nanoJson.encodeToString(
-                                ProbeValue(PROBE_VALUE)
-                            )
-                            else nanoJson.encodeToString(ProbeError(error)),
+                            id = call.id,
+                            tool = call.tool,
+                            output = if (error == null) {
+                                nanoJson.encodeToString(ProbeValue(PROBE_VALUE))
+                            } else {
+                                nanoJson.encodeToString(ProbeError(error))
+                            },
                             isError = error != null,
                         )
                     }
@@ -104,62 +104,28 @@ internal class NanoConnectionProbe(
                     val acknowledgement =
                         executor.execute(conversation, transport.model, emptyList())
                     if (acknowledgement.parts.any { it is MessagePart.Tool.Call } ||
-                        acknowledgement.finishReason == "length" || acknowledgement.finishReason == "content_filter") {
+                        acknowledgement.textContent().isBlank()
+                    ) {
                         throw AssistantException(AssistantError.INVALID_OUTPUT)
                     }
                 }
-                if (!successful) throw AssistantException(
-                    if (attempts >= PROBE_TOOL_CALLS) AssistantError.BUDGET_EXHAUSTED
-                    else AssistantError.TOOLS_UNSUPPORTED,
-                )
-
-                // One explicit repair; Koog's automatic fixing parser remains disabled.
-                var structured = false
-                for (attempt in 0..1) {
-                    currentCoroutineContext().ensureActive()
-                    val response = executor.executeStructured(
-                        prompt = prompt("nano-connection-structure") {
-                            system(
-                                "This is a synthetic connection test. Return value '$PROBE_VALUE' " +
-                                        "in the required structure. No tools or additional content."
-                            )
-                            user(
-                                if (attempt == 0) "Return the test value."
-                                else "The previous output was invalid. Correct the structure and test value."
-                            )
-                        },
-                        model = transport.model,
-                        config = StructuredRequestConfig(
-                            default = StructuredRequest.Manual(JsonStructure.create<ProbeValue>()),
-                        ),
-                        fixingParser = null,
+                if (!successful) {
+                    throw AssistantException(
+                        if (attempts >= PROBE_TOOL_CALLS) {
+                            AssistantError.BUDGET_EXHAUSTED
+                        } else {
+                            AssistantError.TOOLS_UNSUPPORTED
+                        }
                     )
-                    val parsed = response.getOrElse { failure ->
-                        if (failure is CancellationException) throw failure
-                        if (failure is AssistantException && failure.error != AssistantError.INVALID_OUTPUT) throw failure
-                        null
-                    }
-                    if (parsed?.data?.value == PROBE_VALUE) {
-                        structured = true
-                        break
-                    }
                 }
-                if (!structured) throw AssistantException(AssistantError.INVALID_OUTPUT)
-                collectReply(
-                    frames = executor.executeStreaming(
-                        prompt = prompt("nano-connection-stream") {
-                            system("This is a synthetic connection test. Reply briefly in plain text without tools.")
-                            user("Reply OK.")
-                        },
-                        model = transport.model, tools = emptyList(),
-                    ),
-                    timeouts = timeouts,
-                ) {}
             }
             true
         }
-        if (completed == true) AssistantConnectionResult(success = true)
-        else AssistantConnectionResult(success = false, error = AssistantError.TIMEOUT)
+        if (completed == true) {
+            AssistantConnectionResult(success = true)
+        } else {
+            AssistantConnectionResult(success = false, error = AssistantError.TIMEOUT)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
@@ -178,8 +144,10 @@ private data class ProbeValue(val value: String)
 private data class ProbeError(val error: String)
 
 private class EchoTool : Tool<ProbeValue, ProbeValue>(
-    argsType = typeToken<ProbeValue>(), resultType = typeToken<ProbeValue>(),
-    name = "nano_echo", description = "Echo the supplied synthetic connection-test value.",
+    argsType = typeToken<ProbeValue>(),
+    resultType = typeToken<ProbeValue>(),
+    name = "nano_echo",
+    description = "Echo the supplied synthetic connection-test value.",
 ) {
     override suspend fun execute(args: ProbeValue): ProbeValue = args
 }

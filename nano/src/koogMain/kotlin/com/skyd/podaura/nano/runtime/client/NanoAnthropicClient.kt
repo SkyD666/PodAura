@@ -13,7 +13,6 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.runtime.NanoHttpFactory
 import com.skyd.podaura.nano.runtime.nanoJson
-import com.skyd.podaura.nano.runtime.normalizeNativeFrames
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -41,10 +40,6 @@ internal fun nanoAnthropicClient(
         val response = super.execute(prompt = prompt, model = model, tools = tools)
         return response.copy(finishReason = if (response.finishReason == "tool_use") "tool_calls" else "stop")
     }
-
-    override fun executeStreaming(prompt: Prompt, model: LLModel, tools: List<ToolDescriptor>) =
-        super.executeStreaming(prompt = prompt, model = model, tools = tools)
-            .normalizeNativeFrames("end_turn")
 }
 
 /** Exact content blocks are scoped to this transport, including blocks the SDK cannot represent. */
@@ -101,80 +96,4 @@ internal class NanoAnthropicExchange {
     }
 
     private fun invalid(): Nothing = throw AssistantException(AssistantError.INVALID_OUTPUT)
-}
-
-internal class AnthropicStreamGuard {
-    private var started = false
-    private var stopped = false
-    private var terminal = false
-    private val blocks = mutableMapOf<Int, String>()
-    private var nextIndex = 0
-
-    fun accept(raw: String?): Boolean {
-        if (raw.isNullOrBlank()) return true
-        if (stopped) invalid()
-        val event = nanoJson.parseToJsonElement(raw) as? JsonObject ?: invalid()
-        when (event["type"]?.jsonPrimitive?.content) {
-            "ping" -> Unit
-            "message_start" -> {
-                if (started) invalid()
-                started = true
-            }
-
-            "content_block_start" -> {
-                if (!started || terminal || blocks.isNotEmpty() || index(event) != nextIndex++) invalid()
-                val block = event["content_block"] as? JsonObject ?: invalid()
-                val type = block["type"]?.jsonPrimitive?.content ?: invalid()
-                if (type !in setOf("text", "thinking", "redacted_thinking")) invalid()
-                blocks[index(event)] = type
-                // Redacted blocks have no visible content and Koog 1.3 has no DTO for them.
-                return type != "redacted_thinking"
-            }
-
-            "content_block_delta" -> {
-                if (!started || terminal) invalid()
-                val type = blocks[index(event)] ?: invalid()
-                val delta = event["delta"] as? JsonObject ?: invalid()
-                val deltaType = delta["type"]?.jsonPrimitive?.content
-                if (type == "text" && deltaType != "text_delta") invalid()
-                if (type == "thinking" && deltaType !in setOf(
-                        "thinking_delta",
-                        "signature_delta"
-                    )
-                ) invalid()
-                if (type == "redacted_thinking") invalid()
-            }
-
-            "content_block_stop" -> {
-                val type = blocks.remove(index(event)) ?: invalid()
-                return type != "redacted_thinking"
-            }
-
-            "message_delta" -> {
-                val delta = event["delta"] as? JsonObject ?: invalid()
-                if (!started || blocks.isNotEmpty()) invalid()
-                val reason = delta["stop_reason"]?.jsonPrimitive?.content
-                if (reason == null || reason == "null") return false // Usage-only update.
-                if (terminal || reason != "end_turn") invalid()
-                terminal = true
-            }
-
-            "message_stop" -> {
-                if (!terminal) invalid()
-                stopped = true
-            }
-
-            else -> invalid()
-        }
-        return true
-    }
-
-    fun finish() {
-        if (!stopped) invalid()
-    }
-
-    private fun index(event: JsonObject): Int =
-        event["index"]?.jsonPrimitive?.content?.toIntOrNull() ?: invalid()
-
-    private fun invalid(): Nothing = throw AssistantException(AssistantError.STREAM_INTERRUPTED)
 }

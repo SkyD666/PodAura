@@ -12,6 +12,9 @@ data class FeedSearchQuery(
     val match: KeywordMatch = KeywordMatch.ALL,
     val muted: Boolean? = null,
     val limit: Int = 20,
+    val groupId: String? = null,
+    val offset: Int = 0,
+    val includeSettings: Boolean = false,
 )
 
 /** A short description sent to the model. IDs are assigned for the current turn only. */
@@ -33,8 +36,6 @@ data class RecommendedFeed(
     val reason: String,
     @Transient val feedUrl: String = "",
 )
-
-data class FeedSearchEvidence(val feed: AssistantFeed, val feedUrl: String)
 
 enum class FeedSearchError : AssistantFailure { LOCAL_SEARCH, RESULTS_CHANGED }
 

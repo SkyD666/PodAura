@@ -5,6 +5,8 @@ import com.skyd.podaura.api.model.bean.playlist.PlaylistEntry
 import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
 import com.skyd.podaura.api.model.bean.playlist.playlistMediaFileName
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
+import com.skyd.podaura.nano.capabilities.plainFeedText
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantRequestEvidence
 import com.skyd.podaura.nano.core.CapabilityRecord
@@ -124,7 +126,9 @@ internal data class PlaylistDataForAssistant(
                         if (item.feedUrl != null) {
                             put("sourceRef", sourceRef(i))
                         }
-                        item.feedTitle?.let { put("sourceTitle", it.take(limit)) }
+                        item.feedTitle?.let {
+                            put("sourceTitle", it.plainFeedText().toModelFeedText(limit))
+                        }
                         item.articleId?.let { put("articleId", it) }
                         if (currentUrl == item.url) {
                             put("current", true)

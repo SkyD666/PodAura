@@ -1,13 +1,9 @@
 package com.skyd.podaura.nano.runtime
 
-import ai.koog.prompt.streaming.StreamFrame
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
-import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantReasoningEffort
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -68,7 +64,7 @@ internal class NanoResponses(private val reasoningEffort: AssistantReasoningEffo
 
     fun response(body: String) {
         val response = nanoJson.parseToJsonElement(body).jsonObjectOrFail()
-        val output = completedOutput(response, AssistantError.INVALID_OUTPUT)
+        val output = completedOutput(response)
         if (output.none { (it as? JsonObject)?.text("type") == "function_call" }) return
         if (exchanges.size >= AssistantLimits.MODEL_CALLS) throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
         val projected = output.flatMap { item ->
@@ -78,7 +74,10 @@ internal class NanoResponses(private val reasoningEffort: AssistantReasoningEffo
                 "message" -> (value["content"] as? JsonArray)?.map { content ->
                     val part = content.jsonObjectOrFail()
                     val text = part.text("text") ?: part.text("refusal") ?: invalidResponse()
-                    buildJsonObject { put("type", "message"); put("text", text) }
+                    buildJsonObject {
+                        put("type", "message")
+                        put("text", text)
+                    }
                 } ?: invalidResponse()
 
                 else -> invalidResponse()
@@ -113,90 +112,21 @@ internal class NanoResponses(private val reasoningEffort: AssistantReasoningEffo
     }
 }
 
-/** Responses terminates with response.completed, not Chat Completions' [DONE]. */
-internal class ResponsesStreamGuard {
-    private val text = StringBuilder()
-    private var completed = false
-
-    fun accept(raw: String?) {
-        if (raw.isNullOrBlank()) return
-        if (completed) interrupted()
-        val event = runCatching { nanoJson.parseToJsonElement(raw) as? JsonObject }.getOrNull()
-            ?: interrupted()
-        when (event.text("type")) {
-            "response.failed", "response.incomplete", "error" -> interrupted()
-            "response.output_text.delta" -> {
-                text.append(event.text("delta") ?: interrupted())
-                if (text.length > AssistantLimits.REPLY_CHARS) interrupted()
-            }
-
-            "response.completed" -> {
-                val response = event["response"] as? JsonObject ?: interrupted()
-                val output = completedOutput(response, AssistantError.STREAM_INTERRUPTED)
-                val finalText = buildString {
-                    output.forEach { item ->
-                        val value = item as? JsonObject ?: interrupted()
-                        when (value.text("type")) {
-                            "reasoning" -> Unit
-                            "message" -> {
-                                if (value.text("role") != "assistant") interrupted()
-                                val content = value["content"] as? JsonArray ?: interrupted()
-                                content.forEach {
-                                    val part = it as? JsonObject ?: interrupted()
-                                    if (part.text("type") != "output_text") interrupted()
-                                    append(part.text("text") ?: interrupted())
-                                }
-                            }
-
-                            else -> interrupted()
-                        }
-                    }
-                }
-                if (text.isBlank() || finalText != text.toString()) interrupted()
-                completed = true
-            }
-        }
-    }
-
-    fun finish() {
-        if (!completed) interrupted()
-    }
-}
-
-/** Koog 1.3 omits TextComplete for normal Responses messages and supplies End(null). */
-internal fun Flow<StreamFrame>.normalizeResponsesFrames(): Flow<StreamFrame> = flow {
-    val text = StringBuilder()
-    collect { frame ->
-        when (frame) {
-            is StreamFrame.TextDelta -> {
-                text.append(frame.text)
-                if (text.length > AssistantLimits.REPLY_CHARS) interrupted()
-                emit(frame)
-            }
-
-            is StreamFrame.End -> {
-                // The HTTP guard already matched these deltas to the successful terminal output.
-                emit(StreamFrame.TextComplete(text.toString()))
-                emit(StreamFrame.End("stop", frame.metaInfo))
-            }
-
-            is StreamFrame.TextComplete -> Unit
-            else -> emit(frame)
-        }
-    }
-}
-
-private fun completedOutput(response: JsonObject, failure: AssistantFailure): JsonArray {
+private fun completedOutput(response: JsonObject): JsonArray {
     if (response.text("status") != "completed" ||
         response["error"].let { it != null && it != JsonNull } ||
         response["incomplete_details"].let { it != null && it != JsonNull }
-    ) throw AssistantException(failure)
-    val output = response["output"] as? JsonArray ?: throw AssistantException(failure)
+    ) {
+        invalidResponse()
+    }
+    val output = response["output"] as? JsonArray ?: invalidResponse()
     if (output.isEmpty() || output.any {
             it !is JsonObject || it.text("status")
                 .let { status -> status != null && status != "completed" }
         }
-    ) throw AssistantException(failure)
+    ) {
+        invalidResponse()
+    }
     return output
 }
 
@@ -205,4 +135,3 @@ private fun JsonObject.text(name: String) =
 
 private fun JsonElement.jsonObjectOrFail() = this as? JsonObject ?: invalidResponse()
 private fun invalidResponse(): Nothing = throw AssistantException(AssistantError.INVALID_OUTPUT)
-private fun interrupted(): Nothing = throw AssistantException(AssistantError.STREAM_INTERRUPTED)

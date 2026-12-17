@@ -53,9 +53,15 @@ class FeedRefreshCoordinator internal constructor(
     internal suspend fun run(
         feedUrls: suspend () -> List<String>,
         onStarted: (suspend () -> Unit)? = null,
+        full: Boolean = false,
         refresh: suspend (List<String>) -> Unit,
     ): Boolean {
-        val before = withContext(storageContext) { readCompletion().sequence }
+        // A concurrent incremental refresh cannot satisfy a request for the entire feed.
+        val before = if (full) {
+            null
+        } else {
+            withContext(storageContext) { readCompletion().sequence }
+        }
         // The feed list already observes progress. Only its first click should emit UI events.
         if (onStarted == null) lock.lock() else if (!lock.tryLock()) return false
         try {
@@ -74,7 +80,7 @@ class FeedRefreshCoordinator internal constructor(
     }
 
     private suspend fun runRemaining(
-        before: Long,
+        before: Long?,
         urls: List<String>,
         refresh: suspend (List<String>) -> Unit,
     ) {
@@ -91,7 +97,7 @@ class FeedRefreshCoordinator internal constructor(
             missing - allFeedUrls().mapTo(mutableSetOf(), ::key)
         }
         val (joined, remaining) = urls.partition {
-            (previous.covered[keys.getValue(it)] ?: 0L) > before
+            before != null && (previous.covered[keys.getValue(it)] ?: 0L) > before
         }
         // A shared receipt can come from a different Room instance. Its sequence
         // can restart after file recovery, so invalidate with a local generation.

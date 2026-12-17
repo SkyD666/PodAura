@@ -24,10 +24,10 @@ import com.skyd.nano.resources.nano_next_page
 import com.skyd.nano.resources.nano_playlist_view
 import com.skyd.nano.resources.nano_previous_page
 import com.skyd.nano.resources.nano_retry
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadReceipt
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadAttachment
+import com.skyd.podaura.api.model.bean.download.DownloadReceipt
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
 import com.skyd.podaura.api.model.bean.playlist.EpisodeMediaSelection
 import com.skyd.podaura.api.model.bean.playlist.MediaFormat
@@ -44,7 +44,7 @@ import com.skyd.podaura.api.model.bean.playlist.PlaylistEntry
 import com.skyd.podaura.api.model.bean.playlist.PlaylistMediaSort
 import com.skyd.podaura.api.model.bean.playlist.PlaylistSort
 import com.skyd.podaura.api.model.bean.playlist.QueueIdentity
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.api.model.repository.PlaylistPlayResult
@@ -54,7 +54,6 @@ import com.skyd.podaura.model.bean.article.EnclosureBean
 import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.instance
-import com.skyd.podaura.nano.core.AssistantCompletionRequest
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
@@ -165,13 +164,13 @@ class NanoPlaylistChatTest {
     private val contentReads = AtomicInteger()
     private val attachmentReads = AtomicInteger()
     private val failAttachmentRead = AtomicBoolean()
-    private val submissions = ConcurrentLinkedQueue<List<AssistantDownloadTarget>>()
+    private val submissions = ConcurrentLinkedQueue<List<DownloadTarget>>()
     private val edits = AtomicInteger()
     private val feed = "https://feed.test/rss"
     private val metadata = AssistantSessionState(title = "Fixture", lastTurnId = 1, lastStatus = AssistantTurnStatus.COMPLETED)
     private val queueRead = AtomicReference<(suspend () -> PlaylistContents?)?>(null)
     private val editableQueueSource = AtomicReference<String?>(null)
-    private val beforeReply = AtomicReference<suspend (AssistantCompletionRequest) -> String?>({ null })
+    private val beforeReply = AtomicReference<suspend (JsonObject) -> String?>({ null })
     private val readQueue = """{"role":"assistant","tool_calls":[{"id":"q","type":"function","function":{"name":"read_playlists","arguments":"{\"queue\":true}"}}]}"""
     private val chat by lazy { app.koin.get<AssistantConversationRepository>() }
     private val uis get() = app.koin.getAll<AssistantCapabilityUi>()
@@ -422,24 +421,16 @@ class NanoPlaylistChatTest {
         val local = AssistantConnection(baseUrl = "http://127.0.0.1:${server.address.port}/v1/", modelId = "test", apiKey = "synthetic")
         app.koin.declare<AssistantRuntime>(object : AssistantRuntime by realModel {
             override fun run(request: AssistantTurnRequest, connection: AssistantConnection) = realModel.run(request, local)
-            override suspend fun complete(request: AssistantCompletionRequest, connection: AssistantConnection): String {
-                return beforeReply.get()(request) ?: realModel.complete(request = request, connection = local)
-            }
             override fun continueFromReceipt(
                 request: AssistantTurnRequest,
                 receipt: JsonObject,
                 compactReceipt: JsonObject?,
                 connection: AssistantConnection,
             ): Flow<AssistantRunEvent> = flow {
-                val observed = AssistantCompletionRequest(
-                    instructions = "",
-                    question = request.question,
-                    history = request.history,
-                    data = receipt,
-                )
-                val answer = beforeReply.get()(observed)
+                val answer = beforeReply.get()(receipt)
                 if (answer != null) {
                     emit(AssistantRunEvent.ReplyDelta(answer))
+                    emit(AssistantRunEvent.Completed)
                 } else {
                     emitAll(realModel.continueFromReceipt(
                         request = request,
@@ -455,13 +446,13 @@ class NanoPlaylistChatTest {
     }
 
     private fun installDownloads() {
-        app.koin.declare<IAssistantDownloadRepository>(object : IAssistantDownloadRepository by TestDownloads() {
+        app.koin.declare<IDownloadQueueRepository>(object : IDownloadQueueRepository by TestDownloads() {
             override suspend fun articlesByIds(articleIds: List<String>) =
                 db.articleDao().getArticleWithEnclosureListByIds(articleIds).map { row ->
-                    AssistantDownloadArticle(
+                    DownloadArticle(
                         articleId = row.article.articleId, title = row.article.title.orEmpty(), feedUrl = row.article.feedUrl,
                         attachments = row.enclosures.map { file ->
-                            AssistantDownloadAttachment(
+                            DownloadAttachment(
                                 url = file.url, type = file.type, length = file.length,
                                 mediaKind = if (file.type?.startsWith("audio/") == true) AttachmentMediaKind.Audio else AttachmentMediaKind.Video,
                             )
@@ -472,10 +463,10 @@ class NanoPlaylistChatTest {
             override suspend fun submit(
                 batchId: String,
                 submissionId: String,
-                targets: List<AssistantDownloadTarget>,
-            ): AssistantDownloadReceipt {
+                targets: List<DownloadTarget>,
+            ): DownloadReceipt {
                 submissions.add(targets)
-                return AssistantDownloadReceipt(
+                return DownloadReceipt(
                     batchId = batchId, submissionId = submissionId, queued = targets.associate { it.key to it.url },
                     existing = emptyMap(), failed = emptySet(), matchedCount = targets.size,
                     remainingCount = 0, limitExceeded = false,
@@ -771,59 +762,6 @@ class NanoPlaylistChatTest {
         assertEquals(listOf(ids.first(), ids.last(), ids.last()), replayed)
         assertEquals(2, playlistRepository.playlists().count { it.name == "Twins" })
         assertEquals(2, plays.size)
-    }
-
-    @Test
-    fun anOldReceiptWithoutAnActionIdentityCannotTriggerAnotherCreate() = runBlocking {
-        open()
-        val name = "Legacy".repeat(36)
-        val args = """{"operation":"CREATE","newName":"$name"}"""
-        val create = tools(call(id = "create", name = "edit_playlist", arguments = args))
-        val id = "legacy-play-target"
-        playlistRepository.create(id = id, name = "Play me", episodes = emptyList())
-        db.playlistItemDao().appendPlaylistMedia(playlistId = id, url = "https://media.test/three.mp3", articleId = "three", createTime = 1)
-        val play = tools(call(id = "play", name = "edit_playlist", arguments = """{"operation":"PLAY","id":"$id"}"""))
-        replies.add(create)
-        replies.add(play)
-        replies.add(tools(call(id = "empty", name = "edit_playlist", arguments = """{"operation":"PLAY","name":"$name"}""")))
-        replies.add("HTTP 503")
-        val failed = send(question = "Create the long-named playlist, then play Play me.", selection = null, expectedStatus = AssistantTurnStatus.FAILED)
-        val stored = savedRecords(failed).single()
-        val fields = Json.parseToJsonElement(stored.payload).jsonObject
-        assertEquals(name.take(200), fields.getValue("facts").jsonArray.first().jsonObject.getValue("newName").jsonPrimitive.content)
-        val emptyFact = fields.getValue("facts").jsonArray.last().jsonObject
-        assertEquals(JsonPrimitive("EMPTY_PLAYLIST"), emptyFact["outcome"])
-        assertTrue("targetId" !in emptyFact)
-        val legacy = stored.copy(payload = JsonObject(fields - "actions" - "pendingActionKey").toString())
-        store.commitTurns(id = metadata.id, turns = listOf(failed.copy(content = codec.content(Json.encodeToString(legacy)))))
-        chat.loadWindow(id = metadata.id, anchor = failed.id)
-        val original = playlistRepository.playlists().single { it.name == name }
-        replies.add(create)
-        answerTool { message ->
-            val fact = toolData(message).getValue("facts").jsonArray.single().jsonObject
-            when (message["tool_call_id"]) {
-                JsonPrimitive("create") -> {
-                    check(fact["outcome"] == JsonPrimitive("EDIT_OUTCOME_UNKNOWN"))
-                    play
-                }
-                JsonPrimitive("play") -> {
-                    check(fact["targetId"] == JsonPrimitive(id) && fact["playback"] == JsonPrimitive("STARTED"))
-                    tools(call(id = "empty", name = "edit_playlist", arguments = """{"operation":"PLAY","id":"${original.id}"}"""))
-                }
-                else -> {
-                    check(fact["targetId"] == JsonPrimitive(original.id) && fact["outcome"] == JsonPrimitive("EMPTY_PLAYLIST"))
-                    reply("Play me started. The other list was empty. Would you like another playlist?")
-                }
-            }
-        }
-        try {
-            assertEquals(AssistantTurnStatus.COMPLETED, retryReply(failed).status)
-        } finally {
-            answerTools.set(null)
-        }
-        toolScriptError.getAndSet(null)?.let { throw AssertionError("Unexpected legacy receipt", it) }
-        assertEquals(original.id, playlistRepository.playlists().single { it.name == name }.id)
-        assertEquals(1, plays.size)
     }
 
     @Test
@@ -1171,8 +1109,8 @@ class NanoPlaylistChatTest {
                 expectedStatus = if (downloadFirst) AssistantTurnStatus.FAILED else AssistantTurnStatus.COMPLETED,
             )
             val done = if (downloadFirst) {
-                beforeReply.set { request ->
-                    val receipts = request.data.getValue("receipts").jsonArray.map { it.jsonObject }
+                beforeReply.set { data ->
+                    val receipts = data.getValue("receipts").jsonArray.map { it.jsonObject }
                     check(receipts.any { "receipt" in it } && receipts.any { "facts" in it })
                     "已保存并加入下载队列。"
                 }
@@ -1359,8 +1297,8 @@ class NanoPlaylistChatTest {
         replies.add(tools(call(id = "download", name = "submit_download", arguments = """{"articleIds":["one"],"attachmentFormat":"audio"}""")))
         answerTool { "HTTP 503" }
         val failed = send(question = "下载 one。", selection = null, expectedStatus = AssistantTurnStatus.FAILED)
-        beforeReply.set { request ->
-            val saved = request.data.getValue("receipts").jsonArray.single().jsonObject
+        beforeReply.set { data ->
+            val saved = data.getValue("receipts").jsonArray.single().jsonObject
             val item = saved.getValue("receipt").jsonObject.getValue("items").jsonArray.single().jsonObject
             check(item["articleId"] == JsonPrimitive("one") && item["state"] == JsonPrimitive("queued"))
             "已加入下载队列。"
@@ -1467,6 +1405,97 @@ class NanoPlaylistChatTest {
         )
         assertEquals("A 中没有第二个文件。", missing.reply)
         assertFalse(playlistRepository.playlists().any { it.name == "C" })
+    }
+
+    @Test
+    fun confirmationAndHistoryHideAnotherPrivateFeedWithTheSameAddressPrefix() = runBlocking<Unit> {
+        val requests = ConcurrentLinkedQueue<JsonObject>()
+        open(feedSearchPlugin, feedManagementPlugin) { requests.add(it) }
+        val nickname = "My show $feed?token=secret-feed-key&amp;lang=zh"
+        db.feedDao().updateFeed(assertNotNull(db.feedDao().getFeed(feed)).copy(nickname = nickname))
+        replies.add(tools(call(id = "preview", name = "preview_feed_removal", arguments = """{"action":"DELETE_FEED","url":"$feed"}""")))
+        answerTool { message ->
+            val data = toolData(message)
+            check(data["outcome"] == JsonPrimitive("CONFIRMATION_REQUIRED"))
+            check(data.getValue("targetName").jsonPrimitive.content.startsWith("My show"))
+            reply("Delete My show and its episodes?")
+        }
+        send(question = "Unsubscribe from My show.", selection = null)
+        replies.add(tools(call(id = "history", name = "load_capabilities", arguments = """{"ids":["feed_management"]}""")))
+        answerTool { message ->
+            check("CONFIRMATION_REQUIRED" in toolData(message).toString())
+            reply("The subscription is still saved.")
+        }
+        send(question = "What is pending?", selection = null)
+        assertFalse(requests.any { "secret-feed-key" in it.toString() })
+        assertNotNull(db.feedDao().getFeed(feed))
+    }
+
+    @Test
+    fun removingAFeedGroupWithMigrationKeepsItsPlaylistEntriesAfterPlainTextConfirmation() = runBlocking {
+        val requests = ConcurrentLinkedQueue<JsonObject>()
+        open(feedSearchPlugin, feedManagementPlugin) { requests.add(it) }
+        playlistRepository.create(
+            id = "keep",
+            name = "Saved episodes",
+            episodes = listOf(
+                EpisodeMediaSelection(
+                    articleId = "one",
+                    title = "One",
+                    urls = listOf("https://media.test/one.mp3"),
+                    feedUrl = feed,
+                )
+            ),
+        )
+        fun invoke(tool: String, arguments: String) =
+            tools(call(id = tool, name = tool, arguments = arguments))
+
+        replies.add(invoke("manage_feed_group", """{"action":"CREATE","name":"Tech"}"""))
+        var groupId = ""
+        var reference = ""
+        answerTool { message ->
+            val data = toolData(message)
+            when (message.getValue("tool_call_id").jsonPrimitive.content) {
+                "manage_feed_group" -> {
+                    groupId = data.getValue("group").jsonObject.getValue("groupId").jsonPrimitive.content
+                    invoke("search_feeds", "{}")
+                }
+                "search_feeds" -> {
+                    val id = data.getValue("feeds").jsonArray.single().jsonObject.getValue("feedId")
+                    invoke("edit_feed", """{"feedId":$id,"changes":{"groupId":"$groupId"}}""")
+                }
+                "edit_feed" -> {
+                    check(data["outcome"] == JsonPrimitive("APPLIED"))
+                    reply("Moved to Tech.")
+                }
+                "preview_feed_removal" -> {
+                    check(data["outcome"] == JsonPrimitive("CONFIRMATION_REQUIRED"))
+                    check(data["feedCount"] == JsonPrimitive(1))
+                    reference = data.getValue("reference").jsonPrimitive.content
+                    reply("Move the feed to Default and delete Tech?")
+                }
+                "respond_to_feed_removal" -> {
+                    check(data["outcome"] == JsonPrimitive("APPLIED"))
+                    reply("Kept the feed and removed Tech.")
+                }
+                else -> error("Unexpected tool")
+            }
+        }
+        val moved = send(question = "Create Tech and move the subscription there.", selection = null)
+        assertTrue(visibleRecords(moved).isEmpty())
+        assertEquals(groupId, db.feedDao().getFeed(feed)?.groupId)
+        replies.add(invoke("preview_feed_removal", """{"action":"DELETE_GROUP","groupId":"$groupId","deleteFeeds":false,"moveToGroupId":"default"}"""))
+        val preview = send(question = "Remove Tech but keep its feed.", selection = null)
+        assertTrue(visibleRecords(preview).isEmpty())
+        assertEquals(groupId, db.feedDao().getFeed(feed)?.groupId)
+        assertTrue(reference.isNotBlank())
+        replies.add(invoke("respond_to_feed_removal", """{"reference":"$reference","confirm":true}"""))
+        val confirmed = send(question = "Yes, keep the feed.", selection = null)
+        assertEquals("Kept the feed and removed Tech.", confirmed.reply)
+        assertNull(db.groupDao().getGroupByIdOrNull(groupId))
+        assertNull(assertNotNull(db.feedDao().getFeed(feed)).groupId)
+        assertEquals("one", playlistRepository.contents("keep")?.media?.single()?.articleId)
+        assertFalse(requests.any { feed in it.toString() })
     }
 
     @Test

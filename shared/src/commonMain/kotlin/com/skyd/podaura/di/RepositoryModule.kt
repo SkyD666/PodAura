@@ -1,5 +1,6 @@
 package com.skyd.podaura.di
 
+import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.model.db.dao.FeedDao
@@ -22,7 +23,6 @@ import com.skyd.podaura.model.repository.download.DownloadRepository
 import com.skyd.podaura.model.repository.download.IDownloadManager
 import com.skyd.podaura.model.repository.feed.FeedRefreshCoordinator
 import com.skyd.podaura.model.repository.feed.FeedRepository
-import com.skyd.podaura.model.repository.feed.IFeedRepository
 import com.skyd.podaura.model.repository.feed.ReorderFeedRepository
 import com.skyd.podaura.model.repository.feed.ReorderGroupRepository
 import com.skyd.podaura.model.repository.feed.RequestHeadersRepository

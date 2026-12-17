@@ -11,6 +11,8 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.bean.forArticlePrompt
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
+import com.skyd.podaura.nano.capabilities.plainFeedText
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
@@ -196,8 +198,10 @@ internal class ArticleFieldLookup(
         val row = source.record(scope = scope, articleId = id)
         val value = when (field) {
             ArticleField.TITLE -> row?.title
-            ArticleField.SOURCE -> row?.sourceNickname?.takeIf { it.isNotBlank() }
-                ?: row?.sourceTitle
+            ArticleField.SOURCE -> {
+                val name = row?.sourceNickname?.takeIf { it.isNotBlank() } ?: row?.sourceTitle
+                name?.plainFeedText()?.toModelFeedText(limit = AssistantLimits.REPLY_CHARS)
+            }
 
             ArticleField.DATE -> row?.dateMillis?.let {
                 Instant.fromEpochMilliseconds(it)

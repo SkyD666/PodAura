@@ -7,7 +7,6 @@ import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.core.tools.ToolRegistry
 import ai.koog.prompt.dsl.emptyPrompt
 import ai.koog.prompt.message.MessagePart
-import com.skyd.podaura.nano.core.AssistantCompletionRequest
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantConnectionResult
 import com.skyd.podaura.nano.core.AssistantError
@@ -20,7 +19,6 @@ import com.skyd.podaura.nano.core.AssistantTurnRequest
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlin.coroutines.EmptyCoroutineContext
@@ -48,39 +46,22 @@ internal class KoogAssistantRuntime(
         }
     }
 
-    override suspend fun complete(
-        request: AssistantCompletionRequest,
-        connection: AssistantConnection
-    ): String = NanoTransport(connection = connection, baseClient = httpClient()).use { transport ->
-        val executor = BudgetedExecutor(
-            delegate = transport.executor,
-            timeouts = connection.timeouts,
-        )
-        val response = executor.execute(
-            prompt = completionPrompt(request),
-            model = transport.model,
-            tools = emptyList()
-        )
-        if (response.parts.any { it is MessagePart.Tool.Call }) {
-            throw AssistantException(AssistantError.INVALID_OUTPUT)
-        }
-        response.textContent()
-    }
-
     override fun continueFromReceipt(
         request: AssistantTurnRequest,
         receipt: JsonObject,
         compactReceipt: JsonObject?,
         connection: AssistantConnection,
-    ): Flow<AssistantRunEvent> = channelFlow {
+    ): Flow<AssistantRunEvent> = assistantRunEvents(
+        request = request,
+        timeouts = connection.timeouts,
+    ) { event ->
         executeTurn(
             request = request,
             configuration = connection,
             receipt = receipt,
             compactReceipt = compactReceipt,
-        ) { event ->
-            send(event)
-        }
+            event = event,
+        )
     }
 
     override suspend fun verify(connection: suspend () -> AssistantConnection): AssistantConnectionResult =

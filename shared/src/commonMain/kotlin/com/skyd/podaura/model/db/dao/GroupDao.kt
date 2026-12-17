@@ -28,7 +28,23 @@ interface GroupDao {
 
     @Transaction
     @Query("SELECT * FROM `$GROUP_TABLE_NAME` WHERE ${GroupBean.GROUP_ID_COLUMN} = :groupId")
-    suspend fun getGroupById(groupId: String): GroupBean
+    suspend fun getGroupByIdOrNull(groupId: String): GroupBean?
+
+    suspend fun getGroupById(groupId: String): GroupBean =
+        checkNotNull(getGroupByIdOrNull(groupId)) { "Group not found: $groupId" }
+
+    @Query(
+        "SELECT * FROM `$GROUP_TABLE_NAME` " +
+                "ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}, ${GroupBean.GROUP_ID_COLUMN}"
+    )
+    suspend fun orderedGroups(): List<GroupBean>
+
+    @Query(
+        "SELECT ${FeedBean.GROUP_ID_COLUMN}, COUNT(*) AS feedCount, " +
+                "SUM(${FeedBean.MUTE_COLUMN}) AS mutedCount FROM `$FEED_TABLE_NAME` " +
+                "GROUP BY ${FeedBean.GROUP_ID_COLUMN}"
+    )
+    suspend fun feedCounts(): List<GroupFeedCount>
 
     @Transaction
     @Query("DELETE FROM `$GROUP_TABLE_NAME` WHERE ${GroupBean.GROUP_ID_COLUMN} = :groupId")
@@ -51,7 +67,7 @@ interface GroupDao {
     @Transaction
     @Query(
         "SELECT * FROM `$GROUP_TABLE_NAME` " +
-                "ORDER BY ${GroupBean.ORDER_POSITION_COLUMN} " +
+                "ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}, ${GroupBean.GROUP_ID_COLUMN} " +
                 "LIMIT 1 OFFSET :index"
     )
     suspend fun getNth(index: Int): GroupBean?
@@ -106,7 +122,7 @@ interface GroupDao {
     fun getGroupWithFeeds(): Flow<List<GroupWithFeedBean>>
 
     @Transaction
-    @Query("SELECT * FROM `$GROUP_TABLE_NAME` ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}")
+    @Query("SELECT * FROM `$GROUP_TABLE_NAME` ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}, ${GroupBean.GROUP_ID_COLUMN}")
     fun getGroups(): PagingSource<Int, GroupBean>
 
     @Query("SELECT * FROM `$GROUP_TABLE_NAME` ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}")
@@ -115,7 +131,7 @@ interface GroupDao {
     @Transaction
     @Query(
         "SELECT DISTINCT ${GroupBean.GROUP_ID_COLUMN} FROM `$GROUP_TABLE_NAME` " +
-                "ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}"
+                "ORDER BY ${GroupBean.ORDER_POSITION_COLUMN}, ${GroupBean.GROUP_ID_COLUMN}"
     )
     fun getGroupIds(): Flow<List<String>>
 
@@ -146,11 +162,12 @@ interface GroupDao {
     @Query("UPDATE `$GROUP_TABLE_NAME` SET ${GroupBean.IS_EXPANDED_COLUMN} = NOT :collapse")
     suspend fun collapseAllGroup(collapse: Boolean): Int
 
+    // NULL sorts the default group first. Both headers and children need the same group key
+    // when imported groups share a position. The URL breaks ties between sibling feeds.
     @Transaction
     @RewriteQueriesToDropUnusedColumns
     @Query(
-        "WITH default_group_order(`order`) AS (SELECT COALESCE(MIN(`${GroupBean.ORDER_POSITION_COLUMN}`), 0) - $ORDER_DELTA FROM `$GROUP_TABLE_NAME`), " +
-                "feed_counts AS (SELECT ${FeedBean.GROUP_ID_COLUMN}, COUNT(*) AS feed_count, " +
+        "WITH feed_counts AS (SELECT ${FeedBean.GROUP_ID_COLUMN}, COUNT(*) AS feed_count, " +
                 "    SUM(CASE WHEN ${FeedBean.MUTE_COLUMN} THEN 1 ELSE 0 END) AS muted_feed_count " +
                 "    FROM `$FEED_TABLE_NAME` GROUP BY ${FeedBean.GROUP_ID_COLUMN}) " +
                 "SELECT " +
@@ -158,7 +175,8 @@ interface GroupDao {
                 "    NULL AS ${FeedBean.URL_COLUMN}, " +
                 "    COALESCE((SELECT feed_count FROM feed_counts WHERE ${FeedBean.GROUP_ID_COLUMN} IS NULL), 0) AS feed_count, " +
                 "    COALESCE((SELECT muted_feed_count FROM feed_counts WHERE ${FeedBean.GROUP_ID_COLUMN} IS NULL), 0) AS muted_feed_count, " +
-                "    (SELECT `order` FROM default_group_order) AS group_order, " +
+                "    NULL AS group_order, " +
+                "    NULL AS group_key, " +
                 "    0 AS is_feed, " +
                 "    '' AS feed_order " +
                 "WHERE NOT :hideEmptyDefaultGroup OR " +
@@ -169,7 +187,8 @@ interface GroupDao {
                 "    f.${FeedBean.URL_COLUMN} AS ${FeedBean.URL_COLUMN}, " +
                 "    0 AS feed_count, " +
                 "    0 AS muted_feed_count, " +
-                "    (SELECT `order` FROM default_group_order) AS group_order, " +
+                "    NULL AS group_order, " +
+                "    NULL AS group_key, " +
                 "    1 AS is_feed, " +
                 "    f.${FeedBean.ORDER_POSITION_COLUMN} AS feed_order " +
                 "FROM `$FEED_TABLE_NAME` f " +
@@ -184,6 +203,7 @@ interface GroupDao {
                 "        COALESCE(c.feed_count, 0) AS feed_count, " +
                 "        COALESCE(c.muted_feed_count, 0) AS muted_feed_count, " +
                 "        g.${GroupBean.ORDER_POSITION_COLUMN} AS group_order, " +
+                "        g.${GroupBean.GROUP_ID_COLUMN} AS group_key, " +
                 "        0 AS is_feed, " +
                 "        '' AS feed_order " +
                 "    FROM `$GROUP_TABLE_NAME` g " +
@@ -195,6 +215,7 @@ interface GroupDao {
                 "        0 AS feed_count, " +
                 "        0 AS muted_feed_count, " +
                 "        g.${GroupBean.ORDER_POSITION_COLUMN} AS group_order, " +
+                "        g.${GroupBean.GROUP_ID_COLUMN} AS group_key, " +
                 "        1 AS is_feed, " +
                 "        f.${FeedBean.ORDER_POSITION_COLUMN} AS feed_order " +
                 "    FROM `$FEED_TABLE_NAME` f " +
@@ -202,7 +223,7 @@ interface GroupDao {
                 "        g.${GroupBean.IS_EXPANDED_COLUMN} = 1 " +
                 "    WHERE :hideMutedFeed = 0 OR NOT f.${FeedBean.MUTE_COLUMN}" +
                 ")" +
-                "ORDER BY group_order, is_feed ASC, feed_order"
+                "ORDER BY group_order, group_key, is_feed, feed_order, ${FeedBean.URL_COLUMN}"
     )
     fun getGroupsAndFeeds(
         defaultGroupIsExpanded: Boolean,
@@ -215,3 +236,5 @@ interface GroupDao {
         const val ORDER_MIN_DELTA = 1E-5
     }
 }
+
+data class GroupFeedCount(val groupId: String?, val feedCount: Int, val mutedCount: Int)

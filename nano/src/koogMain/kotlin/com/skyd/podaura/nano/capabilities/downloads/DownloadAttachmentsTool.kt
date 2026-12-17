@@ -2,9 +2,9 @@ package com.skyd.podaura.nano.capabilities.downloads
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.serialization.typeToken
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadArticle
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadAttachment
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticle
+import com.skyd.podaura.api.model.bean.download.DownloadAttachment
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.nano.capabilities.downloads.selection.downloadLinkLabel
 import com.skyd.podaura.nano.core.AssistantLimits
 import kotlinx.serialization.Serializable
@@ -16,7 +16,7 @@ import kotlinx.serialization.json.put
 internal data class AttachmentPage(val articleId: String, val offset: Int = 0)
 
 internal class DownloadAttachmentsTool(
-    private val article: suspend (String) -> AssistantDownloadArticle?,
+    private val article: suspend (String) -> DownloadArticle?,
 ) : Tool<AttachmentPage, String>(
     argsType = typeToken<AttachmentPage>(),
     resultType = typeToken<String>(),
@@ -25,14 +25,14 @@ internal class DownloadAttachmentsTool(
 ) {
     private data class Entry(
         val id: String,
-        val file: AssistantDownloadAttachment,
+        val file: DownloadAttachment,
         val position: Int
     )
 
-    private val listed = mutableMapOf<AssistantDownloadTarget.Attachment, Entry>()
+    private val listed = mutableMapOf<DownloadTarget.Attachment, Entry>()
     private val totals = mutableMapOf<String, Int>()
     private var lastPage: AttachmentPage? = null
-    private val lastPageFiles = mutableListOf<AssistantDownloadTarget.Attachment>()
+    private val lastPageFiles = mutableListOf<DownloadTarget.Attachment>()
     val targets get() = listed.entries.associate { (target, entry) -> entry.id to target }
 
     override suspend fun execute(args: AttachmentPage): String {
@@ -51,7 +51,7 @@ internal class DownloadAttachmentsTool(
             put("totalFiles", files.size)
             put("files", buildJsonArray {
                 for ((index, file) in page.withIndex()) {
-                    val target = AssistantDownloadTarget.Attachment(
+                    val target = DownloadTarget.Attachment(
                         articleId = row.articleId,
                         url = file.url
                     )

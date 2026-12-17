@@ -15,7 +15,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class AssistantDownloadLinkTest {
+class DownloadLinkVerificationTest {
     @Test
     fun usesHeadAndDefersGetOnlyExtensionlessFileLinksToTransfer() = runTest {
         val requests = mutableListOf<String>()
@@ -42,8 +42,8 @@ class AssistantDownloadLinkTest {
         }) { followRedirects = false }
 
         try {
-            assertTrue(client.verifyAssistantDownloadLink("https://example.com/signed?token=abc"))
-            assertTrue(client.verifyAssistantDownloadLink("https://example.com/asset?signature=abc"))
+            assertTrue(client.verifyDownloadLink("https://example.com/signed?token=abc"))
+            assertTrue(client.verifyDownloadLink("https://example.com/asset?signature=abc"))
             assertEquals(
                 expected = listOf(
                     "https://example.com/signed?token=abc",
@@ -85,10 +85,10 @@ class AssistantDownloadLinkTest {
         }) { followRedirects = false }
 
         try {
-            assertFalse(client.verifyAssistantDownloadLink("https://example.com/player.mp3"))
-            assertFalse(client.verifyAssistantDownloadLink("https://example.com/player"))
-            assertFalse(client.verifyAssistantDownloadLink("https://example.com/player.php"))
-            assertTrue(client.verifyAssistantDownloadLink("https://example.com/report"))
+            assertFalse(client.verifyDownloadLink("https://example.com/player.mp3"))
+            assertFalse(client.verifyDownloadLink("https://example.com/player"))
+            assertFalse(client.verifyDownloadLink("https://example.com/player.php"))
+            assertTrue(client.verifyDownloadLink("https://example.com/report"))
         } finally {
             client.close()
         }
@@ -113,11 +113,11 @@ class AssistantDownloadLinkTest {
         }) { followRedirects = false }
 
         try {
-            assertFalse(client.verifyAssistantDownloadLink("file:///episode.mp3"))
-            assertFalse(client.verifyAssistantDownloadLink("https://user@example.com/episode.mp3"))
-            assertFalse(client.verifyAssistantDownloadLink("https://example.com/downgrade"))
+            assertFalse(client.verifyDownloadLink("file:///episode.mp3"))
+            assertFalse(client.verifyDownloadLink("https://user@example.com/episode.mp3"))
+            assertFalse(client.verifyDownloadLink("https://example.com/downgrade"))
             assertFailsWith<IOException> {
-                client.verifyAssistantDownloadLink("https://example.com/unavailable")
+                client.verifyDownloadLink("https://example.com/unavailable")
             }
         } finally {
             client.close()

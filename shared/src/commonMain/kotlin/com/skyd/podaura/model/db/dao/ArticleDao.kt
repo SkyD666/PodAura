@@ -134,7 +134,7 @@ interface ArticleDao {
 
     @Query(
         "SELECT ${ArticleBean.ARTICLE_ID_COLUMN} FROM $ARTICLE_TABLE_NAME " +
-                "WHERE ${ArticleBean.FEED_URL_COLUMN} LIKE :feedUrl AND " +
+                "WHERE ${ArticleBean.FEED_URL_COLUMN} = :feedUrl AND " +
                 "NOT (:keepPlaylistArticles AND EXISTS(SELECT 1 FROM $PLAYLIST_MEDIA_TABLE_NAME pl " +
                 "    WHERE pl.${PlaylistMediaBean.ARTICLE_ID_COLUMN} = `$ARTICLE_TABLE_NAME`.${ArticleBean.ARTICLE_ID_COLUMN})) AND " +
                 "(:keepUnread = 0 OR ${ArticleBean.IS_READ_COLUMN} = 1) AND " +

@@ -13,8 +13,12 @@ internal const val REFERENCE_KIND_PREFIX = "reference-kind:"
 /** A saved tool result can be replayed after an interrupted model turn. */
 internal interface SavedToolContent : AssistantContent {
     val toolSlot: String? get() = null
+    val capabilityId: String? get() = null
     fun savedToolReceipt(turnId: Long, compact: Boolean): JsonObject?
 }
+
+internal fun AssistantContent.capabilityIdOrNull(): String? =
+    historySnapshot()?.capabilityId ?: (this as? SavedToolContent)?.capabilityId
 
 /** One reply can contain outputs from several capabilities, or plain clarification text. */
 data class AssistantReplyContent(

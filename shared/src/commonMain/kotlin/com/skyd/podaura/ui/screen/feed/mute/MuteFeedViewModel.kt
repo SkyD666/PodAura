@@ -3,7 +3,7 @@ package com.skyd.podaura.ui.screen.feed.mute
 import com.skyd.mvi.AbstractMviViewModel
 import com.skyd.podaura.ext.catchMap
 import com.skyd.podaura.ext.startWith
-import com.skyd.podaura.model.repository.feed.IFeedRepository
+import com.skyd.podaura.model.repository.feed.FeedRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterIsInstance
@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.take
 
 class MuteFeedViewModel(
-    private val feedRepo: IFeedRepository,
+    private val feedRepo: FeedRepository,
 ) : AbstractMviViewModel<MuteFeedIntent, MuteFeedState, MuteFeedEvent>() {
 
     override val viewState: StateFlow<MuteFeedState>

@@ -13,11 +13,11 @@ import com.skyd.downloader.download.DownloadFailureCode
 import com.skyd.podaura.api.model.bean.article.ArticleQuery
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.download.AttachmentMediaKind
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadScope
-import com.skyd.podaura.api.model.bean.download.AssistantDownloadTarget
+import com.skyd.podaura.api.model.bean.download.DownloadArticleScope
+import com.skyd.podaura.api.model.bean.download.DownloadTarget
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.api.model.repository.IArticleRepository
-import com.skyd.podaura.api.model.repository.IAssistantDownloadRepository
+import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.di.initKoin
 import com.skyd.podaura.model.bean.article.ArticleBean
@@ -47,7 +47,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class AssistantDownloadRepositoryTest {
+class DownloadQueueRepositoryTest {
     @Test
     fun classifiesAttachmentsFromTheFileNameAndDeclaredMimeType() {
         fun kind(path: String, type: String?) = detectLocalMediaKind(
@@ -67,7 +67,7 @@ class AssistantDownloadRepositoryTest {
 
     @Test
     fun expandsLocalSubscriptionsAndDownloadsVerifiedFilesThroughApplicationQueue() = runBlocking {
-        val temp = createTempDirectory("assistant-download").toFile()
+        val temp = createTempDirectory("download-queue").toFile()
         val media = temp.resolve("media").apply { mkdirs() }
         val articles = AppDatabase.instance(
             Room.databaseBuilder<AppDatabase>(temp.resolve("articles.db").path)
@@ -82,7 +82,7 @@ class AssistantDownloadRepositoryTest {
                 .setDriver(BundledSQLiteDriver()),
         )
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val sample = "assistant download test file"
+        val sample = "download queue test file"
         val fileGets = AtomicInteger()
         val pageGets = AtomicInteger()
         server.createContext("/") { exchange ->
@@ -135,7 +135,7 @@ class AssistantDownloadRepositoryTest {
                     ): Preferences = transform(data.value).also { data.value = it }
                 },
             )
-            val repository = koin.get<IAssistantDownloadRepository>()
+            val repository = koin.get<IDownloadQueueRepository>()
             val downloader = koin.get<Downloader>()
             val feedUrl = "$baseUrl/feed"
             val otherFeedUrl = "$baseUrl/other-feed"
@@ -153,7 +153,7 @@ class AssistantDownloadRepositoryTest {
             articles.articleDao().innerUpsertArticle(
                 ArticleBean(articleId = "other", feedUrl = otherFeedUrl, date = 134),
             )
-            val attachment = AssistantDownloadTarget.Attachment(
+            val attachment = DownloadTarget.Attachment(
                 articleId = "episode-134",
                 url = "$baseUrl/episode.MP3?token=local",
             )
@@ -182,9 +182,9 @@ class AssistantDownloadRepositoryTest {
                 query = ArticleQuery(withinArticleIds = listOf(attachment.articleId)),
             ).single()
             assertEquals(attachment.articleId, queriedArticle.articleId)
-            assertEquals(134, repository.articlesInFeed(AssistantDownloadScope(feedUrl)).size)
+            assertEquals(134, repository.articlesInFeed(DownloadArticleScope(feedUrl)).size)
             val episodes = repository.articlesInFeed(
-                AssistantDownloadScope(feedUrl = feedUrl, publishedFromMillis = 1, publishedBeforeMillis = 133, limit = 3),
+                DownloadArticleScope(feedUrl = feedUrl, publishedFromMillis = 1, publishedBeforeMillis = 133, limit = 3),
             )
             assertEquals(listOf("episode-132", "episode-131", "episode-130"), episodes.map { it.articleId })
             assertTrue(episodes.all { it.attachments.isEmpty() })
@@ -193,9 +193,9 @@ class AssistantDownloadRepositoryTest {
             assertEquals(attachment.url, knownAttachment.url)
             assertEquals(AttachmentMediaKind.Audio, knownAttachment.mediaKind)
 
-            val direct = AssistantDownloadTarget.DirectLink("$baseUrl/asset?signature=file")
-            val deferredPage = AssistantDownloadTarget.DirectLink("$baseUrl/asset?signature=page")
-            val misleading = AssistantDownloadTarget.DirectLink("$baseUrl/misleading.mp3")
+            val direct = DownloadTarget.DirectLink("$baseUrl/asset?signature=file")
+            val deferredPage = DownloadTarget.DirectLink("$baseUrl/asset?signature=page")
+            val misleading = DownloadTarget.DirectLink("$baseUrl/misleading.mp3")
             assertTrue(repository.checkDirectLink(direct.url))
             assertTrue(repository.checkDirectLink(deferredPage.url))
             assertTrue(repository.checkDirectLink(misleading.url))

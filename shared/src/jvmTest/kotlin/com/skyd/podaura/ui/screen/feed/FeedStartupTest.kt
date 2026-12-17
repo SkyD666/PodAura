@@ -18,7 +18,9 @@ import com.skyd.podaura.model.bean.group.GroupWithFeedCount
 import com.skyd.podaura.model.db.AppDatabase
 import com.skyd.podaura.model.db.instance
 import com.skyd.podaura.model.repository.article.DownloadArticleProtectionResolver
+import com.skyd.podaura.model.repository.feed.FeedRefreshCoordinator
 import com.skyd.podaura.model.repository.feed.FeedRepository
+import com.skyd.podaura.model.repository.feed.ReorderFeedRepository
 import com.skyd.podaura.model.repository.feed.RssHelper
 import com.skyd.podaura.model.repository.feed.sheet.FeedSheetRepository
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +74,15 @@ class FeedStartupTest {
                 pagingConfig, protection,
             )
             val repository = FeedRepository(
-                database.groupDao(), database.feedDao(), database.articleDao(), rssHelper,
-                pagingConfig, sheetRepository, protection, unused(),
+                database = database,
+                dataStore = preferences,
+                rssHelper = rssHelper,
+                pagingConfig = pagingConfig,
+                feedSheetRepository = sheetRepository,
+                reorder = ReorderFeedRepository(database.feedDao(), pagingConfig),
+                downloadArticleProtectionResolver = protection,
+                articleRepo = unused(),
+                refreshes = FeedRefreshCoordinator(allFeedUrls = database.feedDao()::getAllFeedUrl),
             )
             val viewModel = FeedViewModel(repository, unused()).also { store.put("feed", it) }
 

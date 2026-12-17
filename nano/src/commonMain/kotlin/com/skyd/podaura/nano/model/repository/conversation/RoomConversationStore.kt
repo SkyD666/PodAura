@@ -4,6 +4,7 @@ import androidx.room3.useWriterConnection
 import androidx.room3.withWriteTransaction
 import com.skyd.podaura.nano.model.bean.TurnAttachments
 import com.skyd.podaura.nano.model.bean.allParts
+import com.skyd.podaura.nano.model.bean.capabilityIdOrNull
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
@@ -185,7 +186,7 @@ class RoomConversationStore(
             val turns = withContext(Dispatchers.Default) { page.map(codec::decode) }
             for (turn in turns) {
                 if (turn.content.allParts()
-                        .any { it.historySnapshot()?.capabilityId == capabilityId }
+                        .any { it.capabilityIdOrNull() == capabilityId }
                 ) {
                     matches.add(turn.forModelHistory())
                 }
