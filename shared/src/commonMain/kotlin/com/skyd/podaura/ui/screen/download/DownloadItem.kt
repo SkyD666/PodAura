@@ -56,6 +56,7 @@ import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.delete
 import podaura.shared.generated.resources.download
 import podaura.shared.generated.resources.download_completed
+import podaura.shared.generated.resources.download_destination_conflict
 import podaura.shared.generated.resources.download_direct_file_link_required
 import podaura.shared.generated.resources.download_download_payload_rate
 import podaura.shared.generated.resources.download_error_paused
@@ -95,10 +96,10 @@ fun DownloadItem(
                 pauseButtonContentDescription =
                     getString(podaura.downloader.generated.resources.Res.string.download_retry)
                 description = getString(
-                    if (data.failureCode == DownloadFailureCode.Webpage) {
-                        Res.string.download_direct_file_link_required
-                    } else {
-                        Res.string.download_error_paused
+                    when (data.failureCode) {
+                        DownloadFailureCode.Webpage -> Res.string.download_direct_file_link_required
+                        DownloadFailureCode.DestinationConflict -> Res.string.download_destination_conflict
+                        else -> Res.string.download_error_paused
                     },
                 )
             }

@@ -184,13 +184,54 @@ class DownloadTransferEngineTest {
                     },
                 )
             }
-            assertEquals(DownloadFailureCode.Storage, failure.code)
+            assertEquals(DownloadFailureCode.DestinationConflict, failure.code)
             assertTrue(target.exists())
             assertEquals("user file", target.readText())
         } finally {
             client.close()
             directory.toFile().deleteRecursively()
         }
+    }
+
+    @Test
+    fun inferredNameCanBeClaimedAgainWhenAFileAppearsDuringTransfer() = runTest {
+        val directory = Files.createTempDirectory("late-download-collision")
+        val client = HttpClient(MockEngine { respond("new bytes") })
+        try {
+            val task = entity(directory.toString()).copy(
+                requestedFileName = "",
+                fileNameResolved = false,
+                exclusiveTarget = true,
+            )
+            val files = BatchDownloadFiles(entity = task, savePublication = { _, _ -> })
+            val claimed = mutableListOf<String>()
+            DownloadTransferEngine(client).transfer(
+                entity = task,
+                files = files,
+                onResponse = {
+                    requireNotNull(files.claimDestination(fileName = "transcoded.mp3", resuming = false) {
+                        claimed.add(it)
+                    })
+                },
+                onProgress = {
+                    if (it.downloadedBytes > 0) directory.resolve("transcoded.mp3").writeText("user file")
+                },
+            )
+            assertEquals(listOf("transcoded.mp3", "episode.mp3"), claimed)
+            assertEquals("user file", directory.resolve("transcoded.mp3").readText())
+            assertEquals("new bytes", directory.resolve("episode.mp3").readText())
+        } finally {
+            client.close()
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun collisionSuffixFitsMultibyteFileNamesWithoutSplittingCharacters() {
+        val name = suffixedBatchFileName("${"音".repeat(83)}.mp3")
+        assertTrue(name.encodeToByteArray().size <= 255)
+        assertTrue(name.endsWith(".mp3"))
+        assertTrue(name.substringBeforeLast('-').all { it == '音' })
     }
 
     private fun entity(path: String, eTag: String = "") = DownloadEntity(

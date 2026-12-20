@@ -51,6 +51,7 @@
     <string name="download_screen_name">İndirme Görevi</string>
     <string name="download_pause">Duraklat</string>
     <string name="download_error_paused">Hata</string>
+    <string name="download_destination_conflict">Dosya adı kullanımda</string>
     <string name="download_click_to_seeding">Paylaşılıyor</string>
     <string name="download_initializing">Başlatılıyor…</string>
     <string name="download_completed">Tamamlandı</string>

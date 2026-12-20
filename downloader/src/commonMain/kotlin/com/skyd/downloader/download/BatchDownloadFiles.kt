@@ -19,7 +19,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.io.Buffer
-import kotlinx.io.IOException
 import kotlinx.io.readByteArray
 import org.kotlincrypto.hash.md.MD5
 import kotlin.uuid.Uuid
@@ -31,6 +30,8 @@ internal class BatchDownloadFiles(
 ) : DownloadTaskFiles(entity) {
     private val staged =
         PlatformFile(PlatformFile(entity.path), ".podaura-download-${entity.id}.part")
+    // The destination can be taken after the response arrives but before publication.
+    private var reclaim: (suspend (String) -> Boolean)? = null
 
     override suspend fun partial(fileName: String): PlatformFile = staged
 
@@ -48,15 +49,29 @@ internal class BatchDownloadFiles(
         resuming: Boolean,
         claim: suspend (String) -> Boolean,
     ): String? {
+        val canRename = entity.requestedFileName.isEmpty() && !resuming
+        reclaim = if (canRename) claim else null
+
         suspend fun claimFreeName(name: String): Boolean =
-            !FileUtil.finalFileExists(entity.path, name) && claim(name)
+            (!canRename || name.encodeToByteArray().size <= MAX_FILE_NAME_BYTES) &&
+                    !FileUtil.finalFileExists(entity.path, name) && claim(name)
 
         if (claimFreeName(fileName)) return fileName
-        if (entity.requestedFileName.isEmpty() && !resuming) {
-            repeat(RESPONSE_NAME_ATTEMPTS) {
-                val alternative = suffixedBatchFileName(fileName)
-                if (claimFreeName(alternative)) return alternative
-            }
+        if (!canRename) return null
+
+        // A CDN may redirect every episode to the same basename. Reuse the reserved
+        // name from the source URL only when it preserves the response's file type.
+        val original = entity.fileName
+        val sameExtension = original.substringAfterLast('.', "").equals(
+            fileName.substringAfterLast('.', ""),
+            ignoreCase = true,
+        )
+        if (!entity.fileNameResolved && original != fileName && sameExtension && claimFreeName(original)) {
+            return original
+        }
+        repeat(RESPONSE_NAME_ATTEMPTS) {
+            val alternative = suffixedBatchFileName(fileName)
+            if (claimFreeName(alternative)) return alternative
         }
         return null
     }
@@ -103,12 +118,23 @@ internal class BatchDownloadFiles(
         entity.status == Status.Success.name || matchesPublishedFile()
 
     private suspend fun publishVerifiedPart(fileName: String) {
-        try {
+        if (tryPublish(fileName)) return
+        val alternative = reclaim?.let { claim ->
+            claimDestination(fileName = fileName, resuming = false, claim = claim)
+        }
+        if (alternative != null && tryPublish(alternative)) return
+        throw DownloadFailure(
+            code = DownloadFailureCode.DestinationConflict,
+            message = "The download destination already exists",
+            retryable = false,
+        )
+    }
+
+    private suspend fun tryPublish(fileName: String): Boolean {
+        return try {
             withContext(Dispatchers.IO + NonCancellable) {
                 val target = FileUtil.finalFile(entity.path, fileName)
-                if (!publishPartWithoutReplacement(part = staged, target = target)) {
-                    throw IOException("The download destination already exists")
-                }
+                publishPartWithoutReplacement(part = staged, target = target)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -160,6 +186,7 @@ internal class BatchDownloadFiles(
 
     private companion object {
         const val RESPONSE_NAME_ATTEMPTS = 8
+        const val MAX_FILE_NAME_BYTES = 255
         val log = Logger.withTag("BatchDownloadFiles")
     }
 }
@@ -205,9 +232,18 @@ internal val DownloadEntity.resumeInterruptedAtStartup: Boolean
 internal fun suffixedBatchFileName(fileName: String): String {
     val suffix = "-${Uuid.random().toHexString().take(8)}"
     val extension = fileName.substringAfterLast('.', "")
-    val maxLength = FileUtil.MAX_FILE_NAME_LENGTH
-    val ending =
-        if (extension.isEmpty()) "" else ".${extension.take(maxLength - suffix.length - 2)}"
-    val stem = fileName.substringBeforeLast('.').take(maxLength - suffix.length - ending.length)
+    // Budget in UTF-8 bytes so the generated name also fits byte-limited filesystems.
+    val budget = FileUtil.MAX_FILE_NAME_LENGTH - suffix.length
+    val ending = if (extension.isEmpty()) "" else ".${extension.takeUtf8Bytes(budget - 2)}"
+    val stem = fileName.substringBeforeLast('.').takeUtf8Bytes(budget - ending.encodeToByteArray().size)
     return FileUtil.sanitizeFileName("$stem$suffix$ending")
+}
+
+private fun String.takeUtf8Bytes(limit: Int): String {
+    val bytes = encodeToByteArray()
+    if (bytes.size <= limit) return this
+    var end = limit
+    // A continuation byte means the cut falls inside a multi-byte character.
+    while (end > 0 && bytes[end].toInt() and 0xC0 == 0x80) end--
+    return bytes.decodeToString(endIndex = end)
 }

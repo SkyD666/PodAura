@@ -51,6 +51,7 @@
     <string name="download_screen_name">ダウンロードタスク</string>
     <string name="download_pause">一時停止</string>
     <string name="download_error_paused">エラー</string>
+    <string name="download_destination_conflict">同じファイル名が使われています</string>
     <string name="download_click_to_seeding">シード</string>
     <string name="download_initializing">初期化中…</string>
     <string name="download_completed">完了しました</string>

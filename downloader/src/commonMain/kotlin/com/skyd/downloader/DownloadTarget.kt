@@ -22,6 +22,15 @@ internal data class DownloadTarget(
         requestedFileName = requestedFileName,
     )
 
+    suspend fun forNewDownload(dao: DownloadDao, destinationOwner: DownloadEntity?): DownloadTarget {
+        if (requestedFileName.isNotEmpty()) {
+            check(destinationOwner == null) { "Another download already owns the target file" }
+            return this
+        }
+        if (destinationOwner == null && !FileUtil.finalFileExists(path, fileName)) return this
+        return copy(fileName = dao.availableBatchFileName(target = this, reservedNames = emptySet()))
+    }
+
     fun queuedEntity(
         now: Long,
         attemptId: String,
@@ -34,6 +43,7 @@ internal data class DownloadTarget(
         fileName = fileName,
         requestedFileName = requestedFileName,
         fileNameResolved = requestedFileName.isNotEmpty(),
+        exclusiveTarget = requestedFileName.isEmpty(),
         timeQueued = now,
         status = Status.Queued.name,
         attemptId = attemptId,

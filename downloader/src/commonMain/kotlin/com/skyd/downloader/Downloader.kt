@@ -80,13 +80,13 @@ class Downloader internal constructor(
         constraints: DownloadConstraints,
         attemptId: String,
     ): DownloadEntity {
-        val existing = target.findSource(downloadDao) ?: run {
-            val destinationOwner = downloadDao.findByDestination(target.path, target.fileName)
-            check(destinationOwner == null || destinationOwner.url == target.url) {
-                "Another download already owns the target file"
-            }
-            destinationOwner
+        val source = target.findSource(downloadDao)
+        val owner = if (source == null) {
+            downloadDao.findByDestination(target.path, target.fileName)
+        } else {
+            null
         }
+        val existing = source ?: owner?.takeIf { it.url == target.url }
         if (existing != null) {
             val queuedAutomatic = existing.automatic && existing.status == Status.Queued.name
             if (!queuedAutomatic && existing.status.isActiveDownloadStatus()) return existing
@@ -100,6 +100,9 @@ class Downloader internal constructor(
         val now = now()
         return existing?.copy(
             status = Status.Queued.name,
+            // A matching destination can belong to an earlier, unnamed request for this URL.
+            requestedFileName = target.requestedFileName.ifEmpty { existing.requestedFileName },
+            fileNameResolved = existing.fileNameResolved || target.requestedFileName.isNotEmpty(),
             timeQueued = now,
             updatedTime = now,
             attemptId = attemptId,
@@ -114,10 +117,11 @@ class Downloader internal constructor(
             requiresBatteryNotLow = constraints.requiresBatteryNotLow,
             // A fresh manual request takes over the task. Keep its protected staging file.
             automatic = false,
+            exclusiveTarget = existing.exclusiveTargetOnRestart,
             requireFileResponse = existing.batchId == null && existing.requireFileResponse,
             completionHandled = false,
         )?.also { downloadDao.update(it) }
-            ?: target.queuedEntity(
+            ?: target.forNewDownload(dao = downloadDao, destinationOwner = owner).queuedEntity(
                 now = now,
                 attemptId = attemptId,
                 metadata = metadata,
@@ -225,6 +229,7 @@ class Downloader internal constructor(
         if (entity.status.isActiveDownloadStatus()) return@withLock
         val restarted = entity.copy(
             status = Status.Queued.name,
+            exclusiveTarget = entity.exclusiveTargetOnRestart,
             attemptId = Uuid.random().toString(),
             autoRetryCount = 0,
             nextAttemptAt = 0,
@@ -237,6 +242,11 @@ class Downloader internal constructor(
         downloadDao.update(restarted)
         downloadManager.scheduleIfReady(restarted)
     }
+
+    // Older tasks only wrote a .part file after claiming their response name.
+    // Keep that path for interrupted transfers, but allow unresolved tasks to retry safely.
+    private val DownloadEntity.exclusiveTargetOnRestart: Boolean
+        get() = exclusiveTarget || (!fileNameResolved && requestedFileName.isEmpty())
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 }
