@@ -410,7 +410,7 @@ private fun ProfileList(
                 leadingContent = {
                     RadioButton(selected = selected, onClick = null, enabled = enabled)
                 },
-                headlineContent = { Text(label) },
+                content = { Text(label) },
                 supportingContent = if (subtitle.isEmpty()) null else {
                     { Text(subtitle) }
                 },

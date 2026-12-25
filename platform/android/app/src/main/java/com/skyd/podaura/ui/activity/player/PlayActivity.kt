@@ -173,10 +173,10 @@ class PlayActivity : BaseComposeActivity() {
         }
     }
 
-    override fun onPictureInPictureModeChanged(inPipMode: Boolean, newConfig: Configuration) {
-        super.onPictureInPictureModeChanged(inPipMode, newConfig)
-        pipDismissal.onModeChanged(inPipMode)
-        if (serviceBound) service.playbackSession.setPictureInPictureActive(inPipMode)
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipDismissal.onModeChanged(isInPictureInPictureMode)
+        if (serviceBound) service.playbackSession.setPictureInPictureActive(isInPictureInPictureMode)
     }
 
     override fun onStart() {

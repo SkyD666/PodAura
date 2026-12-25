@@ -313,7 +313,7 @@ private fun SpeedPresets(value: Float, onSelect: (Float) -> Unit, modifier: Modi
                                 selected = value == preset
                                 role = Role.RadioButton
                             },
-                            shapes = if (row.size == 1) ToggleButtonDefaults.shapes()
+                            shapes = if (row.size == 1) ToggleButtonDefaults.shapesFor(ToggleButtonDefaults.size)
                             else ButtonGroupDefaults.connectedButtonShapes(row, index),
                             contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
                         ) {

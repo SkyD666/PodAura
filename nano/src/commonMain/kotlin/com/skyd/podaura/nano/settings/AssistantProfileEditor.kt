@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
@@ -386,7 +387,7 @@ internal fun SettingsChoice(
         ExposedDropdownMenu(
             expanded = expanded && enabled,
             onDismissRequest = { expanded = false }) {
-            options.forEach { (id, text) ->
+            options.forEach { [id, text] ->
                 DropdownMenuItem(
                     text = { Text(text) },
                     leadingIcon = if (optionIcon != null) {

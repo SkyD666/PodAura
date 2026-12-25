@@ -25,6 +25,7 @@
 
 # Ktor
 -keep class io.ktor.serialization.kotlinx.json.KotlinxSerializationJsonExtensionProvider
+-keep class io.ktor.client.engine.** implements io.ktor.client.HttpClientEngineContainer
 
 # Coil
 -keep class coil3.util.DecoderServiceLoaderTarget { *; }

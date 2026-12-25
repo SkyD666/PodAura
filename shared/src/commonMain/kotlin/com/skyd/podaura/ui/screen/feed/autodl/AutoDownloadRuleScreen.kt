@@ -21,9 +21,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +53,7 @@ import com.skyd.settings.BaseSettingsItem
 import com.skyd.settings.SettingsLazyColumn
 import com.skyd.settings.SwitchSettingsItem
 import kotlinx.serialization.SerialName
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -277,26 +278,33 @@ private fun MaxDownloadCountDialog(
     defaultValue: () -> Int,
     onConfirm: (Int) -> Unit,
 ) {
-    var value by rememberSaveable { mutableIntStateOf(initValue) }
+    val sliderState = rememberSliderState(
+        value = initValue.toFloat(),
+        steps = 4,
+        trackRange = 0f..5f,
+    )
 
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = value.toFloat(),
-        onValueChange = { value = it.toInt() },
-        valueRange = 0f..5f,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
+            val count = sliderState.value.roundToInt()
             Box(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .animateContentSize(),
-                    text = if (value == 0) stringResource(Res.string.unlimited)
-                    else value.toString(),
+                    text = if (count == 0) {
+                        stringResource(Res.string.unlimited)
+                    } else {
+                        count.toString()
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
                 ComponeIconButton(
                     modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { value = defaultValue() },
+                    onClick = { sliderState.value = defaultValue().toFloat() },
                     imageVector = Icons.Outlined.Restore,
                     contentDescription = stringResource(Res.string.reset),
                 )
@@ -304,7 +312,7 @@ private fun MaxDownloadCountDialog(
         },
         title = { Text(text = stringResource(Res.string.auto_download_rule_screen_require_max_download_count)) },
         confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) {
+            TextButton(onClick = { onConfirm(sliderState.value.roundToInt()) }) {
                 Text(text = stringResource(Res.string.ok))
             }
         }

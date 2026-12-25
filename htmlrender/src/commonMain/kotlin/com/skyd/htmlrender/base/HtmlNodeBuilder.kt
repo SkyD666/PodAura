@@ -104,7 +104,7 @@ suspend fun toHtmlNode(
         val children = ArrayList<HtmlNode>().apply {
             handler?.handleChildrenNode.let { handle ->
                 if (handle != null) {
-                    handle(node, cssDeclarations)
+                    val _ = handle(node, cssDeclarations)
                 } else {
                     for (childNode in node.childNodes()) {
                         val childHandler = tagHandles[childNode.nodeName()]
@@ -194,7 +194,7 @@ private fun buildFinalCSS(
     if (inlineCSS == null && noInlineCSS == null) {
         return null
     } else if (inlineCSS != null && noInlineCSS == null) {
-        return inlineCSS.filter { handlers[it.property]?.accepts(it.value) != false }
+        return inlineCSS.filter { (val property, val value) -> handlers[property]?.accepts(value) != false }
     }
 
     val finalCssMap = mutableMapOf<String, CSSDeclarationWithPriority>()
@@ -210,12 +210,12 @@ private fun buildFinalCSS(
     inlineCSS?.forEach { declaration ->
         CSSDeclarationWithPriority(declaration, StyleOrigin.INLINE).compareAndPutMap()
     }
-    noInlineCSS?.mapIndexed { index, ruleSet ->
-        ruleSet.declarations.forEach { declaration ->
+    noInlineCSS?.forEachIndexed { index, (val origin, val selector, val declarations) ->
+        declarations.forEach { declaration ->
             CSSDeclarationWithPriority(
                 declaration,
-                ruleSet.origin,
-                ruleSet.selector,
+                origin,
+                selector,
                 index
             ).compareAndPutMap()
         }

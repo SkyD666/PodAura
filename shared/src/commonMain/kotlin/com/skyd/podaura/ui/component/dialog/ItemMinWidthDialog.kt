@@ -2,6 +2,7 @@ package com.skyd.podaura.ui.component.dialog
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WidthNormal
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import com.skyd.compone.component.dialog.SliderWithLabelDialog
 import com.skyd.fundation.ext.format
@@ -14,14 +15,17 @@ fun ItemMinWidthDialog(
     onDismissRequest: () -> Unit,
     initValue: Float,
     defaultValue: () -> Float,
-    valueRange: ClosedFloatingPointRange<Float> = 200f..1000f,
+    trackRange: ClosedFloatingPointRange<Float> = 200f .. 1000f,
     onConfirm: (Float) -> Unit,
 ) {
+    val sliderState = rememberSliderState(
+        value = initValue,
+        trackRange = trackRange,
+    )
     SliderWithLabelDialog(
         onDismissRequest = onDismissRequest,
-        initValue = initValue,
+        state = sliderState,
         defaultValue = defaultValue,
-        valueRange = valueRange,
         icon = Icons.Outlined.WidthNormal,
         title = stringResource(Res.string.min_width_dp),
         label = { it.format(2) + " dp" },

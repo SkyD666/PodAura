@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -179,7 +180,7 @@ fun MediaStyleScreen(
                 onDismissRequest = { openMediaItemListTypeMinWidthDialog = false },
                 initValue = MediaItemListTypeMinWidthPreference.current,
                 defaultValue = { MediaItemListTypeMinWidthPreference.default },
-                valueRange = MediaItemListTypeMinWidthPreference.range,
+                trackRange = MediaItemListTypeMinWidthPreference.range,
                 onConfirm = {
                     MediaItemListTypeMinWidthPreference.put(scope, it)
                     openMediaItemListTypeMinWidthDialog = false
@@ -191,7 +192,7 @@ fun MediaStyleScreen(
                 onDismissRequest = { openMediaItemGridMinWidthDialog = false },
                 initValue = MediaItemGridTypeMinWidthPreference.current,
                 defaultValue = { MediaItemGridTypeMinWidthPreference.default },
-                valueRange = MediaItemGridTypeMinWidthPreference.range,
+                trackRange = MediaItemGridTypeMinWidthPreference.range,
                 onConfirm = {
                     MediaItemGridTypeMinWidthPreference.put(scope, it)
                     openMediaItemGridMinWidthDialog = false
@@ -203,7 +204,7 @@ fun MediaStyleScreen(
                 onDismissRequest = { openMediaItemGridCoverRatioDialog = false },
                 initValue = MediaItemGridTypeCoverRatioPreference.current,
                 defaultValue = { MediaItemGridTypeCoverRatioPreference.default },
-                valueRange = MediaItemGridTypeCoverRatioPreference.range,
+                trackRange = MediaItemGridTypeCoverRatioPreference.range,
                 onConfirm = {
                     MediaItemGridTypeCoverRatioPreference.put(scope, it)
                     openMediaItemGridCoverRatioDialog = false
@@ -287,14 +288,17 @@ fun GridCoverRatioDialog(
     onDismissRequest: () -> Unit,
     initValue: Float,
     defaultValue: () -> Float,
-    valueRange: ClosedFloatingPointRange<Float>,
+    trackRange: ClosedFloatingPointRange<Float>,
     onConfirm: (Float) -> Unit,
 ) {
+    val sliderState = rememberSliderState(
+        value = initValue,
+        trackRange = trackRange,
+    )
     SliderWithLabelDialog(
         onDismissRequest = onDismissRequest,
-        initValue = initValue,
+        state = sliderState,
         defaultValue = defaultValue,
-        valueRange = valueRange,
         icon = Icons.Outlined.AspectRatio,
         title = stringResource(Res.string.media_style_screen_media_item_grid_type_cover_ratio),
         label = { if (it == 0f) stringResource(Res.string.unlimited) else it.format(2) },

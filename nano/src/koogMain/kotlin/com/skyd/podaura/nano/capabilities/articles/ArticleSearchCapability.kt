@@ -23,7 +23,7 @@ import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogCapabilityFactory
 import com.skyd.podaura.nano.runtime.nanoJson
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -160,7 +160,7 @@ internal class ArticleSearchCapability private constructor(
                 tool = SearchArticlesTool(
                     source = source,
                     scope = scope,
-                    timeZone = TimeZone.currentSystemDefault(),
+                    timeZone = TimeZoneContext.System.currentTimeZone(),
                     historyIds = knownIds,
                 ),
                 historyEvidence = articleHistoryEvidence(latest = references, history = history),

@@ -313,14 +313,14 @@ fun TranslationSettingsScreen(
         )
     }
 
-    deleteProfile?.let { profile ->
-        var clearProfileCache by remember(profile.id) { mutableStateOf(true) }
+    deleteProfile?.let { (val id, val name) ->
+        var clearProfileCache by remember(id) { mutableStateOf(true) }
         AlertDialog(
             onDismissRequest = { deleteProfile = null },
             title = { Text(stringResource(Res.string.delete)) },
             text = {
                 Column {
-                    Text(stringResource(Res.string.translation_delete_question, profile.name))
+                    Text(stringResource(Res.string.translation_delete_question, name))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -337,7 +337,7 @@ fun TranslationSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.delete(profile.id, clearCachedTranslations = clearProfileCache)
+                    viewModel.delete(id, clearCachedTranslations = clearProfileCache)
                     deleteProfile = null
                 }) { Text(stringResource(Res.string.delete)) }
             },
@@ -756,7 +756,7 @@ fun TargetLanguagePicker(
                 .fillMaxWidth()
                 .clickable { expanded = true },
             leadingContent = { Icon(Icons.Outlined.Language, contentDescription = null) },
-            headlineContent = { Text(stringResource(Res.string.translation_target_language)) },
+            content = { Text(stringResource(Res.string.translation_target_language)) },
             supportingContent = { Text(value) },
             trailingContent = {
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
@@ -794,7 +794,7 @@ private fun ToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) },
-        headlineContent = { Text(label) },
+        content = { Text(label) },
         trailingContent = {
             Switch(
                 checked = checked,

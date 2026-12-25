@@ -70,7 +70,6 @@ kotlin {
             kotlin.srcDir("jvm/src/main/kotlin")
             resources.srcDir("jvm/src/main/resources")
             dependencies {
-                implementation(compose.desktop.currentOs)
                 implementation(libs.filekit.core)
             }
         }
@@ -89,6 +88,7 @@ kotlin {
                 implementation(libs.androidx.room3.runtime)
                 implementation(libs.androidx.sqlite.bundled)
                 implementation(libs.androidx.datastore.preferences)
+                implementation(libs.jetbrains.compose.foundation)
                 implementation(libs.jetbrains.lifecycle.viewmodel)
                 implementation(libs.jetbrains.compose.ui.test.junit4)
                 implementation(projects.sharedApi)
@@ -99,11 +99,6 @@ kotlin {
             }
         }
     }
-}
-
-// mediamp publishes UI test libraries at runtime; keep them out of desktop distributions.
-configurations.matching { it.name == "jvmRuntimeClasspath" }.configureEach {
-    exclude(group = "org.jetbrains.compose.ui", module = "ui-test-junit4")
 }
 
 tasks.matching { it.name == "prepareAppResources" }.configureEach {

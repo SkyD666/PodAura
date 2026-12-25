@@ -86,7 +86,7 @@ import com.skyd.podaura.ui.screen.about.update.UpdateDialog
 import com.skyd.podaura.util.appVersion
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Month
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.todayIn
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.getString
@@ -302,7 +302,7 @@ private fun IconArea(size: Dp = 120.dp) {
             colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
             contentDescription = null
         )
-        val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
+        val today = remember { Clock.System.todayIn(TimeZoneContext.System.currentTimeZone()) }
         val month = remember(today) { today.month }
         val day = remember(today) { today.day }
         if (month == Month.DECEMBER && (day in 22..28)) {     // Xmas
@@ -438,7 +438,7 @@ private fun SponsorDialog(visible: Boolean, onClose: () -> Unit) {
                         uriHandler.safeOpenUri(Const.AFADIAN_LINK)
                         onClose()
                     },
-                    headlineContent = { Text(text = stringResource(Res.string.sponsor_afadian)) },
+                    content = { Text(text = stringResource(Res.string.sponsor_afadian)) },
                     leadingContent = {
                         Icon(imageVector = Icons.Outlined.Lightbulb, contentDescription = null)
                     },
@@ -450,7 +450,7 @@ private fun SponsorDialog(visible: Boolean, onClose: () -> Unit) {
                         uriHandler.safeOpenUri(Const.BUY_ME_A_COFFEE_LINK)
                         onClose()
                     },
-                    headlineContent = { Text(text = stringResource(Res.string.sponsor_buy_me_a_coffee)) },
+                    content = { Text(text = stringResource(Res.string.sponsor_buy_me_a_coffee)) },
                     leadingContent = {
                         Icon(imageVector = Icons.Outlined.Coffee, contentDescription = null)
                     },

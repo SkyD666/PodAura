@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -51,28 +51,36 @@ private fun ProgressBar(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    var sliderValue by rememberSaveable {
-        mutableFloatStateOf(progress.position.toFloat())
+    val trackRange = 0f..progress.duration.toFloat().coerceAtLeast(1f)
+    val sliderState = rememberSaveable(
+        trackRange.start,
+        trackRange.endInclusive,
+        saver = SliderState.Saver(steps = 0, trackRange = trackRange),
+    ) {
+        SliderState(
+            value = progress.position.toFloat(),
+            trackRange = trackRange,
+        )
     }
+
     var valueIsChanging by rememberSaveable { mutableStateOf(false) }
-    if (!valueIsChanging && !isSeeking && sliderValue != progress.position.toFloat()) {
-        sliderValue = progress.position.toFloat()
+    if (!valueIsChanging && !isSeeking && sliderState.value != progress.position.toFloat()) {
+        sliderState.value = progress.position.toFloat()
     }
     Column(modifier = modifier) {
         Slider(
+            state = sliderState,
             modifier = Modifier.fillMaxWidth(1f),
-            value = sliderValue,
             onValueChange = {
                 valueIsChanging = true
-                sliderValue = it
+                sliderState.value = it
             },
             onValueChangeFinished = {
-                onSeekTo(sliderValue.toLong())
+                onSeekTo(sliderState.value.toLong())
                 valueIsChanging = false
             },
             colors = SliderDefaults.colors(),
             enabled = enabled,
-            valueRange = 0f..progress.duration.toFloat().coerceAtLeast(1f),
         )
         Spacer(modifier = Modifier.height(3.dp))
         Row(modifier = Modifier.padding(horizontal = 3.dp)) {

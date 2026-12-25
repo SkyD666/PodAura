@@ -1,7 +1,8 @@
-@file:Suppress("INVISIBLE_REFERENCE")
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 
 package com.skyd.podaura.ui.player.mpv
 
+import co.touchlab.kermit.Logger
 import coil3.Bitmap
 import com.skyd.fundation.util.Platform
 import com.skyd.fundation.util.platform
@@ -11,17 +12,24 @@ import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
 import org.openani.mediamp.mpv.MPVHandle
 import org.openani.mediamp.mpv.RenderUpdateListener
+import org.openani.mediamp.mpv.internal.MpvBackendChange
+import org.openani.mediamp.mpv.internal.MpvBackendSelection
 import org.openani.mediamp.mpv.internal.MpvRenderContextHost
 import org.openani.mediamp.mpv.internal.MpvRenderContextLifecycle
 import org.openani.mediamp.mpv.internal.MpvSurfaceBackend
 import org.openani.mediamp.mpv.internal.MpvSurfaceConsumer
+import org.openani.mediamp.mpv.internal.OpenGLSurfaceRingBackend
 import org.openani.mediamp.mpv.internal.currentSurfaceBackend
+import org.openani.mediamp.mpv.internal.runOnAwtEventThreadAndWait
+import org.openani.mediamp.mpv.utils.SkiaGpuAccess
 import org.openani.mediamp.mpv.utils.SkiaLayerRedrawer
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import org.openani.mediamp.mpv.EventListener as MediampEventListener
 
 actual class MPV {
+    private val logger = Logger.withTag("MPV")
+
     // MPVHandle's constructor only creates mpv. Unlike MpvMediampPlayer's constructor it
     // deliberately does not call mpv_initialize(), allowing common configuration to be applied
     // first.
@@ -31,8 +39,17 @@ actual class MPV {
         prepareMpvRuntime()
         MPVHandle(Any())
     }
-    private var ringBackend: MpvSurfaceBackend? = null
-    private var surfaceRing: MpvSurfaceConsumer? = null
+
+    private class Rendering(
+        val backend: MpvSurfaceBackend,
+        val surface: MpvSurfaceConsumer,
+        val lifecycle: MpvRenderContextLifecycle,
+    )
+
+    @Volatile
+    private var rendering: Rendering? = null
+    private val backendSelection = MpvBackendSelection()
+    private var gpuAccess: SkiaGpuAccess? = null
     private val pendingCommandsLock = Any()
     private val pendingCommands = mutableListOf<Array<out String>>()
     private var flushingCommands = false
@@ -44,17 +61,36 @@ actual class MPV {
     private val closed = AtomicBoolean(false)
     private val playbackSessionActive = AtomicBoolean(false)
 
-    internal var renderContextLifecycle: MpvRenderContextLifecycle? = null
-        private set
+    private val surfaceRing: MpvSurfaceConsumer? get() = rendering?.surface
+
+    internal val isClosed: Boolean get() = closed.get()
+    internal val currentBackendToken: Any? get() = rendering?.backend
+    internal val rendererName: String? get() = surfaceRing?.rendererName
+    internal val renderContextLifecycle: MpvRenderContextLifecycle? get() = rendering?.lifecycle
+
+    private fun <T> withGpuAccess(action: () -> T): T {
+        val access = gpuAccess
+        return if (access == null) action() else access.withLock(action)
+    }
+
+    private fun bindGpuAccess(renderer: Any) {
+        if (gpuAccess?.renderer === renderer) return
+        val next = SkiaGpuAccess(renderer)
+        // Drop the previous context's resources under its own lock before switching.
+        gpuAccess?.withLock { surfaceRing?.invalidateForRenderEnvironmentChange() }
+        gpuAccess = next
+    }
 
     private fun attachBackend(backend: MpvSurfaceBackend) = synchronized(pendingCommandsLock) {
         if (closed.get()) return@synchronized
-        ringBackend?.let {
-            check(it === backend) { "Skiko changed the mpv surface backend; recreate the player" }
+        rendering?.let {
+            check(it.backend === backend) {
+                "Attaching ${backend.rendererName} over ${it.backend.rendererName}; detach the current backend first"
+            }
             return@synchronized
         }
-        surfaceRing = backend.createSurfaceConsumer(mpvHandle.ptr)
-        renderContextLifecycle = backend.createRenderContextLifecycle(
+        val surface = backend.createSurfaceConsumer(mpvHandle.ptr)
+        val lifecycle = backend.createRenderContextLifecycle(
             object : MpvRenderContextHost {
                 override val handle: MPVHandle get() = mpvHandle
                 override fun hasActivePlaybackSession(): Boolean = playbackSessionActive.get()
@@ -64,13 +100,25 @@ actual class MPV {
                 }
 
                 override fun invalidateSurfaceRingForEnvironmentChange() {
-                    surfaceRing?.invalidateForRenderEnvironmentChange()
+                    withGpuAccess { surface.invalidateForRenderEnvironmentChange() }
                 }
             },
         )
-        ringBackend = backend
-        renderContextLifecycle?.initialize()
-        if (renderContextLifecycle?.ensureReadyForLoad() == true) flushPendingCommands()
+        lifecycle.initialize()
+        rendering = Rendering(backend, surface, lifecycle)
+        if (lifecycle.ensureReadyForLoad()) {
+            restoreVideoOutput()
+            flushPendingCommands()
+        }
+    }
+
+    private fun detachBackend() {
+        val current = synchronized(pendingCommandsLock) {
+            rendering.also { rendering = null }
+        } ?: return
+        withGpuAccess { current.surface.release() }
+        current.lifecycle.detach()
+        current.backend.destroyRenderContext(mpvHandle.ptr)
     }
 
     // mediamp only supports a single EventListener, so one fan-out listener is registered and it
@@ -161,9 +209,20 @@ actual class MPV {
             pendingCommands.clear()
         }
         playbackSessionActive.set(false)
-        // The surface ring keeps the raw handle pointer, so release it before finalizing the
-        // handle. Its composable may dispose one snapshot later and will see closed == true.
-        surfaceRing?.release()
+        val current = rendering
+        // The surface ring keeps the raw handle pointer, so release it under the renderer's
+        // GPU lock on the EDT before finalizing the handle. Its composable may dispose one
+        // snapshot later and will see closed == true.
+        runCatching {
+            runOnAwtEventThreadAndWait {
+                withGpuAccess { current?.surface?.release() }
+                if (current?.backend === OpenGLSurfaceRingBackend) {
+                    current.backend.destroyRenderContext(mpvHandle.ptr)
+                }
+            }
+        }.onFailure {
+            withGpuAccess { current?.surface?.release() }
+        }
         mpvHandle.destroy()
         // destroy() terminates mpv; close() releases the native wrapper itself.
         mpvHandle.close()
@@ -285,26 +344,70 @@ actual class MPV {
 
     actual fun grabThumbnail(dimension: Int): Bitmap? = null
 
+    internal fun rendersFor(layerRedrawer: SkiaLayerRedrawer): Boolean {
+        val current = rendering?.backend ?: return false
+        val preferred = currentSurfaceBackend(layerRedrawer) ?: return false
+        if (current !== backendSelection.resolve(preferred)) return false
+        val redrawer = layerRedrawer.redrawerOrNull ?: return false
+        return gpuAccess?.renderer === redrawer
+    }
+
     // Do not expose mediamp's internal SkiaRenderDeviceInterop as this method's return type.
-    // With INVISIBLE_REFERENCE suppression Kotlin 2.4 otherwise emits a bogus checkcast Void at
+    // With INVISIBLE_REFERENCE suppression Kotlin 2.4+ otherwise emits a bogus checkcast Void at
     // the call site, which turns every valid SkiaMetalInterop into ClassCastException.
     internal fun createSkiaInterop(layerRedrawer: SkiaLayerRedrawer): Any? {
         if (closed.get()) return null
-        val backend = currentSurfaceBackend(layerRedrawer) ?: return null
+        val preferred = currentSurfaceBackend(layerRedrawer) ?: return null
+        val backend = backendSelection.resolve(preferred)
+        val current = rendering?.backend
+        when (MpvBackendSelection.change(current, backend, playbackSessionActive.get())) {
+            MpvBackendChange.KEEP -> {}
+            MpvBackendChange.REPLACE -> {
+                logger.i {
+                    "Switching mpv render path from ${current?.rendererName} to ${backend.rendererName}"
+                }
+                detachBackend()
+            }
+
+            MpvBackendChange.REFUSE_DURING_PLAYBACK -> {
+                logger.e {
+                    "Skiko switched its renderer during playback; ${current?.rendererName} render path " +
+                        "cannot follow to ${backend.rendererName} without reopening media, video stays black"
+                }
+                return null
+            }
+        }
+        if (MpvBackendSelection.fallbackWhenUnavailable(backend) != null &&
+            !backend.createRenderContext(mpvHandle.ptr)
+        ) {
+            backendSelection.markUnavailable(backend)?.let { fallback ->
+                logger.w {
+                    "${backend.rendererName} render context unavailable; using ${fallback.rendererName} instead"
+                }
+                return createSkiaInterop(layerRedrawer)
+            }
+        }
+        bindGpuAccess(layerRedrawer.redrawer)
+        val interop = backend.createSkiaInterop(layerRedrawer)
+        if (rendering == null) {
+            runCatching { interop.renderDevicePtr }.getOrNull()
+                ?.let { backend.hintConsumerDevice(mpvHandle.ptr, it) }
+        }
         attachBackend(backend)
-        return backend.createSkiaInterop(layerRedrawer)
+        return interop
     }
 
-    internal fun requestSurface(width: Int, height: Int, devicePtr: Long): Boolean =
-        if (closed.get()) false
-        else surfaceRing?.requestSurface(width, height, devicePtr) ?: false
+    internal fun requestSurface(width: Int, height: Int, devicePtr: Long): Boolean = withGpuAccess {
+        !closed.get() && (surfaceRing?.requestSurface(width, height, devicePtr) ?: false)
+    }
 
-    internal fun refreshDeviceIfChanged(devicePtr: Long) {
+    internal fun refreshDeviceIfChanged(devicePtr: Long): Unit = withGpuAccess {
         if (!closed.get()) surfaceRing?.refreshDeviceIfChanged(devicePtr)
     }
 
-    internal fun currentFrameImage(directContext: DirectContext): Image? =
+    internal fun currentFrameImage(directContext: DirectContext?): Image? = withGpuAccess {
         if (closed.get()) null else surfaceRing?.currentFrameImage(directContext)
+    }
 
     internal fun setRenderUpdateListener(listener: (() -> Unit)?): Boolean {
         if (closed.get()) return false
@@ -318,8 +421,13 @@ actual class MPV {
 
     private fun restoreVideoOutput() = synchronized(pendingCommandsLock) {
         if (!closed.get() && activeSurfaces > 0 && backgroundVideoOutput) {
-            mpvHandle.setPropertyString("vo", "libmpv")
-            backgroundVideoOutput = false
+            // Deselecting vid around the vo change refreshes the demuxer so hardware decoding
+            // restarts at a keyframe instead of falling back to software mid-GOP.
+            val videoTrack = mpvHandle.getPropertyString("options/vid")?.takeIf { it != "no" }
+            if (videoTrack != null) mpvHandle.setPropertyString("vid", "no")
+            val restored = mpvHandle.setPropertyString("vo", "libmpv")
+            if (videoTrack != null) mpvHandle.setPropertyString("vid", videoTrack)
+            if (restored) backgroundVideoOutput = false
         }
     }
 
@@ -329,14 +437,20 @@ actual class MPV {
     }
 
     internal fun releaseSurface() {
-        synchronized(pendingCommandsLock) {
+        val shouldRelease = synchronized(pendingCommandsLock) {
+            if (activeSurfaces <= 0) return
             activeSurfaces--
             if (activeSurfaces > 0) return
             if (!closed.get()) {
                 mpvHandle.setPropertyString("vo", "null")
                 backgroundVideoOutput = true
-                surfaceRing?.release()
+                true
+            } else {
+                false
             }
+        }
+        if (shouldRelease) {
+            withGpuAccess { surfaceRing?.release() }
         }
         flushPendingCommands()
     }

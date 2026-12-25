@@ -83,7 +83,7 @@ class AndroidDownloadStarter private constructor(
         if (notificationSettingsIntent == null ||
             runCatching { context.startActivity(notificationSettingsIntent) }.isFailure
         ) {
-            runCatching { context.startActivity(appDetailsIntent) }
+            val _ = runCatching { context.startActivity(appDetailsIntent) }
         }
     }
 

@@ -17,9 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -161,25 +161,26 @@ internal fun TonalElevationDialog(
     defaultValue: () -> Float,
     onConfirm: (Float) -> Unit,
 ) {
-    var value by rememberSaveable { mutableFloatStateOf(initValue) }
-
+    val sliderState = rememberSliderState(
+        value = initValue,
+        trackRange = -6f .. 12f,
+    )
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = value,
-        onValueChange = { value = it },
-        valueRange = -6f..12f,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .animateContentSize(),
-                    text = TonalElevationPreferenceUtil.toDisplay(value),
+                    text = TonalElevationPreferenceUtil.toDisplay(sliderState.value),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 ComponeIconButton(
                     modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { value = defaultValue() },
+                    onClick = { sliderState.value = defaultValue() },
                     imageVector = Icons.Outlined.Restore,
                     contentDescription = stringResource(Res.string.reset),
                 )
@@ -188,7 +189,7 @@ internal fun TonalElevationDialog(
         icon = { Icon(imageVector = Icons.Outlined.Tonality, contentDescription = null) },
         title = { Text(text = stringResource(Res.string.tonal_elevation)) },
         confirmButton = {
-            TextButton(onClick = { onConfirm(value) }) {
+            TextButton(onClick = { onConfirm(sliderState.value) }) {
                 Text(text = stringResource(Res.string.ok))
             }
         }

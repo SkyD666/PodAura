@@ -40,9 +40,8 @@ class InMemoryTranslationCache(
         entries[entry.cacheKey] = StoredEntry(entry, byteSize, ++accessCounter)
         totalBytes += byteSize
         while (entries.size > maximumEntries || totalBytes > maximumBytes) {
-            val oldest = entries.minByOrNull { it.value.accessOrder } ?: break
-            entries.remove(oldest.key)
-            totalBytes -= oldest.value.byteSize
+            val oldestKey = entries.minByOrNull { it.value.accessOrder }?.key ?: break
+            entries.remove(oldestKey)?.let { totalBytes -= it.byteSize }
         }
     }
 

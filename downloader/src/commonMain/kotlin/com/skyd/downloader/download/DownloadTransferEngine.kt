@@ -108,7 +108,7 @@ internal class DownloadTransferEngine(
                         val total =
                             parseUnsatisfiedTotal(response.headers[HttpHeaders.ContentRange])
                         return@execute if (rangeOffset > 0 && total == rangeOffset) {
-                            onResponse(
+                            val _ = onResponse(
                                 TransferResponseMetadata(
                                     suggestedFileName = null,
                                     eTag = response.headers[HttpHeaders.ETag] ?: entity.eTag,

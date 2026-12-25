@@ -22,7 +22,7 @@ import com.skyd.podaura.ui.screen.feed.FeedIntent
 import com.skyd.podaura.ui.screen.feed.FeedViewModel
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
@@ -79,7 +79,7 @@ fun CalendarScreen(viewModel: FeedViewModel = koinViewModel()) {
 @Composable
 internal fun remember2WeeksList(): List<LocalDate> {
     return remember {
-        val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+        val today = Clock.System.todayIn(TimeZoneContext.System.currentTimeZone())
         val fourteenDaysAgo = today.minus(14, DateTimeUnit.DAY)
         (0..14).map { offset ->
             fourteenDaysAgo.plus(offset, DateTimeUnit.DAY)

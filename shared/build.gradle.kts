@@ -152,7 +152,6 @@ kotlin {
         }
 
         jvmMain.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)
             implementation(libs.jetbrains.compose.desktop.common)
             implementation(libs.androidx.sqlite.bundled)
@@ -191,7 +190,6 @@ kotlin {
         }
 
         jvmTest.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.jetbrains.compose.ui.test.junit4)
         }
     }
@@ -250,14 +248,6 @@ composeCompiler {
     reportsDestination = layout.buildDirectory.dir("compose_compiler/reports")
     metricsDestination = layout.buildDirectory.dir("compose_compiler/metrics")
 }
-
-// mediamp 0.5.0 accidentally publishes Compose's JUnit UI test stack as a runtime
-// dependency. Besides bloating distributions, Truth leaves optional ASM references
-// unresolved during desktop ProGuard.
-configurations.matching { it.name == "jvmRuntimeClasspath" }.configureEach {
-    exclude(group = "org.jetbrains.compose.ui", module = "ui-test-junit4")
-}
-
 
 dependencies {
     listOf("kspAndroid", "kspJvm", "kspIosArm64", "kspIosSimulatorArm64", "kspMacosArm64").forEach {

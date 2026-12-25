@@ -77,9 +77,9 @@ internal class ConversationDatabaseFiles(
             val copies = created.keys.associate { it.name to it.source().asOkioSource().digest() }
             check(copies == expected)
         } catch (failure: Exception) {
-            for ((file, key) in created) {
+            for ([file, key] in created) {
                 if (key != null && key == file.backupFileKey()) {
-                    runCatching { file.delete(mustExist = false) }
+                    val _ = runCatching { file.delete(mustExist = false) }
                 }
             }
             throw failure

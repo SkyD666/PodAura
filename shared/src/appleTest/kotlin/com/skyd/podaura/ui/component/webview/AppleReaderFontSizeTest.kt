@@ -13,6 +13,7 @@ import androidx.compose.ui.use
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.skyd.podaura.ui.component.initializeAppleUiTestApp
 import platform.Foundation.NSDate
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
@@ -23,6 +24,7 @@ import kotlin.test.assertTrue
 class AppleReaderFontSizeTest {
     @Test
     fun openArticleResizesPlainAndFixedGlyphs() {
+        initializeAppleUiTestApp()
         val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry(this)
         }

@@ -36,7 +36,7 @@ class MediaSessionManager(
 
     init {
         scope.launch {
-            playerModel.newStateByEvent.collect { (newState, event) ->
+            playerModel.newStateByEvent.collect { [newState, event] ->
                 event.updateMediaSession(newState)
             }
         }

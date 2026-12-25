@@ -11,7 +11,7 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.snapshotsFor
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -26,7 +26,7 @@ internal class AssistantPrompts(
     private val receipt: JsonObject? = null,
     private val compactReceipt: JsonObject? = null,
 ) {
-    private val zone = TimeZone.currentSystemDefault()
+    private val zone = TimeZoneContext.System.currentTimeZone()
     private val date = Clock.System.now().toLocalDateTime(zone).date
 
     /** Reduce only the requested snapshots before considering a rebuild of the whole exchange. */
@@ -47,7 +47,7 @@ internal class AssistantPrompts(
         }
         val requested = results.map(catalog::requestedSnapshots)
         val tools = catalog.descriptors
-        for ((textLimit, titleLimit) in detailLimits) {
+        for ([textLimit, titleLimit] in detailLimits) {
             val next = prompt(base) {
                 user {
                     results.forEachIndexed { index, result ->
@@ -128,7 +128,7 @@ internal class AssistantPrompts(
             if (receipt == null) listOf(null) else listOfNotNull(receipt, compactReceipt)
         for (selectedReceipt in receipts) {
             val receiptText = selectedReceipt?.let { nanoJson.encodeToString(it) }
-            for ((textLimit, lookupTitleLimit) in detailLimits) {
+            for ([textLimit, lookupTitleLimit] in detailLimits) {
                 val evidence = evidence(
                     capabilities = capabilities,
                     textLimit = textLimit,

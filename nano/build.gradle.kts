@@ -1,3 +1,5 @@
+@file:Suppress("UnstableApiUsage")
+
 plugins {
     alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.kotlin.multiplatform)
@@ -96,12 +98,14 @@ kotlin {
             implementation(libs.ktor.client.mock)
         }
         jvmTest.dependencies {
-            implementation(compose.desktop.currentOs)
             implementation(libs.jetbrains.compose.ui.test.junit4)
             implementation(libs.jetbrains.navigation3.ui)
         }
     }
     compilerOptions {
+        freeCompilerArgs.addAll(
+            "-Xexpect-actual-classes"
+        )
         optIn.addAll(
             "org.jetbrains.compose.resources.ExperimentalResourceApi",
             "org.jetbrains.compose.resources.InternalResourceApi",

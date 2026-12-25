@@ -73,24 +73,28 @@ class InMemoryConversationStore : ConversationStore {
             .takeWhile { it.id > afterTurnId }
             .filter { it.cardViews.isNotEmpty() }
             .take(limit)
-            .associate { it.id to it.cardViews }
+            .associate { (val id, val cardViews) -> id to cardViews }
     }
 
     override suspend fun attachment(conversationId: Uuid, id: String) =
         mutex.withLock { attachments[conversationId]?.payloads?.get(id) }
 
     private fun saveAttachments(id: Uuid, turns: List<AssistantSessionTurn>) {
-        val updates = turns.associate { it.id to TurnAttachments(it.content) }
+        val updates = turns.associate { (val id, val content) ->
+            id to TurnAttachments(content)
+        }
         val saved = attachments[id] ?: Attachments()
         val payloads = mutableMapOf<String, String>()
         for (content in updates.values) {
-            for ((key, encode) in content.entries) {
-                if (encode != null && key !in saved.payloads) payloads.getOrPut(key, encode)
+            for ([key, encode] in content.entries) {
+                if (encode != null && key !in saved.payloads) {
+                    val _ = payloads.getOrPut(key, encode)
+                }
             }
         }
         saved.payloads.putAll(payloads)
         val removed = mutableSetOf<String>()
-        for ((turn, content) in updates) {
+        for ([turn, content] in updates) {
             val previous = saved.references[turn].orEmpty()
             val ids = content.entries.keys.toSet()
             val current = if (content.complete) ids else previous + ids
@@ -113,8 +117,8 @@ class InMemoryConversationStore : ConversationStore {
         beforeTurnId: Long,
         limit: Int
     ) = mutex.withLock {
-        records[id]?.turns.orEmpty().filter {
-            it.id < beforeTurnId && it.content.allParts().any { part ->
+        records[id]?.turns.orEmpty().filter { (val id, val content) ->
+            id < beforeTurnId && content.allParts().any { part ->
                 part.historySnapshot()?.capabilityId == capabilityId
             }
         }.takeLast(limit).map(AssistantSessionTurn::forModelHistory)

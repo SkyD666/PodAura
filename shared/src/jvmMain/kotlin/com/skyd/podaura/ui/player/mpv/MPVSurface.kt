@@ -3,6 +3,7 @@
 package com.skyd.podaura.ui.player.mpv
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.SamplingMode
 import org.openani.mediamp.mpv.internal.MpvSurfaceDrawResolver
+import org.openani.mediamp.mpv.internal.supportsSurfaceBackend
 import org.openani.mediamp.mpv.utils.SkiaLayerRedrawer
 import org.openani.mediamp.mpv.utils.SkiaRenderDeviceInterop
 import org.openani.mediamp.mpv.utils.findSkiaLayer
@@ -41,11 +43,15 @@ internal fun MPVSurface(
     player: MPV,
     modifier: Modifier,
 ) {
+    if (!supportsSurfaceBackend()) {
+        Box(modifier)
+        return
+    }
     val logger = remember { Logger.withTag("MPVSurface") }
     val window = LocalAwtWindow.current
     val layerRedrawer = remember(window) {
         if (window == null) {
-            logger.e { "LocalWindow.current is null; cannot locate SkiaLayer" }
+            logger.e { "LocalAwtWindow.current is null; cannot locate SkiaLayer" }
             return@remember null
         }
         val layer = window.findSkiaLayer()
@@ -56,33 +62,50 @@ internal fun MPVSurface(
         SkiaLayerRedrawer(layer)
     }
     var interop by remember(player, layerRedrawer) { mutableStateOf<SkiaRenderDeviceInterop?>(null) }
+    var interopSettled by remember(player, layerRedrawer) { mutableStateOf(layerRedrawer == null) }
     LaunchedEffect(player, layerRedrawer) {
         val liveLayer = layerRedrawer ?: return@LaunchedEffect
-        while (liveLayer.redrawerOrNull == null) delay(50.milliseconds)
-        interop = try {
-            val value = player.createSkiaInterop(liveLayer)
-            value as? SkiaRenderDeviceInterop
-                ?: error("Unsupported Skia interop: ${value?.javaClass}")
-        } catch (throwable: Throwable) {
-            logger.e(throwable) { "Skia device interop initialization failed" }
-            null
+        liveLayer.rendererChanges.collectLatest {
+            while (liveLayer.redrawerOrNull == null) delay(50.milliseconds)
+            val previousBackend = player.currentBackendToken
+            val selected: SkiaRenderDeviceInterop? = try {
+                val value = player.createSkiaInterop(liveLayer)
+                if (value != null && value !is SkiaRenderDeviceInterop) {
+                    error("Unsupported Skia interop: ${value.javaClass}")
+                }
+                value as? SkiaRenderDeviceInterop
+            } catch (throwable: Throwable) {
+                logger.e(throwable) { "Skia device interop initialization failed" }
+                null
+            }
+            if (selected == null || interop == null || player.currentBackendToken !== previousBackend) {
+                interop = selected
+            }
+            interopSettled = true
         }
     }
-    val drawResolver: MpvSurfaceDrawResolver? = remember(player, interop) {
-        interop?.let { player.renderContextLifecycle?.createDrawResolver(it) }
+    val activeInterop = interop
+    val drawResolver: MpvSurfaceDrawResolver? = remember(player, activeInterop) {
+        activeInterop?.let { player.renderContextLifecycle?.createDrawResolver(it) }
     }
     val frameTick = remember(player) { mutableLongStateOf(0L) }
     val canvasSize = remember(player) { mutableStateOf(IntSize.Zero) }
     var renderContextReady by remember(player) { mutableStateOf(false) }
     val loggedStates = remember(player) { mutableSetOf<String>() }
-    fun logOnce(state: String) {
-        if (loggedStates.add(state)) logger.d { state }
+    fun logOnce(state: String, isError: Boolean = false) {
+        if (loggedStates.add(state)) {
+            if (isError) {
+                logger.e { state }
+            } else {
+                logger.d { state }
+            }
+        }
     }
 
-    DisposableEffect(player, interop) {
-        if (interop != null) player.acquireSurface()
-        renderContextReady = interop != null && player.renderContextLifecycle?.createEagerly() == true
-        if (interop != null && !renderContextReady &&
+    DisposableEffect(player, activeInterop) {
+        if (activeInterop != null) player.acquireSurface()
+        renderContextReady = activeInterop != null && player.renderContextLifecycle?.createEagerly() == true
+        if (activeInterop != null && !renderContextReady &&
             player.renderContextLifecycle?.deferredReadiness != true
         ) {
             logger.e { "Failed to create eager mpv render context" }
@@ -92,13 +115,13 @@ internal fun MPVSurface(
         }
         onDispose {
             player.setRenderUpdateListener(null)
-            if (interop != null) player.releaseSurface()
+            if (activeInterop != null) player.releaseSurface()
             renderContextReady = false
         }
     }
 
-    LaunchedEffect(player, interop) {
-        val deviceInterop = interop ?: return@LaunchedEffect
+    LaunchedEffect(player, activeInterop) {
+        val deviceInterop = activeInterop ?: return@LaunchedEffect
         val deferredReadiness = player.renderContextLifecycle?.deferredReadiness == true
         var configured = false
         snapshotFlow { canvasSize.value }
@@ -109,6 +132,7 @@ internal fun MPVSurface(
                 }
                 if (configured) delay(150.milliseconds)
                 while (true) {
+                    if (player.isClosed) return@collectLatest
                     val devicePtr = runCatching { deviceInterop.renderDevicePtr }.getOrNull()
                     if (devicePtr != null &&
                         player.requestSurface(size.width, size.height, devicePtr)
@@ -124,9 +148,18 @@ internal fun MPVSurface(
 
     Canvas(modifier.onSizeChanged { canvasSize.value = it }) {
         frameTick.longValue
+        if (player.isClosed) return@Canvas
         val resolver = drawResolver
         if (resolver == null) {
-            logOnce("No surface draw resolver; video stays black")
+            if (interopSettled) {
+                logOnce("Skia interop unavailable; video stays black", isError = true)
+            } else {
+                logOnce("Skia interop not initialized yet")
+            }
+            return@Canvas
+        }
+        if (layerRedrawer != null && !player.rendersFor(layerRedrawer)) {
+            logOnce("Skiko switched its renderer; waiting for mpv render path to follow")
             return@Canvas
         }
         val drawPass = resolver.resolveDrawPass(renderContextReady)
@@ -141,24 +174,25 @@ internal fun MPVSurface(
             logOnce("Render context is not ready")
             return@Canvas
         }
+        // Null before Skia's first GPU frame, and always on Skiko's software redrawers:
+        // GPU ring consumers wait for it, while CPU readback consumers draw without it.
         val directContext = drawPass.directContext
-        if (directContext == null) {
-            logOnce("Skia DirectContext is not initialized")
-            return@Canvas
-        }
         val width = size.width.toInt()
         val height = size.height.toInt()
         if (width <= 0 || height <= 0) return@Canvas
-        val renderDevicePtr: Long? = drawPass.renderDevicePtr.invoke()
-        if (renderDevicePtr != null) {
-            player.refreshDeviceIfChanged(renderDevicePtr)
+        drawPass.renderDevicePtr.invoke()?.let {
+            player.refreshDeviceIfChanged(it)
         }
 
         val frame = player.currentFrameImage(directContext)
         if (frame == null) {
-            logOnce("Surface ring has no rendered frame")
+            if (directContext == null) {
+                logOnce("Skia DirectContext is not initialized yet")
+            } else {
+                logOnce("Surface ring has no rendered frame")
+            }
         } else {
-            logOnce("Rendering video through ${resolver.rendererName}")
+            logOnce("Rendering video through ${player.rendererName ?: resolver.rendererName}")
             val scale = minOf(
                 size.width / frame.width.toFloat(),
                 size.height / frame.height.toFloat(),

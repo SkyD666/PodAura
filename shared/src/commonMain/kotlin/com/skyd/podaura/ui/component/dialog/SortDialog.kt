@@ -92,7 +92,7 @@ fun SortDialog(
                             onClick = { onSortBy(it) },
                             role = Role.RadioButton
                         ),
-                        headlineContent = { Text(suspendString { onSortByDisplayName(it) }) },
+                        content = { Text(suspendString { onSortByDisplayName(it) }) },
                         leadingContent = {
                             onSortByIcon(it)?.let { icon ->
                                 Icon(imageVector = icon, contentDescription = null)

@@ -25,7 +25,7 @@ import com.skyd.podaura.ui.screen.calendar.daylist.DayList
 import com.skyd.podaura.ui.screen.calendar.CalendarTopBar
 import com.skyd.podaura.ui.screen.calendar.CalendarState
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.atStartOfDayIn
 
 
@@ -64,7 +64,7 @@ internal fun PortraitCalendarScreen(
                 minTabWidth = 60.dp,
             ) {
                 days.forEachIndexed { index, date ->
-                    val day = date.atStartOfDayIn(TimeZone.currentSystemDefault())
+                    val day = date.atStartOfDayIn(TimeZoneContext.System.currentTimeZone())
                         .toEpochMilliseconds()
                     Tab(
                         selected = pagerState.currentPage == index,
@@ -81,7 +81,7 @@ internal fun PortraitCalendarScreen(
             HorizontalPager(state = pagerState, key = { days[it].toEpochDays() }) { index ->
                 DayList(
                     lazyListState = state.dayListStates.getValue(days[index]),
-                    day = days[index].atStartOfDayIn(TimeZone.currentSystemDefault())
+                    day = days[index].atStartOfDayIn(TimeZoneContext.System.currentTimeZone())
                         .toEpochMilliseconds(),
                     contentPadding = innerPaddings.withoutTop(),
                     nestedScrollConnection = scrollBehavior.nestedScrollConnection,

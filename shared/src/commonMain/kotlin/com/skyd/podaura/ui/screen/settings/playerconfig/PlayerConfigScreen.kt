@@ -28,10 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -387,7 +386,7 @@ internal fun ReplaySecondsDialog(visible: () -> Boolean, onDismissRequest: () ->
         val scope = rememberCoroutineScope()
         SecondsDialog(
             value = PlayerReplaySecondsPreference.current,
-            valueRange = PlayerReplaySecondsPreference.range,
+            trackRange = PlayerReplaySecondsPreference.range,
             title = stringResource(Res.string.player_config_screen_replay_second_button_value),
             imageVector = Icons.Outlined.Replay,
             onDismissRequest = onDismissRequest,
@@ -407,7 +406,7 @@ internal fun ForwardSecondsDialog(
         val scope = rememberCoroutineScope()
         SecondsDialog(
             value = PlayerForwardSecondsPreference.current,
-            valueRange = PlayerForwardSecondsPreference.range,
+            trackRange = PlayerForwardSecondsPreference.range,
             title = stringResource(Res.string.player_config_screen_forward_second_button_value),
             imageVector = Icons.Outlined.Refresh,
             onDismissRequest = onDismissRequest,
@@ -420,32 +419,34 @@ internal fun ForwardSecondsDialog(
 @Composable
 internal fun SecondsDialog(
     value: Int,
-    valueRange: ClosedFloatingPointRange<Float>,
+    trackRange: ClosedFloatingPointRange<Float>,
     title: String,
     imageVector: ImageVector,
     onDismissRequest: () -> Unit,
     onReset: () -> Int,
     onConform: (Int) -> Unit,
 ) {
-    var currentValue by rememberSaveable { mutableIntStateOf(value) }
+    val sliderState = rememberSliderState(
+        value = value.toFloat(),
+        trackRange = trackRange
+    )
 
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = currentValue.toFloat(),
-        onValueChange = { currentValue = it.toInt() },
-        valueRange = valueRange,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .animateContentSize(),
-                    text = "${currentValue.toSignedString()}s",
+                    text = "${sliderState.value.toInt().toSignedString()}s",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 ComponeIconButton(
                     modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { currentValue = onReset() },
+                    onClick = { sliderState.value = onReset().toFloat() },
                     imageVector = Icons.Outlined.Restore,
                     contentDescription = stringResource(Res.string.reset),
                 )
@@ -455,7 +456,7 @@ internal fun SecondsDialog(
         title = { Text(text = title) },
         confirmButton = {
             TextButton(onClick = {
-                onConform(currentValue)
+                onConform(sliderState.value.toInt())
                 onDismissRequest()
             }) {
                 Text(text = stringResource(Res.string.ok))
@@ -477,25 +478,27 @@ internal fun MaxCacheSizeDialog(
     defaultValue: () -> Long,
     onConfirm: (Long) -> Unit,
 ) {
-    var value by rememberSaveable { mutableLongStateOf(initValue) }
+    val sliderState = rememberSliderState(
+        value = initValue / 1048576f,
+        trackRange = 1f .. maxCacheSizeMB.toFloat()
+    )
 
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = value / 1048576f,
-        onValueChange = { value = it.toLong() * 1048576 },
-        valueRange = 1f..maxCacheSizeMB.toFloat(),
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .animateContentSize(),
-                    text = value.fileSize(),
+                    text = (sliderState.value.toLong() * 1048576).fileSize(),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 ComponeIconButton(
                     modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { value = defaultValue() },
+                    onClick = { sliderState.value = defaultValue().toFloat() / 1048576f },
                     imageVector = Icons.Outlined.Restore,
                     contentDescription = stringResource(Res.string.reset),
                 )
@@ -505,7 +508,7 @@ internal fun MaxCacheSizeDialog(
         title = { Text(text = title) },
         confirmButton = {
             TextButton(onClick = {
-                onConfirm(value)
+                onConfirm(sliderState.value.toLong() * 1048576)
                 onDismissRequest()
             }) {
                 Text(text = stringResource(Res.string.ok))

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,7 +101,7 @@ internal fun ReadTextSettingsDialog(
                     label = stringResource(Res.string.read_screen_text_size),
                     displayValue = "${textSize.format(1)} sp",
                     value = textSize,
-                    valueRange = ReadTextSizePreference.range,
+                    trackRange = ReadTextSizePreference.range,
                     showTicks = false,
                     onValueChange = ::previewTextSize,
                     onValueChangeFinished = {
@@ -115,7 +116,7 @@ internal fun ReadTextSettingsDialog(
                     label = stringResource(Res.string.read_screen_line_spacing),
                     displayValue = "${lineHeight.format(1)}×",
                     value = lineHeight,
-                    valueRange = ReadLineHeightPreference.range,
+                    trackRange = ReadLineHeightPreference.range,
                     onValueChange = { draftLineHeight = it },
                     onValueChangeFinished = {
                         save(
@@ -139,7 +140,7 @@ private fun ReadTextSlider(
     label: String,
     displayValue: String,
     value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
+    trackRange: ClosedFloatingPointRange<Float>,
     showTicks: Boolean = true,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (() -> Unit)? = null,
@@ -156,14 +157,21 @@ private fun ReadTextSlider(
         )
         Text(text = displayValue, style = MaterialTheme.typography.titleMedium)
     }
+    val steps = ((trackRange.endInclusive - trackRange.start) * 10).roundToInt() - 1
+    val sliderState = remember(steps, trackRange) {
+        SliderState(
+            value = value,
+            steps = steps,
+            trackRange = trackRange,
+        )
+    }
+    sliderState.value = value
     Slider(
+        state = sliderState,
         modifier = Modifier.semantics {
             contentDescription = label
             stateDescription = displayValue
         },
-        value = value,
-        valueRange = valueRange,
-        steps = ((valueRange.endInclusive - valueRange.start) * 10).roundToInt() - 1,
         onValueChange = { onValueChange((it * 10).roundToInt() / 10f) },
         onValueChangeFinished = onValueChangeFinished,
         track = { state ->

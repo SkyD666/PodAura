@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -194,8 +193,8 @@ internal object PlaylistUi : AssistantCapabilityUi {
                 }
             }
             for (index in start until minOf(end, card.media.size)) {
-                val row = card.media[index]
-                Text("${card.pageOffset + index + 1}. ${row.title} · ${playlistMediaFileName(row.url)}")
+                (val url, val title) = card.media[index]
+                Text("${card.pageOffset + index + 1}. $title · ${playlistMediaFileName(url)}")
             }
             if (lastPage > 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +291,6 @@ private fun PlaylistRangeNotice(total: Int, range: IntRange) {
 }
 
 /** Read a fresh snapshot when opening a temporary queue from a receipt, including an old chat. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistQueuePreview(
     expected: QueueIdentity,
@@ -326,10 +324,10 @@ fun PlaylistQueuePreview(
             val count = contents.media.size
             LazyColumn {
                 items(count = count) { i ->
-                    val item = contents.media[i]
+                    (val url, val title) = contents.media[i]
                     ListItem(
-                        headlineContent = { Text("${i + 1}. ${item.title}") },
-                        supportingContent = { Text(playlistMediaFileName(item.url)) },
+                        content = { Text("${i + 1}. $title") },
+                        supportingContent = { Text(playlistMediaFileName(url)) },
                     )
                 }
             }

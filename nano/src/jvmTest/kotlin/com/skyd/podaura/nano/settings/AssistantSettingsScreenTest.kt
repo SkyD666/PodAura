@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.settings
 
 import kotlinx.coroutines.runBlocking
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -14,9 +13,6 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalPlatformWindowInsets
-import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.platform.PlatformWindowInsetsProviderNode
 import androidx.compose.ui.platform.PlatformWindowInsets
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.test.assertIsFocused
@@ -313,9 +309,7 @@ class AssistantSettingsScreenTest {
                 }
                 setContent {
                     CompositionLocalProvider(LocalPlatformWindowInsets provides insets) {
-                        Box(modifier = InsetsElement(insets)) {
-                            fixture.Screen(Layout(name = "keyboard", width = 390, height = 844))
-                        }
+                        fixture.Screen(Layout(name = "keyboard", width = 390, height = 844))
                     }
                 }
                 waitUntil { fixture.model.viewState.value.loaded }
@@ -415,16 +409,6 @@ class AssistantSettingsScreenTest {
             parentFile.mkdirs()
             writeBytes(Image.makeFromBitmap(bitmap.asSkiaBitmap()).encodeToData()!!.bytes)
         }
-    }
-
-    private data class InsetsElement(val insets: PlatformWindowInsets) : ModifierNodeElement<InsetsNode>() {
-        override fun create() = InsetsNode(insets)
-        override fun update(node: InsetsNode) = Unit
-        override fun InspectorInfo.inspectableProperties() { name = "syntheticKeyboardInsets" }
-    }
-
-    private class InsetsNode(private val insets: PlatformWindowInsets) : PlatformWindowInsetsProviderNode() {
-        override fun calculatePlatformInsets(ancestorWindowInsets: PlatformWindowInsets) = insets
     }
 
     @Serializable

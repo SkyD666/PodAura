@@ -27,7 +27,7 @@ class ExternalMedia(
             val count = references.load()
             check(count > 0) { "External media access released twice" }
             if (references.compareAndSet(count, count - 1)) {
-                if (count == 1) runCatching(releaseAccess)
+                if (count == 1) { val _ = runCatching(releaseAccess) }
                 return
             }
         }

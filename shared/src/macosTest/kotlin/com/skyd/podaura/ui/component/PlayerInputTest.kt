@@ -2,6 +2,7 @@ package com.skyd.podaura.ui.component
 
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -102,10 +103,16 @@ class PlayerInputTest {
                             modifier = Modifier.focusRequester(dialogFocus),
                         )
                     } else {
-                        Slider(
+                        val sliderState = rememberSliderState(
                             value = slider,
-                            onValueChange = { slider = it },
-                            valueRange = 0.25f..3f,
+                            trackRange = 0.25f..3f,
+                        )
+                        Slider(
+                            state = sliderState,
+                            onValueChange = {
+                                sliderState.value = it
+                                slider = it
+                            },
                             modifier = Modifier.focusRequester(dialogFocus),
                         )
                     }

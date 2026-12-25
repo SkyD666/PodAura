@@ -163,18 +163,23 @@ internal fun VolumeButton(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(volumeStatus, style = MaterialTheme.typography.labelLarge)
-                        val slider = remember { SliderState(valueRange = controller.range) }
-                        slider.value = controller.value.coerceIn(controller.range)
-                        slider.onValueChange = controller::adjustTo
+                        val sliderState = remember(controller.range) {
+                            SliderState(
+                                value = controller.value.coerceIn(controller.range),
+                                trackRange = controller.range,
+                            )
+                        }
+                        sliderState.value = controller.value.coerceIn(controller.range)
                         VerticalSlider(
-                            state = slider,
-                            reverseDirection = true,
+                            state = sliderState,
+                            onValueChange = controller::adjustTo,
+                            topToBottom = false,
                             enabled = controlsEnabled,
                             interactionSource = sliderInteraction,
                             thumb = {
                                 SliderDefaults.Thumb(
                                     interactionSource = sliderInteraction,
-                                    sliderState = it,
+                                    isVertical = true,
                                     enabled = controlsEnabled,
                                     thumbSize = DpSize(28.dp, 4.dp),
                                 )

@@ -26,11 +26,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -286,23 +285,22 @@ private fun AutoDeleteFrequencyDialog(
     onDismissRequest: () -> Unit,
     onConfirm: (Duration) -> Unit,
 ) {
-    var frequencyDay by rememberSaveable {
-        mutableLongStateOf(
-            dataStore
-                .getOrDefault(AutoDeleteArticleFrequencyPreference)
-                .milliseconds
-                .inWholeDays
-        )
-    }
+    val sliderState = rememberSliderState(
+        value = dataStore
+            .getOrDefault(AutoDeleteArticleFrequencyPreference)
+            .milliseconds
+            .inWholeDays
+            .toFloat(),
+        trackRange = 1f .. 365f,
+    )
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = frequencyDay.toFloat(),
-        onValueChange = { frequencyDay = it.toLong() },
-        valueRange = 1f..365f,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Text(
                 text = suspendString {
-                    AutoDeleteArticleFrequencyPreference.toDisplayNameDays(frequencyDay)
+                    AutoDeleteArticleFrequencyPreference.toDisplayNameDays(sliderState.value.toLong())
                 },
                 style = MaterialTheme.typography.labelLarge,
             )
@@ -310,9 +308,9 @@ private fun AutoDeleteFrequencyDialog(
         icon = { Icon(imageVector = Icons.Outlined.Timer, contentDescription = null) },
         title = { Text(text = stringResource(Res.string.auto_delete_article_screen_delete_frequency)) },
         confirmButton = {
-            val enabled by remember { derivedStateOf { frequencyDay >= 1 } }
+            val enabled by remember { derivedStateOf { sliderState.value >= 1 } }
             TextButton(
-                onClick = { onConfirm(frequencyDay.days) },
+                onClick = { onConfirm(sliderState.value.toLong().days) },
                 enabled = enabled,
             ) {
                 Text(text = stringResource(Res.string.ok))
@@ -331,22 +329,24 @@ private fun AutoDeleteBeforeDialog(
     onDismissRequest: () -> Unit,
     onConfirm: (Duration) -> Unit,
 ) {
-    var beforeDay by rememberSaveable {
-        mutableLongStateOf(
-            dataStore
-                .getOrDefault(AutoDeleteArticleBeforePreference)
-                .milliseconds
-                .inWholeDays
-        )
-    }
+    val sliderState = rememberSliderState(
+        value = dataStore
+            .getOrDefault(AutoDeleteArticleBeforePreference)
+            .milliseconds
+            .inWholeDays.toFloat(),
+        trackRange = 1f .. 365f,
+    )
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = beforeDay.toFloat(),
-        onValueChange = { beforeDay = it.toLong() },
-        valueRange = 1f..365f,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Text(
-                text = suspendString { AutoDeleteArticleBeforePreference.toDisplayNameDays(beforeDay) },
+                text = suspendString {
+                    AutoDeleteArticleBeforePreference.toDisplayNameDays(
+                        sliderState.value.toLong()
+                    )
+                },
                 style = MaterialTheme.typography.labelLarge,
             )
         },
@@ -358,9 +358,9 @@ private fun AutoDeleteBeforeDialog(
         },
         title = { Text(text = stringResource(Res.string.auto_delete_article_screen_delete_before)) },
         confirmButton = {
-            val enabled by remember { derivedStateOf { beforeDay >= 1 } }
+            val enabled by remember { derivedStateOf { sliderState.value >= 1 } }
             TextButton(
-                onClick = { onConfirm(beforeDay.days) },
+                onClick = { onConfirm(sliderState.value.toLong().days) },
                 enabled = enabled,
             ) {
                 Text(text = stringResource(Res.string.ok))
@@ -379,19 +379,19 @@ private fun AutoDeleteMaxCountDialog(
     onDismissRequest: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
-    var maxCount by rememberSaveable {
-        mutableIntStateOf(dataStore.getOrDefault(AutoDeleteArticleMaxCountPreference))
-    }
+    val sliderState = rememberSliderState(
+        value = dataStore.getOrDefault(AutoDeleteArticleMaxCountPreference).toFloat(),
+        trackRange = 10f .. 3000f,
+    )
     SliderDialog(
         onDismissRequest = onDismissRequest,
-        value = maxCount.toFloat(),
-        onValueChange = { maxCount = it.toInt() },
-        valueRange = 10f..3000f,
+        state = sliderState,
+        onValueChange = { sliderState.value = it },
         valueLabel = {
             Text(
                 text = stringResource(
                     Res.string.auto_delete_article_screen_delete_max_count_description,
-                    maxCount,
+                    sliderState.value.toInt(),
                 ),
                 style = MaterialTheme.typography.labelLarge,
             )
@@ -399,9 +399,9 @@ private fun AutoDeleteMaxCountDialog(
         icon = null,
         title = { Text(text = stringResource(Res.string.auto_delete_article_screen_delete_before)) },
         confirmButton = {
-            val enabled by remember { derivedStateOf { maxCount >= 10 } }
+            val enabled by remember { derivedStateOf { sliderState.value >= 10 } }
             TextButton(
-                onClick = { onConfirm(maxCount) },
+                onClick = { onConfirm(sliderState.value.toInt()) },
                 enabled = enabled,
             ) {
                 Text(text = stringResource(Res.string.ok))

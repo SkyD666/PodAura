@@ -4,6 +4,8 @@ import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.TransitionHandler
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.format.DateTimeComponents
 import kotlinx.datetime.parseOrNull
@@ -33,7 +35,7 @@ fun Instant.Companion.tryParse(input: CharSequence): Instant? =
     parseOrNull(input, DateTimeComponents.Formats.ISO_DATE_TIME_OFFSET)
         ?: parseOrNull(input, DateTimeComponents.Formats.RFC_1123)
 
-fun Long.nextMidnight(timeZone: TimeZone = TimeZone.currentSystemDefault()): Long {
+fun Long.nextMidnight(timeZone: TimeZone = TimeZoneContext.System.currentTimeZone()): Long {
     val instant = Instant.fromEpochMilliseconds(this)
     val date = instant.toLocalDateTime(timeZone).date
     val nextDate = date.plus(1, DateTimeUnit.DAY)
@@ -43,7 +45,7 @@ fun Long.nextMidnight(timeZone: TimeZone = TimeZone.currentSystemDefault()): Lon
 val Long.hour: Int
     get() {
         val instant = Instant.fromEpochMilliseconds(this)
-        val localDateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
+        val localDateTime = instant.toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         return localDateTime.hour
     }
 
@@ -64,9 +66,12 @@ val Int.withStyle: Int
     }
 
 fun Int.timestampForTodayHour(): Long {
-    val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+    val today = Clock.System.todayIn(TimeZoneContext.System.currentTimeZone())
     val dateTime = LocalDateTime(today, LocalTime(this, 0))
-    return dateTime.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+    return dateTime.toInstant(
+        TimeZoneContext.System.currentTimeZone(),
+        TransitionHandler.USE_OFFSET_BEFORE
+    ).toEpochMilliseconds()
 }
 
 expect fun is24HourStyle(): Boolean

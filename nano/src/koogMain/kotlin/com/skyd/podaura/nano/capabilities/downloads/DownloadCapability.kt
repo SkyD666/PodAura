@@ -40,7 +40,7 @@ import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
 import kotlinx.coroutines.CancellationException
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -128,7 +128,7 @@ internal class DownloadCapability(
     private val selectionValidator = DownloadSelectionValidator(
         repository = repository,
         scope = scope,
-        timeZone = TimeZone.currentSystemDefault(),
+        timeZone = TimeZoneContext.System.currentTimeZone(),
     )
 
     override suspend fun prepare() {

@@ -241,7 +241,7 @@ fun FilePickerScreen(
                                     contentDescription = null,
                                 )
                             },
-                            headlineContent = { Text(text = filePath.name) },
+                            content = { Text(text = filePath.name) },
                         )
                     }
                 }

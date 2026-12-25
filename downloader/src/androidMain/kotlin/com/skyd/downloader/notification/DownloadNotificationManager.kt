@@ -136,7 +136,7 @@ internal class DownloadNotificationManager(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
-        runCatching {
+        val _ = runCatching {
             manager.notify(NotificationConst.GROUP_SUMMARY_NOTIFICATION_ID, summary)
         }
     }
@@ -164,7 +164,7 @@ internal class DownloadNotificationManager(
                 actionPendingIntent(action, terminalNotificationId),
             )
         }
-        runCatching { manager.notify(terminalNotificationId, builder.build()) }
+        val _ = runCatching { manager.notify(terminalNotificationId, builder.build()) }
     }
 
     private fun baseBuilder(

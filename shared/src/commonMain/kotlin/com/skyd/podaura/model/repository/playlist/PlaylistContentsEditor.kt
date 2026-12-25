@@ -51,7 +51,7 @@ internal suspend fun toPlaylist(
     preferences: DataStore<Preferences>
 ): Playlist {
     // Reading a legacy row must not initialize preferences or write to the library.
-    val (by, asc) = bean.mediaSortBy?.let { it to bean.mediaSortAsc } ?: preferences.flowOf(
+    val [by, asc] = bean.mediaSortBy?.let { it to bean.mediaSortAsc } ?: preferences.flowOf(
         PlaylistMediaSortByPreference, PlaylistMediaSortAscPreference,
     ).first()
     val order = when {
@@ -256,7 +256,7 @@ class PlaylistContentsEditor(
         val skipped = mutableListOf<String>()
         val rows = linkedMapOf<String, PlaylistMediaWithArticleBean>()
         fun addRow(url: String, articleId: String?) {
-            rows.getOrPut(url) {
+            val _ = rows.getOrPut(url) {
                 PlaylistMediaWithArticleBean(
                     playlistMediaBean = PlaylistMediaBean(
                         playlistId = id,
@@ -568,8 +568,8 @@ class PlaylistContentsEditor(
     ): PlaylistEdit.Move? {
         if (edit is PlaylistEdit.Move) return edit
         if (edit !is PlaylistEdit.Add || additions == null) return null
-        edit.position?.let {
-            return PlaylistEdit.Move(urls = additions.rows.map { it.key }, position = it)
+        edit.position?.let { position ->
+            return PlaylistEdit.Move(urls = additions.rows.map { it.key }, position = position)
         }
         if (queue == null || added.isEmpty()) return null
         return PlaylistEdit.Move(

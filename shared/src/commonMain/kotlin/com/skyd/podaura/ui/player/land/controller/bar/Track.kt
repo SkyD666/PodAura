@@ -99,9 +99,9 @@ private fun calcFraction(a: Float, b: Float, pos: Float) =
     (if (b - a == 0f) 0f else (pos - a) / (b - a)).coerceIn(0f, 1f)
 
 internal fun SliderState.coercedBufferValueAsFraction(bufferValue: Float) = calcFraction(
-    valueRange.start,
-    valueRange.endInclusive,
-    bufferValue.coerceIn(valueRange.start, valueRange.endInclusive),
+    trackRange.start,
+    trackRange.endInclusive,
+    bufferValue.coerceIn(trackRange.start, trackRange.endInclusive),
 )
 
 @Stable

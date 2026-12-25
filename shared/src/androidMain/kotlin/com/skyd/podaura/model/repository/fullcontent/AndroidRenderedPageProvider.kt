@@ -78,7 +78,7 @@ internal class AndroidRenderedPageProvider(
                     webView.clearHistory()
                     webView.clearFormData()
                     webView.destroy()
-                    runCatching { ProfileStore.getInstance().deleteProfile(profileName) }
+                    val _ = runCatching { ProfileStore.getInstance().deleteProfile(profileName) }
                 }
             }
         }

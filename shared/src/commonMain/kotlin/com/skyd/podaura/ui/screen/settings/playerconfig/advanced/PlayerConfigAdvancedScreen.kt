@@ -333,7 +333,7 @@ private fun MpvCacheLocationDialog(
                             onClick = { onSelect(location) },
                             role = Role.RadioButton,
                         ),
-                        headlineContent = { Text(mpvCacheLocationName(location)) },
+                        content = { Text(mpvCacheLocationName(location)) },
                         trailingContent = {
                             if (selected) {
                                 Icon(

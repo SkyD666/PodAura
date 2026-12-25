@@ -35,10 +35,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -115,14 +115,22 @@ internal fun BottomBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val sliderInteractionSource = remember { MutableInteractionSource() }
-            var sliderValue by rememberSaveable {
-                mutableFloatStateOf(progress.position.toFloat())
+            val trackRange = 0f..progress.duration.toFloat().coerceAtLeast(0f)
+            val sliderState = rememberSaveable(
+                trackRange.start,
+                trackRange.endInclusive,
+                saver = SliderState.Saver(steps = 0, trackRange = trackRange),
+            ) {
+                SliderState(
+                    value = progress.position.toFloat(),
+                    trackRange = trackRange,
+                )
             }
             var valueIsChanging by rememberSaveable { mutableStateOf(false) }
             if (!valueIsChanging && !playStateValue.isSeeking &&
-                sliderValue != progress.position.toFloat()
+                sliderState.value != progress.position.toFloat()
             ) {
-                sliderValue = progress.position.toFloat()
+                sliderState.value = progress.position.toFloat()
             }
             Text(
                 text = progress.position.toDurationString(),
@@ -130,19 +138,19 @@ internal fun BottomBar(
                 color = Color.White,
             )
             Slider(
+                state = sliderState,
                 modifier = Modifier
                     .padding(6.dp)
                     .height(10.dp)
                     .weight(1f),
                 enabled = enabled(),
-                value = sliderValue,
                 onValueChange = {
                     valueIsChanging = true
                     onRestartAutoHideController()
-                    sliderValue = it
+                    sliderState.value = it
                 },
                 onValueChangeFinished = {
-                    playStateCallback.onSeekTo(sliderValue.toLong())
+                    playStateCallback.onSeekTo(sliderState.value.toLong())
                     valueIsChanging = false
                 },
                 colors = SliderDefaults.colors(),
@@ -161,7 +169,6 @@ internal fun BottomBar(
                         bufferDurationValue = progress.buffer.toFloat()
                     )
                 },
-                valueRange = 0f..progress.duration.toFloat().coerceAtLeast(0f),
             )
             Text(
                 text = progress.duration.toDurationString(),

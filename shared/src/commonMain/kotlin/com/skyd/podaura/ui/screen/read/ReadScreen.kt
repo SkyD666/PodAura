@@ -915,7 +915,7 @@ private fun TranslationProfilePicker(
                 .fillMaxWidth()
                 .clickable { expanded = true },
             leadingContent = { Icon(Icons.Outlined.Translate, contentDescription = null) },
-            headlineContent = { Text(stringResource(Res.string.translation_profile)) },
+            content = { Text(stringResource(Res.string.translation_profile)) },
             supportingContent = { Text(selected?.name.orEmpty()) },
             trailingContent = {
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)

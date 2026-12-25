@@ -1000,7 +1000,7 @@ private fun EditIconDialog(
                 if (onPreview != null) {
                     ListItem(
                         modifier = Modifier.clickable(onClick = onPreview),
-                        headlineContent = {
+                        content = {
                             Text(text = stringResource(Res.string.image_preview_description))
                         },
                         leadingContent = {
@@ -1012,7 +1012,7 @@ private fun EditIconDialog(
                 }
                 ListItem(
                     modifier = Modifier.clickable(onClick = onLocal),
-                    headlineContent = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_local)) },
+                    content = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_local)) },
                     leadingContent = {
                         Icon(imageVector = Icons.Outlined.PhoneAndroid, contentDescription = null)
                     },
@@ -1021,7 +1021,7 @@ private fun EditIconDialog(
                 HorizontalDivider()
                 ListItem(
                     modifier = Modifier.clickable(onClick = onNetwork),
-                    headlineContent = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_network)) },
+                    content = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_network)) },
                     leadingContent = {
                         Icon(imageVector = Icons.Outlined.Public, contentDescription = null)
                     },
@@ -1030,7 +1030,7 @@ private fun EditIconDialog(
                 HorizontalDivider()
                 ListItem(
                     modifier = Modifier.clickable(onClick = onRemove),
-                    headlineContent = { Text(text = stringResource(Res.string.delete)) },
+                    content = { Text(text = stringResource(Res.string.delete)) },
                     leadingContent = {
                         Icon(imageVector = Icons.Outlined.Delete, contentDescription = null)
                     },

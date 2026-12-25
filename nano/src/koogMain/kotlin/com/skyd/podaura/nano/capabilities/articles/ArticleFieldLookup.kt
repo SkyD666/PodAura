@@ -15,7 +15,7 @@ import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.runtime.nanoJson
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -201,7 +201,7 @@ internal class ArticleFieldLookup(
 
             ArticleField.DATE -> row?.dateMillis?.let {
                 Instant.fromEpochMilliseconds(it)
-                    .toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+                    .toLocalDateTime(TimeZoneContext.System.currentTimeZone()).date.toString()
             }
         }?.takeIf { it.isNotBlank() }?.forArticlePrompt(AssistantLimits.REPLY_CHARS)
         if (row != null) {

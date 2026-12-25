@@ -38,7 +38,7 @@ import com.skyd.podaura.ui.screen.calendar.CalendarTopBar
 import com.skyd.podaura.ui.screen.calendar.CalendarState
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.atStartOfDayIn
 
 @Composable
@@ -114,7 +114,7 @@ private fun SingleColumn(
     onError: (String) -> Unit,
     bottomInsets: Dp = 0.dp
 ) {
-    val dayMillis = day.atStartOfDayIn(TimeZone.currentSystemDefault()).toEpochMilliseconds()
+    val dayMillis = day.atStartOfDayIn(TimeZoneContext.System.currentTimeZone()).toEpochMilliseconds()
     Column(
         modifier = Modifier
             .fillMaxHeight()

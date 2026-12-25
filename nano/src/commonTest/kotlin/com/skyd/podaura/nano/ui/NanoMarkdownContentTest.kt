@@ -64,6 +64,7 @@ class NanoMarkdownContentTest {
                         linkStyle = TextLinkStyles(),
                     ),
                     referenceLinkHandler = parsed.referenceLinkHandler,
+                    highlightSpanStyle = SpanStyle(),
                 ),
             )
         }
@@ -98,6 +99,7 @@ class NanoMarkdownContentTest {
                             linkStyle = TextLinkStyles(),
                         ),
                         referenceLinkHandler = parsed.referenceLinkHandler,
+                        highlightSpanStyle = SpanStyle(),
                     ),
                 )
             }
