@@ -23,6 +23,7 @@ import com.skyd.podaura.nano.runtime.HttpReply
 import com.skyd.podaura.nano.runtime.HttpScript
 import com.skyd.podaura.nano.runtime.testCapabilities
 import com.skyd.podaura.nano.runtime.KoogAssistantRuntime
+import com.skyd.podaura.nano.runtime.SseMockEngine
 import com.skyd.podaura.nano.runtime.TEST_KEY
 import com.skyd.podaura.nano.runtime.chatCompletion as completion
 import com.skyd.podaura.nano.runtime.chatToolCalls
@@ -84,7 +85,8 @@ class KoogArticleSearchRuntimeTest {
         assertEquals("Local title", recommended.title)
         assertEquals(0L, recommended.dateMillis)
         assertEquals("Found one.", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().joinToString("") { it.text })
-        assertTrue(events.indexOf(ready) < events.indexOfFirst { it is AssistantRunEvent.ReplyDelta })
+        assertTrue(events.indexOfFirst { it is AssistantRunEvent.ReplyDelta } < events.indexOf(ready))
+        assertTrue(events.indexOf(ready) < events.lastIndex)
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertFalse(script.requests.any { it.toString().contains(TEST_KEY) })
     } }
@@ -287,7 +289,7 @@ class KoogArticleSearchRuntimeTest {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         var requests = 0
-        val client = HttpClient(MockEngine {
+        val client = HttpClient(SseMockEngine {
             requests++
             started.complete(Unit)
             try { awaitCancellation() } finally { cancelled.complete(Unit) }

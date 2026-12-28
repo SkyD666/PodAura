@@ -36,6 +36,8 @@ import java.net.InetSocketAddress
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -182,9 +184,11 @@ class NanoPluginTest {
                     val request = exchange.requestBody.bufferedReader().use { it.readText() }
                     val index = requests.size
                     requests += request
-                    val response = replies.getOrElse(index) { textReply("Unexpected extra request") }
+                    val streaming = Json.parseToJsonElement(request).jsonObject["stream"]?.jsonPrimitive?.content == "true"
+                    val raw = replies.getOrElse(index) { textReply("Unexpected extra request") }
+                    val response = if (streaming) chatCompletionToSse(raw) else raw
                     val body = response.toByteArray()
-                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.responseHeaders.add("Content-Type", if (streaming) "text/event-stream" else "application/json")
                     exchange.sendResponseHeaders(200, body.size.toLong())
                     exchange.responseBody.use { it.write(body) }
                 }
@@ -239,6 +243,26 @@ class NanoPluginTest {
 
     private fun completion(message: String, finishReason: String) =
         """{"id":"local","object":"chat.completion","created":0,"model":"test","choices":[{"index":0,"finish_reason":"$finishReason","message":$message}]}"""
+
+    private fun chatCompletionToSse(raw: String): String {
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        val choice = obj.getValue("choices").jsonArray.first().jsonObject
+        val message = choice.getValue("message").jsonObject
+        val finishReason = choice.getValue("finish_reason").jsonPrimitive.content
+        val chunks = mutableListOf<String>()
+        message["content"]?.jsonPrimitive?.content?.let { content ->
+            chunks += """{"id":"local","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":${JsonPrimitive(content)}}}]}"""
+        }
+        message["tool_calls"]?.jsonArray?.takeIf { it.isNotEmpty() }?.let { calls ->
+            val indexed = JsonArray(calls.mapIndexed { idx, item ->
+                JsonObject(item.jsonObject + ("index" to JsonPrimitive(idx)))
+            })
+            chunks += """{"id":"local","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":$indexed}}]}"""
+        }
+        chunks += """{"id":"local","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{},"finish_reason":"$finishReason"}]}"""
+        chunks += "[DONE]"
+        return chunks.joinToString(separator = "\n\n", postfix = "\n\n") { "data: $it" }
+    }
 
     private fun record(id: String, payload: String) = Json.encodeToString(
         CapabilityRecord(capabilityId = id, version = 1, payload = payload, fallback = "Saved $id")

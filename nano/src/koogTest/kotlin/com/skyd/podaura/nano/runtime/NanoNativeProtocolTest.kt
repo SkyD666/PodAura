@@ -34,7 +34,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -96,7 +100,7 @@ class NanoNativeProtocolTest {
             httpClient = script::client,
         )
         val events = runtime.run(request = AssistantTurnRequest("Order lunch"), connection = script.connection).toList()
-        assertEquals(listOf("/gateway/v1beta/models/native-model:generateContent"), script.paths)
+        assertEquals(listOf("/gateway/v1beta/models/native-model:streamGenerateContent"), script.paths)
         assertEquals(
             listOf(AssistantRunEvent.ReplyDelta("I can help you find podcasts.")),
             events.filterIsInstance<AssistantRunEvent.ReplyDelta>(),
@@ -132,7 +136,7 @@ class NanoNativeProtocolTest {
                     for (timeout in script.timeouts) {
                         assertEquals(expected.connectMillis, timeout.connectTimeoutMillis)
                         assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
-                        assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
+                        assertEquals(null, timeout.requestTimeoutMillis)
                     }
                 }
             }.awaitAll()
@@ -237,6 +241,8 @@ class NanoNativeProtocolTest {
         assertTrue(result.success, result.error.toString())
         assertEquals(2, script.requests.size)
         assertTrue(script.paths.all { it == "/gateway/v1/messages" })
+        val secondTools = script.requests[1]["tools"] as JsonArray
+        assertTrue(secondTools.isNotEmpty(), "Anthropic requires non-empty tools when messages include tool_use/tool_result")
         val messages = script.requests[1]["messages"] as JsonArray
         val assistant = messages.map { it.jsonObject }.first { it["role"].toString() == "\"assistant\"" }
         assertEquals(nanoJson.parseToJsonElement(exact), assistant["content"])
@@ -258,7 +264,13 @@ class NanoNativeProtocolTest {
             val result = NanoConnectionProbe(connection = { script.connection }, httpClient = script::client).verify()
             assertTrue(result.success, result.error.toString())
             assertEquals(2, script.requests.size)
-            assertTrue(script.paths.all { it == "/gateway/v1beta/models/native-model:generateContent" })
+            assertEquals(
+                listOf(
+                    "/gateway/v1beta/models/native-model:generateContent",
+                    "/gateway/v1beta/models/native-model:streamGenerateContent",
+                ),
+                script.paths,
+            )
             val contents = script.requests[1]["contents"] as JsonArray
             val model = contents.map { it.jsonObject }.first { it["role"].toString() == "\"model\"" }
             assertEquals(nanoJson.parseToJsonElement(exact), model["parts"])
@@ -308,7 +320,7 @@ internal class NativeScript(val protocol: AssistantProtocol, replies: List<HttpR
         apiKey = TEST_KEY,
         protocol = protocol,
     )
-    fun client() = HttpClient(MockEngine { request ->
+    fun client() = HttpClient(SseMockEngine { request ->
         timeouts += requireNotNull(request.getCapabilityOrNull(HttpTimeoutCapability))
         assertFalse(request.url.toString().contains(TEST_KEY))
         if (protocol == AssistantProtocol.ANTHROPIC_MESSAGES) {
@@ -317,15 +329,148 @@ internal class NativeScript(val protocol: AssistantProtocol, replies: List<HttpR
         } else {
             assertEquals(TEST_KEY, request.headers["x-goog-api-key"])
         }
-        requests += nanoJson.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+        val body = nanoJson.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+        requests += body
         paths += request.url.encodedPath
         val reply = pending.removeFirst()
-        respond(
-            content = reply.body,
-            status = reply.status,
-            headers = headersOf(HttpHeaders.ContentType, "application/json"),
-        )
+        val streaming = (protocol == AssistantProtocol.ANTHROPIC_MESSAGES && body["stream"]?.jsonPrimitive?.content == "true") ||
+                (protocol == AssistantProtocol.GEMINI_GENERATE_CONTENT && request.url.encodedPath.contains(":streamGenerateContent"))
+        if (streaming && reply.status.value in 200..299 && reply.contentType == "application/json") {
+            val sse = if (protocol == AssistantProtocol.ANTHROPIC_MESSAGES) {
+                toAnthropicSse(reply.body)
+            } else {
+                "data: ${reply.body}\n\n"
+            }
+            respond(
+                content = sse,
+                status = reply.status,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        } else {
+            respond(
+                content = reply.body,
+                status = reply.status,
+                headers = headersOf(HttpHeaders.ContentType, reply.contentType),
+            )
+        }
     }) { followRedirects = false }
+}
+
+private fun toAnthropicSse(rawJson: String): String {
+    val message = nanoJson.parseToJsonElement(rawJson).jsonObject
+    val events = mutableListOf<String>()
+    events += buildJsonObject {
+        put("type", "message_start")
+        put("message", JsonObject(message + ("content" to JsonArray(emptyList()))))
+    }.toString()
+    val content = message["content"] as? JsonArray ?: JsonArray(emptyList())
+    content.forEachIndexed { index, element ->
+        val block = element as JsonObject
+        val type = block["type"]?.jsonPrimitive?.content
+        when (type) {
+            "text" -> {
+                val text = block["text"]?.jsonPrimitive?.content.orEmpty()
+                events += buildJsonObject {
+                    put("type", "content_block_start")
+                    put("index", index)
+                    put("content_block", buildJsonObject {
+                        put("type", "text")
+                        put("text", "")
+                    })
+                }.toString()
+                if (text.isNotEmpty()) {
+                    events += buildJsonObject {
+                        put("type", "content_block_delta")
+                        put("index", index)
+                        put("delta", buildJsonObject {
+                            put("type", "text_delta")
+                            put("text", text)
+                        })
+                    }.toString()
+                }
+            }
+
+            "thinking" -> {
+                val thinking = block["thinking"]?.jsonPrimitive?.content.orEmpty()
+                val signature = block["signature"]?.jsonPrimitive?.content.orEmpty()
+                events += buildJsonObject {
+                    put("type", "content_block_start")
+                    put("index", index)
+                    put("content_block", buildJsonObject {
+                        put("type", "thinking")
+                        put("thinking", "")
+                    })
+                }.toString()
+                if (thinking.isNotEmpty()) {
+                    events += buildJsonObject {
+                        put("type", "content_block_delta")
+                        put("index", index)
+                        put("delta", buildJsonObject {
+                            put("type", "thinking_delta")
+                            put("thinking", thinking)
+                        })
+                    }.toString()
+                }
+                if (signature.isNotEmpty()) {
+                    events += buildJsonObject {
+                        put("type", "content_block_delta")
+                        put("index", index)
+                        put("delta", buildJsonObject {
+                            put("type", "signature_delta")
+                            put("signature", signature)
+                        })
+                    }.toString()
+                }
+            }
+
+            "redacted_thinking" -> {
+                events += buildJsonObject {
+                    put("type", "content_block_start")
+                    put("index", index)
+                    put("content_block", block)
+                }.toString()
+            }
+
+            "tool_use" -> {
+                val input = block["input"]?.toString().orEmpty()
+                events += buildJsonObject {
+                    put("type", "content_block_start")
+                    put("index", index)
+                    put("content_block", buildJsonObject {
+                        put("type", "tool_use")
+                        put("id", block.getValue("id"))
+                        put("name", block.getValue("name"))
+                        put("input", JsonObject(emptyMap()))
+                    })
+                }.toString()
+                if (input.isNotEmpty()) {
+                    events += buildJsonObject {
+                        put("type", "content_block_delta")
+                        put("index", index)
+                        put("delta", buildJsonObject {
+                            put("type", "input_json_delta")
+                            put("partial_json", input)
+                        })
+                    }.toString()
+                }
+            }
+        }
+        events += buildJsonObject {
+            put("type", "content_block_stop")
+            put("index", index)
+        }.toString()
+    }
+    events += buildJsonObject {
+        put("type", "message_delta")
+        put("delta", buildJsonObject {
+            put("stop_reason", message["stop_reason"] ?: JsonPrimitive("end_turn"))
+        })
+        message["usage"]?.let { put("usage", it) }
+    }.toString()
+    events += buildJsonObject {
+        put("type", "message_stop")
+    }.toString()
+    return events.joinToString(separator = "\n\n", postfix = "\n\n") { "data: $it" }
 }
 
 private fun claude(content: String, reason: String = "end_turn") =

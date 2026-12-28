@@ -24,7 +24,9 @@ internal fun assistantRunEvents(
     timeouts: AssistantTimeouts = AssistantTimeouts.STANDARD,
     execute: suspend (event: suspend (AssistantRunEvent) -> Unit) -> Unit,
 ): Flow<AssistantRunEvent> = channelFlow {
-    var published = false
+    var contentPublished = false
+    var replyPublished = false
+    fun hasPublished() = contentPublished || replyPublished
     try {
         send(AssistantRunEvent.Progress(AssistantPhase.PREPARING))
         val finished = withTimeoutOrNull(timeouts.turnMillis.milliseconds) {
@@ -32,18 +34,21 @@ internal fun assistantRunEvents(
                 throw AssistantException(AssistantError.INVALID_OUTPUT)
             }
             execute { event ->
-                if (event is AssistantRunEvent.ContentReady ||
-                    event is AssistantRunEvent.ReplyDelta && event.text.isNotEmpty()
-                ) {
-                    published = true
+                when (event) {
+                    is AssistantRunEvent.ContentReady -> contentPublished = true
+                    is AssistantRunEvent.ReplyDelta -> if (event.text.isNotEmpty()) replyPublished = true
+                    AssistantRunEvent.ReplyReset -> replyPublished = false
+                    else -> Unit
                 }
                 send(event)
             }
             true
         }
-        if (finished != true) throw AssistantException(
-            if (published) AssistantError.STREAM_INTERRUPTED else AssistantError.TIMEOUT,
-        )
+        if (finished != true) {
+            throw AssistantException(
+                if (hasPublished()) AssistantError.STREAM_INTERRUPTED else AssistantError.TIMEOUT,
+            )
+        }
         send(AssistantRunEvent.Completed)
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -51,7 +56,7 @@ internal fun assistantRunEvents(
         currentCoroutineContext().ensureActive()
         send(
             AssistantRunEvent.Failed(
-                if (published) AssistantError.STREAM_INTERRUPTED else failure.assistantError(),
+                if (hasPublished()) AssistantError.STREAM_INTERRUPTED else failure.assistantError(),
             )
         )
     }

@@ -9,6 +9,7 @@ import com.skyd.podaura.nano.core.AssistantConnectionResult
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
+import com.skyd.podaura.nano.core.AssistantProtocol
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,12 +56,7 @@ internal class NanoConnectionProbe(
                     val response = executor.execute(conversation, transport.model, tools)
                     pendingResults = false
                     val calls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
-                    if (calls.isEmpty()) {
-                        if (successful && response.textContent().isBlank()) {
-                            throw AssistantException(AssistantError.INVALID_OUTPUT)
-                        }
-                        break
-                    }
+                    if (calls.isEmpty()) break
                     val results = calls.map { call ->
                         // Count raw attempts before JSON decoding, including unknown and excess calls.
                         attempts++
@@ -96,18 +92,27 @@ internal class NanoConnectionProbe(
                         user { results.forEach { toolResult(it) } }
                     }
                     pendingResults = true
+                    if (successful) break
                 }
                 if (pendingResults) {
-                    if (promptBytes(conversation, tools) > AssistantLimits.PROMPT_BYTES - 8_192) {
+                    val ackTools = if (attempts >= PROBE_TOOL_CALLS &&
+                        fixed.protocol != AssistantProtocol.ANTHROPIC_MESSAGES
+                    ) {
+                        emptyList()
+                    } else {
+                        tools
+                    }
+                    if (promptBytes(conversation, ackTools) > AssistantLimits.PROMPT_BYTES - 8_192) {
                         throw AssistantException(AssistantError.BUDGET_EXHAUSTED)
                     }
-                    val acknowledgement =
-                        executor.execute(conversation, transport.model, emptyList())
-                    if (acknowledgement.parts.any { it is MessagePart.Tool.Call } ||
-                        acknowledgement.textContent().isBlank()
-                    ) {
-                        throw AssistantException(AssistantError.INVALID_OUTPUT)
-                    }
+                    collectReply(
+                        frames = executor.executeStreaming(
+                            prompt = conversation,
+                            model = transport.model,
+                            tools = ackTools,
+                        ),
+                        timeouts = timeouts,
+                    ) {}
                 }
                 if (!successful) {
                     throw AssistantException(

@@ -46,6 +46,11 @@ internal class ConversationGeneration {
                 )
             }
 
+            AssistantRunEvent.ReplyReset -> turn.copy(
+                reply = "",
+                progress = AssistantPhase.PROCESSING,
+            )
+
             AssistantRunEvent.Completed -> {
                 val content = selectedContent?.withSavedResults(checkpoints.values) ?: turn.content
                 content?.requireStoredSize()

@@ -46,10 +46,13 @@ class NanoConnectionProbeTest {
                 assertTrue(result.success)
                 assertEquals(2, script.requests.size)
                 val expected = connection.timeouts
-                script.timeouts.forEach { timeout ->
+                script.timeouts.forEachIndexed { index, timeout ->
                     assertEquals(expected.connectMillis, timeout!!.connectTimeoutMillis)
                     assertEquals(expected.idleMillis, timeout.socketTimeoutMillis)
-                    assertEquals(expected.requestMillis, timeout.requestTimeoutMillis)
+                    assertEquals(
+                        if (index == 0) expected.requestMillis else null,
+                        timeout.requestTimeoutMillis,
+                    )
                 }
                 assertTrue(script.paths.all { it == "/v1/responses" })
                 script.requests.forEach {
@@ -92,7 +95,7 @@ class NanoConnectionProbeTest {
                 chatCompletion(" "),
             )
             assertEquals(
-                AssistantError.INVALID_OUTPUT,
+                AssistantError.STREAM_INTERRUPTED,
                 NanoConnectionProbe(::testConnection, blankAck::client).verify().error,
             )
         }
@@ -172,7 +175,7 @@ class NanoConnectionProbeTest {
             )
             val result = NanoConnectionProbe(::testConnection, script::client).verify()
             assertFalse(result.success)
-            assertEquals(AssistantError.INVALID_OUTPUT, result.error)
+            assertEquals(AssistantError.STREAM_INTERRUPTED, result.error)
             assertEquals(2, script.requests.size)
             val results = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
                 .filter { it["role"] == JsonPrimitive("tool") }

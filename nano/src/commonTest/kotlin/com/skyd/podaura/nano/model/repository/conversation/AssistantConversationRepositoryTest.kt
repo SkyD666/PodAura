@@ -510,5 +510,42 @@ class AssistantConversationRepositoryTest {
         assertTrue(store.tail(id = metadata.id, limit = 1).isEmpty())
     }
 
+    @Test
+    fun replyResetClearsTransientReplyAndRestoresProcessingPhase() = runTest {
+        val step = Channel<Unit>(Channel.UNLIMITED)
+        val runtime = Runtime { _, _ ->
+            emit(AssistantRunEvent.ReplyDelta("transient"))
+            step.receive()
+            emit(AssistantRunEvent.ReplyReset)
+            step.receive()
+            emit(AssistantRunEvent.ReplyDelta("final"))
+            emit(AssistantRunEvent.Completed)
+        }
+        val store = InMemoryConversationStore()
+        val repo = AssistantConversationRepository(
+            assistant = runtime,
+            settings = conversationSettings(),
+            store = store,
+            scope = backgroundScope,
+        )
+        repo.editDraft("Check reset")
+        assertTrue(repo.sendDraft())
+        runCurrent()
+        val duringStream = repo.state.value.selected.turns.single()
+        assertEquals("transient", duringStream.reply)
+        assertEquals(AssistantPhase.STREAMING, duringStream.progress)
 
+        step.send(Unit)
+        runCurrent()
+        val afterReset = repo.state.value.selected.turns.single()
+        assertEquals("", afterReset.reply)
+        assertEquals(AssistantPhase.PROCESSING, afterReset.progress)
+
+        step.send(Unit)
+        runCurrent()
+        val completed = repo.state.value.selected.turns.single()
+        assertEquals("final", completed.reply)
+        assertEquals(AssistantTurnStatus.COMPLETED, completed.status)
+        assertEquals("final", store.get(repo.state.value.selected.id)?.turns?.single()?.reply)
+    }
 }

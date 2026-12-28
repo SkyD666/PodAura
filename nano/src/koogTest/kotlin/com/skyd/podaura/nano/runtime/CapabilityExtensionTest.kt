@@ -52,7 +52,15 @@ class CapabilityExtensionTest {
                 compactReceipt = null,
                 connection = testConnection(),
             ).toList()
-            assertEquals("Done", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().single().text)
+            assertTrue(AssistantRunEvent.ReplyReset in events)
+            val finalReply = events.fold(StringBuilder()) { acc, event ->
+                when (event) {
+                    is AssistantRunEvent.ReplyDelta -> acc.append(event.text)
+                    AssistantRunEvent.ReplyReset -> acc.clear()
+                    else -> acc
+                }
+            }.toString()
+            assertEquals("Done", finalReply)
             assertEquals(3, script.requests.size)
             for (request in script.requests) {
                 val messages = request.getValue("messages").jsonArray

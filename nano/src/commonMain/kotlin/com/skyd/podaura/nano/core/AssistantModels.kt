@@ -86,6 +86,7 @@ sealed interface AssistantRunEvent {
     data class Progress(val progress: AssistantProgress) : AssistantRunEvent
     data class ContentReady(val content: AssistantContent) : AssistantRunEvent
     data class ReplyDelta(val text: String) : AssistantRunEvent
+    data object ReplyReset : AssistantRunEvent
     data object Completed : AssistantRunEvent
     data class Failed(val error: AssistantFailure, val content: AssistantContent? = null) :
         AssistantRunEvent

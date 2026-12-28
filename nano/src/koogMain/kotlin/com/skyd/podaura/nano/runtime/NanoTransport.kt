@@ -9,7 +9,10 @@ import ai.koog.prompt.llm.LLModel
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantProtocol
 import com.skyd.podaura.nano.core.assistantEndpointPath
+import com.skyd.podaura.nano.runtime.client.NanoAnthropicExchange
 import com.skyd.podaura.nano.runtime.client.NanoGeminiExchange
+import com.skyd.podaura.nano.runtime.client.NanoOpenAiChatWire
+import com.skyd.podaura.nano.runtime.client.NanoResponses
 import com.skyd.podaura.nano.runtime.client.nanoAnthropicClient
 import com.skyd.podaura.nano.runtime.client.nanoGeminiClient
 import com.skyd.podaura.nano.runtime.client.nanoModel
@@ -22,18 +25,30 @@ internal class NanoTransport(
     connection: AssistantConnection,
     private val baseClient: HttpClient,
 ) : AutoCloseable {
-    private val responses = assistantEndpointPath(
+    private val isResponses = assistantEndpointPath(
         baseUrl = connection.baseUrl,
         modelId = connection.modelId,
-        protocol = connection.protocol
+        protocol = connection.protocol,
     ) == "responses"
-    private val gemini =
-        if (connection.protocol == AssistantProtocol.GEMINI_GENERATE_CONTENT) NanoGeminiExchange() else null
+    private val responses = if (isResponses) {
+        connection.reasoningEffort?.let(::NanoResponses)
+    } else {
+        null
+    }
+    private val gemini = if (connection.protocol == AssistantProtocol.GEMINI_GENERATE_CONTENT) {
+        NanoGeminiExchange()
+    } else {
+        null
+    }
+    private val wireProtocol: NanoWireProtocol = when (connection.protocol) {
+        AssistantProtocol.OPENAI_COMPATIBLE -> responses ?: NanoOpenAiChatWire()
+        AssistantProtocol.ANTHROPIC_MESSAGES -> NanoAnthropicExchange()
+        AssistantProtocol.GEMINI_GENERATE_CONTENT -> requireNotNull(gemini)
+    }
     private val httpFactory = NanoHttpFactory(
         baseClient = baseClient,
-        reasoningEffort = connection.reasoningEffort,
         protocol = connection.protocol,
-        gemini = gemini,
+        wireProtocol = wireProtocol,
     )
     val model: LLModel
     val executor: PromptExecutor
@@ -44,7 +59,7 @@ internal class NanoTransport(
             model = when (connection.protocol) {
                 AssistantProtocol.OPENAI_COMPATIBLE -> nanoModel(
                     modelId = connection.modelId,
-                    responses = responses,
+                    responses = isResponses,
                 )
 
                 else -> LLModel(
@@ -71,6 +86,7 @@ internal class NanoTransport(
                 AssistantProtocol.OPENAI_COMPATIBLE -> nanoOpenAiClient(
                     connection = connection,
                     httpFactory = httpFactory,
+                    responses = responses,
                     timeoutConfig = timeoutConfig,
                 )
 

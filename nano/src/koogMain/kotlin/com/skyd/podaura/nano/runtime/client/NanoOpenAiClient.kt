@@ -1,5 +1,7 @@
 package com.skyd.podaura.nano.runtime.client
 
+import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.prompt.Prompt
 import ai.koog.prompt.executor.clients.ConnectionTimeoutConfig
 import ai.koog.prompt.executor.clients.openai.OpenAIClientSettings
 import ai.koog.prompt.executor.clients.openai.OpenAILLMClient
@@ -11,10 +13,19 @@ import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.llm.LLModel
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
+import ai.koog.prompt.streaming.StreamFrame
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.runtime.NanoHttpFactory
+import com.skyd.podaura.nano.runtime.NanoStreamGuard
+import com.skyd.podaura.nano.runtime.NanoWireProtocol
+import com.skyd.podaura.nano.runtime.nanoJson
+import com.skyd.podaura.nano.runtime.verifyChatStream
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import ai.koog.prompt.executor.clients.openai.base.models.Content as OpenAIContent
 
 internal fun nanoModel(modelId: String, responses: Boolean = false) = LLModel(
@@ -30,6 +41,7 @@ internal fun nanoModel(modelId: String, responses: Boolean = false) = LLModel(
 internal fun nanoOpenAiClient(
     connection: AssistantConnection,
     httpFactory: NanoHttpFactory,
+    responses: NanoResponses?,
     timeoutConfig: ConnectionTimeoutConfig,
 ): OpenAILLMClient = object : OpenAILLMClient(
     apiKey = connection.apiKey,
@@ -41,6 +53,26 @@ internal fun nanoOpenAiClient(
     ),
     httpClientFactory = httpFactory,
 ) {
+    override fun executeStreaming(
+        prompt: Prompt,
+        model: LLModel,
+        tools: List<ToolDescriptor>
+    ): Flow<StreamFrame> {
+        val frames = super.executeStreaming(prompt = prompt, model = model, tools = tools)
+        return if (responses != null) {
+            frames.normalizeResponsesFrames(
+                responses = responses,
+                onStreamComplete = httpFactory::finishStream,
+                onStreamCleanup = httpFactory::clearStream,
+            )
+        } else {
+            frames.verifyChatStream(
+                onStreamComplete = httpFactory::finishStream,
+                onStreamCleanup = httpFactory::clearStream,
+            )
+        }
+    }
+
     // Koog 1.3 eagerly parses function arguments while converting provider responses.
     // Retain the raw string so malformed calls reach our budget gate before decoding.
     override fun processProviderChatResponse(response: OpenAIChatCompletionResponse): List<Message.Assistant> {
@@ -75,6 +107,43 @@ internal fun nanoOpenAiClient(
                 metaInfo = createMetaInfo(response.usage),
                 finishReason = choice.finishReason
             )
+        }
+    }
+}
+
+/** OpenAI Chat Completions wire adapter: strips Koog's empty `"tools":[]` and verifies `[DONE]`. */
+internal class NanoOpenAiChatWire : NanoWireProtocol {
+    override val interceptsNonStreamingResponse: Boolean = false
+
+    // Koog 1.3 serializes empty tools as `"tools":[]` in OpenAI Chat executeStreaming, which
+    // some strict OpenAI-compatible gateways reject with HTTP 400.
+    override fun request(raw: String): String {
+        val parsed = runCatching { nanoJson.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return raw
+        val tools = parsed["tools"] as? JsonArray ?: return raw
+        if (tools.isNotEmpty()) return raw
+        return JsonObject(parsed - "tools").toString()
+    }
+
+    override fun openStream(): NanoStreamGuard = object : NanoStreamGuard {
+        private var done = false
+        private var deferredFailure: AssistantFailure? = null
+
+        override fun accept(raw: String): String? {
+            if (done) {
+                if (deferredFailure == null) deferredFailure = AssistantError.STREAM_INTERRUPTED
+                return null
+            }
+            if (raw.trim() == "[DONE]") {
+                done = true
+                return null
+            }
+            return raw
+        }
+
+        override fun finish() {
+            deferredFailure?.let { throw AssistantException(it) }
+            if (!done) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
         }
     }
 }

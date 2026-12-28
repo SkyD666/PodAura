@@ -21,6 +21,7 @@ import com.skyd.podaura.nano.runtime.HttpReply
 import com.skyd.podaura.nano.runtime.HttpScript
 import com.skyd.podaura.nano.runtime.testCapabilities
 import com.skyd.podaura.nano.runtime.KoogAssistantRuntime
+import com.skyd.podaura.nano.runtime.SseMockEngine
 import com.skyd.podaura.nano.runtime.TEST_KEY
 import com.skyd.podaura.nano.runtime.astra
 import com.skyd.podaura.nano.runtime.nanoJson
@@ -318,7 +319,7 @@ class ArticleSearchResponsesTest {
             val entered = CompletableDeferred<Unit>()
             var requests = 0
             val assistant = KoogAssistantRuntime(testCapabilities(LocalArticleSearchRepository(RecordingCatalog()), emptyFeedSource()), {
-                HttpClient(MockEngine {
+                HttpClient(SseMockEngine {
                     requests++
                     entered.complete(Unit)
                     awaitCancellation()

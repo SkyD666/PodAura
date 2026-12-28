@@ -58,6 +58,7 @@ internal class ConversationModelRequests(
             ).collect { event ->
                 when (event) {
                     is AssistantRunEvent.ReplyDelta -> answer.append(event.text)
+                    AssistantRunEvent.ReplyReset -> answer.clear()
                     is AssistantRunEvent.ContentReady -> content = event.content
                     AssistantRunEvent.Completed -> completed = true
                     is AssistantRunEvent.Failed -> throw AssistantException(event.error)

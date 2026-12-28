@@ -260,8 +260,29 @@ class NanoPlaylistChatTest {
                 return@createContext
             }
             val reason = if ("tool_calls" in message) "tool_calls" else "stop"
-            val body = """{"id":"test","object":"chat.completion","created":0,"model":"test","choices":[{"index":0,"finish_reason":"$reason","message":$message}]}""".toByteArray()
-            exchange.responseHeaders.add("Content-Type", "application/json")
+            val streaming = request["stream"]?.jsonPrimitive?.content == "true"
+            val payload = if (streaming) {
+                val msg = Json.parseToJsonElement(message).jsonObject
+                val chunks = mutableListOf<String>()
+                val content = msg["content"]?.jsonPrimitive?.content
+                if (content != null) {
+                    chunks += """{"id":"test","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":${JsonPrimitive(content)}}}]}"""
+                }
+                val calls = msg["tool_calls"]?.jsonArray
+                if (calls != null && calls.isNotEmpty()) {
+                    val indexed = JsonArray(calls.mapIndexed { idx, item ->
+                        JsonObject(item.jsonObject + ("index" to JsonPrimitive(idx)))
+                    })
+                    chunks += """{"id":"test","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":$indexed}}]}"""
+                }
+                chunks += """{"id":"test","object":"chat.completion.chunk","created":0,"model":"test","choices":[{"index":0,"delta":{},"finish_reason":"$reason"}]}"""
+                chunks += "[DONE]"
+                chunks.joinToString(separator = "\n\n", postfix = "\n\n") { "data: $it" }
+            } else {
+                """{"id":"test","object":"chat.completion","created":0,"model":"test","choices":[{"index":0,"finish_reason":"$reason","message":$message}]}"""
+            }
+            val body = payload.toByteArray()
+            exchange.responseHeaders.add("Content-Type", if (streaming) "text/event-stream" else "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }

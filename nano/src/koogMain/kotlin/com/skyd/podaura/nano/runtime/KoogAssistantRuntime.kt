@@ -72,6 +72,11 @@ internal class KoogAssistantRuntime(
         val result: MessagePart.Tool.Result,
     )
 
+    private data class StreamedValidatedReply(
+        val reply: ValidatedAssistantReply,
+        val emittedText: String,
+    )
+
     private suspend fun executeTurn(
         request: AssistantTurnRequest,
         configuration: AssistantConnection,
@@ -98,26 +103,40 @@ internal class KoogAssistantRuntime(
             )
             var attempts = 0
             var repairGeneration = 0
-            val graph = strategy<String, ValidatedAssistantReply>("nano") {
-                val useTools by node<String, ValidatedAssistantReply?> {
+            val graph = strategy<String, StreamedValidatedReply>("nano") {
+                val useTools by node<String, StreamedValidatedReply?> {
                     // Build initial and repair snapshots inside the same budget guard as requests.
                     var rebuild = true
                     while (attempts < AssistantLimits.MODEL_CALLS && executor.calls < AssistantLimits.MODEL_CALLS - 1) {
                         event(AssistantRunEvent.Progress(AssistantPhase.PROCESSING))
                         val callsBeforeRequest = executor.calls
-                        val response = try {
+                        val streamed = try {
                             // Koog commits a write session only on success. A truncated response must
                             // leave the prepared question, tools and receipts available for repair.
-                            llm.writeSession {
+                            val (currentPrompt, currentTools) = llm.writeSession {
                                 tools = catalog.descriptors
                                 if (rebuild ||
                                     promptBytes(prompt, tools) > AssistantPrompts.TOOL_BUDGET
                                 ) {
                                     rewritePrompt { prompts.snapshot(repair = repairGeneration > 0) }
                                 }
+                                prompt to tools
                             }
                             rebuild = false
-                            llm.writeSession { requestLLM() }
+                            val turn = streamAssistantTurn(
+                                executor = executor,
+                                prompt = currentPrompt,
+                                model = transport.model,
+                                tools = currentTools,
+                                timeouts = configuration.timeouts,
+                                allowRepairOnTruncation = callsBeforeRequest < AssistantLimits.MODEL_CALLS - 2 ||
+                                        attempts > 0 || receipt != null,
+                                event = event,
+                            )
+                            llm.writeSession {
+                                appendPrompt { message(turn.message) }
+                            }
+                            turn
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
                             val error = failure.assistantError()
@@ -141,6 +160,7 @@ internal class KoogAssistantRuntime(
                             }
                             throw failure
                         }
+                        val response = streamed.message
                         val calls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
                         if (calls.isEmpty()) {
                             val finished = response.finishReason == "stop" ||
@@ -148,15 +168,24 @@ internal class KoogAssistantRuntime(
                             val raw = response.textContent()
                             if (finished && raw.isNotBlank()) {
                                 try {
-                                    return@node modelReply(raw = raw, active = catalog.loaded)
+                                    return@node StreamedValidatedReply(
+                                        reply = modelReply(raw = raw, active = catalog.loaded),
+                                        emittedText = streamed.emittedText,
+                                    )
                                 } catch (failure: AssistantException) {
                                     if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
+                                    if (streamed.emittedText.isNotEmpty()) {
+                                        event(AssistantRunEvent.ReplyReset)
+                                    }
                                     repairGeneration++
                                     llm.writeSession {
                                         appendPrompt { user("Invalid display reference or reply format. Tools remain available.") }
                                     }
                                     continue
                                 }
+                            }
+                            if (streamed.emittedText.isNotEmpty()) {
+                                event(AssistantRunEvent.ReplyReset)
                             }
                             repairGeneration++
                             rebuild = true
@@ -231,11 +260,11 @@ internal class KoogAssistantRuntime(
                     }
                     null
                 }
-                val buildReply by node<ValidatedAssistantReply?, ValidatedAssistantReply> { directReply ->
+                val buildReply by node<StreamedValidatedReply?, StreamedValidatedReply> { directReply ->
                     if (directReply != null) return@node directReply
                     event(AssistantRunEvent.Progress(AssistantPhase.PROCESSING))
                     repeat(2) { attempt ->
-                        val response = llm.writeSession {
+                        val currentPrompt = llm.writeSession {
                             tools = emptyList()
                             rewritePrompt {
                                 prompts.snapshot(
@@ -243,17 +272,47 @@ internal class KoogAssistantRuntime(
                                     repair = attempt > 0
                                 )
                             }
-                            requestLLM()
+                            prompt
                         }
-                        if (response.parts.none { it is MessagePart.Tool.Call }) {
+                        val streamed = try {
+                            streamAssistantTurn(
+                                executor = executor,
+                                prompt = currentPrompt,
+                                model = transport.model,
+                                tools = emptyList(),
+                                timeouts = configuration.timeouts,
+                                allowRepairOnTruncation = attempt == 0 && executor.calls < AssistantLimits.MODEL_CALLS - 1,
+                                event = event,
+                            )
+                        } catch (failure: Exception) {
+                            if (failure is CancellationException) throw failure
+                            if (attempt == 0 &&
+                                failure.assistantError() == AssistantError.INVALID_OUTPUT &&
+                                executor.calls < AssistantLimits.MODEL_CALLS
+                            ) {
+                                return@repeat
+                            }
+                            throw failure
+                        }
+                        val response = streamed.message
+                        val finished = response.finishReason == "stop" ||
+                                response.finishReason.equals("completed", ignoreCase = true)
+                        val raw = response.textContent()
+                        if (finished && raw.isNotBlank() && response.parts.none { it is MessagePart.Tool.Call }) {
                             try {
-                                return@node modelReply(
-                                    raw = response.textContent(),
-                                    active = catalog.loaded
+                                return@node StreamedValidatedReply(
+                                    reply = modelReply(
+                                        raw = raw,
+                                        active = catalog.loaded
+                                    ),
+                                    emittedText = streamed.emittedText,
                                 )
                             } catch (failure: AssistantException) {
                                 if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
                             }
+                        }
+                        if (streamed.emittedText.isNotEmpty()) {
+                            event(AssistantRunEvent.ReplyReset)
                         }
                     }
                     throw AssistantException(AssistantError.INVALID_OUTPUT)
@@ -281,14 +340,19 @@ internal class KoogAssistantRuntime(
             } finally {
                 agent.close()
             }
+            val reply = validated.reply
             val reference = catalog.loaded.firstNotNullOfOrNull { capability ->
                 capability.replyReference(
-                    kind = validated.kind,
-                    displayed = validated.results[capability.id]?.content
+                    kind = reply.kind,
+                    displayed = reply.results[capability.id]?.content
                 )
             }
-            event(AssistantRunEvent.ContentReady(validated.content(reference)))
-            if (validated.text.isNotBlank()) event(AssistantRunEvent.ReplyDelta(validated.text))
+            val finalText = reply.text.takeIf { it.isNotBlank() }.orEmpty()
+            if (validated.emittedText != finalText) {
+                if (validated.emittedText.isNotEmpty()) event(AssistantRunEvent.ReplyReset)
+                if (finalText.isNotEmpty()) event(AssistantRunEvent.ReplyDelta(finalText))
+            }
+            event(AssistantRunEvent.ContentReady(reply.content(reference)))
         }
     }
 }

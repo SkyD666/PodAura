@@ -29,6 +29,7 @@ class ConversationModelRequestsTest {
         val release = CompletableDeferred<Unit>()
         var failure: AssistantError? = null
         var emitCompleted = true
+        var emitResetBeforeFinal = false
         override val available = true
 
         override fun run(request: AssistantTurnRequest, connection: AssistantConnection) = flow {
@@ -46,6 +47,10 @@ class ConversationModelRequestsTest {
             if (error != null) {
                 emit(AssistantRunEvent.Failed(error))
             } else {
+                if (emitResetBeforeFinal) {
+                    emit(AssistantRunEvent.ReplyDelta("transient "))
+                    emit(AssistantRunEvent.ReplyReset)
+                }
                 emit(AssistantRunEvent.ReplyDelta(connection.modelId))
                 if (emitCompleted) {
                     emit(AssistantRunEvent.Completed)
@@ -99,5 +104,14 @@ class ConversationModelRequestsTest {
             models.completeContinuation(connection = connection, data = receipt, continuation = continuation)
         }
         assertEquals(AssistantError.STREAM_INTERRUPTED, error.error)
+    }
+
+    @Test
+    fun replyResetClearsTransientContinuationText() = runTest {
+        val runtime = Runtime().apply { emitResetBeforeFinal = true }
+        val models = ConversationModelRequests(runtime = runtime, settings = conversationSettings())
+        val connection = models.connect(models.currentProfile())
+        val reply = models.completeContinuation(connection = connection, data = receipt, continuation = continuation)
+        assertEquals(connection.modelId, reply.text)
     }
 }
