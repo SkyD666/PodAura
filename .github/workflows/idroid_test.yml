@@ -250,19 +250,31 @@ jobs:
           PY
           df -h "$IDROID_WORK"
 
-      - name: Configure Gradle properties inside guest
+      - name: Configure Gradle properties and Android SDK stub inside guest
         shell: bash
         env:
           GRADLE_XMX: ${{ inputs.gradle_xmx }}
           KOTLIN_DAEMON_XMX: ${{ inputs.kotlin_daemon_xmx }}
         run: |
           set -euo pipefail
-          mkdir -p "$IDROID_ROOT/var/root/.gradle"
+          mkdir -p "$IDROID_ROOT/var/root/.gradle" "$IDROID_ROOT/opt/android-sdk/licenses"
+          cat <<'EOF' > "$IDROID_ROOT/opt/android-sdk/licenses/android-sdk-license"
+          24333f8a63b6825ea9c5514f83c2829b004d1fee
+          d56f5187479451eabf01fb78af6dfcb131a6481e
+          8933bad161af4178b1185d1a37fbf41ea5269c55
+          EOF
+          cat <<'EOF' > "$IDROID_ROOT/opt/android-sdk/licenses/android-sdk-preview-license"
+          84831b9409646a918e30573bab4c9c91346d8abd
+          EOF
           cat <<EOF > "$IDROID_ROOT/var/root/.gradle/gradle.properties"
           org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=1G -Dfile.encoding=UTF-8
           org.gradle.daemon=false
           org.gradle.vfs.watch=false
           org.gradle.workers.max=2
+          org.gradle.java.installations.auto-detect=false
+          org.gradle.java.installations.auto-download=false
+          org.gradle.java.installations.fromEnv=JAVA_HOME
+          org.gradle.java.installations.paths=/opt/jdk/current
           kotlin.daemon.jvmargs=-Xmx${KOTLIN_DAEMON_XMX}
           EOF
           cat "$IDROID_ROOT/var/root/.gradle/gradle.properties"
@@ -280,6 +292,8 @@ jobs:
           set -euo pipefail
 
           export JAVA_HOME=/opt/jdk/current
+          export ANDROID_HOME=/opt/android-sdk
+          export ANDROID_SDK_ROOT=/opt/android-sdk
           export PATH="/opt/homebrew/bin:/opt/jdk/current/bin:/opt/tools/bin:${PATH}"
           export GRADLE_USER_HOME=/var/root/.gradle
           export KONAN_DATA_DIR=/var/root/.konan
@@ -289,26 +303,19 @@ jobs:
           /usr/bin/uname -a
           df -h / /work/workspace || true
           xcodebuild -version
-          xcrun --sdk macosx --show-sdk-path
+          MACOSX_SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          echo "MACOSX_SDKROOT=$MACOSX_SDKROOT"
           xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path || echo "WARN: iphonesimulator SDK not found"
+          for tool in patch ar strip; do
+            echo "$tool: $(command -v "$tool" || echo MISSING)"
+          done
+          for xtool in ictool actool ibtool xcstringstool; do
+            echo "$xtool: $(xcrun --find "$xtool" 2>/dev/null || echo MISSING)"
+          done
           python3 --version
           meson --version
           ninja --version
-
-          if [ ! -x /opt/tools/bin/pkg-config ]; then
-            echo "=== Building static pkgconf (pkg-config) inside guest ==="
-            rm -rf /tmp/pkgconf-build
-            meson setup /tmp/pkgconf-build /work/pkgconf-src \
-              --buildtype=release \
-              -Ddefault_library=static \
-              -Dtests=disabled
-            ninja -C /tmp/pkgconf-build pkgconf
-            cp /tmp/pkgconf-build/pkgconf /opt/tools/bin/pkgconf
-            chmod +x /opt/tools/bin/pkgconf
-            ln -sfn pkgconf /opt/tools/bin/pkg-config
-            rm -rf /tmp/pkgconf-build /work/pkgconf-src
-          fi
-          pkg-config --version
 
           echo "=== Stage 1: Verify macOS ARM64 Zulu JDK 25 ==="
           java -version
@@ -337,9 +344,41 @@ jobs:
           java -cp /tmp/java-smoke Smoke
           rm -rf /tmp/java-smoke
 
+          if [ ! -x /opt/tools/bin/pkg-config ]; then
+            echo "=== Stage 2: Building static pkgconf (pkg-config) inside guest ==="
+            rm -rf /tmp/pkgconf-build
+            if ! SDKROOT="$MACOSX_SDKROOT" meson setup /tmp/pkgconf-build /work/pkgconf-src \
+              --buildtype=release \
+              -Ddefault_library=static \
+              -Dtests=disabled; then
+              cat /tmp/pkgconf-build/meson-logs/meson-log.txt || true
+              exit 1
+            fi
+            SDKROOT="$MACOSX_SDKROOT" ninja -C /tmp/pkgconf-build pkgconf
+            cp /tmp/pkgconf-build/pkgconf /opt/tools/bin/pkgconf
+            chmod +x /opt/tools/bin/pkgconf
+            ln -sfn pkgconf /opt/tools/bin/pkg-config
+            rm -rf /tmp/pkgconf-build /work/pkgconf-src
+          fi
+          pkg-config --version
+
+          if [ "$1" = "jvm-smoke" ]; then
+            echo "=== Stage 2b: Verify bare xcrun clang/ar ObjC compile ==="
+            mkdir -p /tmp/objc-smoke
+            cat <<'OBJC' > /tmp/objc-smoke/smoke.m
+          #import <Foundation/Foundation.h>
+          int podaura_objc_smoke(void) { return (int)[NSString stringWithUTF8String:"ok"].length; }
+          OBJC
+            xcrun clang -arch arm64 -fobjc-arc -fblocks -mmacosx-version-min=12.0 \
+              -c /tmp/objc-smoke/smoke.m -o /tmp/objc-smoke/smoke.o
+            xcrun ar rcs /tmp/objc-smoke/libsmoke.a /tmp/objc-smoke/smoke.o
+            ls -lh /tmp/objc-smoke/libsmoke.a
+            rm -rf /tmp/objc-smoke
+          fi
+
           cd /work/workspace
 
-          echo "=== Stage 2: Verify Gradle inside ikernel ==="
+          echo "=== Stage 3: Verify Gradle inside ikernel ==="
           ./gradlew --version --no-daemon
 
           case "$1" in
@@ -371,6 +410,8 @@ jobs:
                 -archivePath /work/out/PodAura.xcarchive \
                 ARCHS=arm64 \
                 JAVA_HOME=/opt/jdk/current \
+                ANDROID_HOME=/opt/android-sdk \
+                ANDROID_SDK_ROOT=/opt/android-sdk \
                 GRADLE_USER_HOME=/var/root/.gradle \
                 KONAN_DATA_DIR=/var/root/.konan \
                 CODE_SIGNING_ALLOWED=NO \
