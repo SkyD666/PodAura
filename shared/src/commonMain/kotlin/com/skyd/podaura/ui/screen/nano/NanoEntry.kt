@@ -21,7 +21,18 @@ data object NanoRoute : NavKey
 data object AssistantSettingsRoute : NavKey
 
 internal fun EntryProviderScope<NavKey>.nanoEntries() {
-    miniPlayerEntry<NanoRoute> { NanoEntry() }
+    miniPlayerEntry<NanoRoute> { NanoEntry(onBack = BackInvoker()) }
+    nanoSettingsEntry()
+}
+
+internal fun EntryProviderScope<NavKey>.nanoWindowEntries(
+    onNavigate: (NavKey) -> Unit,
+) {
+    entry<NanoRoute> { NanoEntry(onBack = null, onNavigate = onNavigate) }
+    nanoSettingsEntry()
+}
+
+private fun EntryProviderScope<NavKey>.nanoSettingsEntry() {
     entry<AssistantSettingsRoute> {
         val pages = koinInject<NanoPages>()
         pages.settings(BackInvoker())
@@ -29,23 +40,31 @@ internal fun EntryProviderScope<NavKey>.nanoEntries() {
 }
 
 @Composable
-private fun NanoEntry() {
+private fun NanoEntry(
+    onBack: (() -> Unit)?,
+    onNavigate: ((NavKey) -> Unit)? = null,
+) {
     val pages = koinInject<NanoPages>()
     val backStack = LocalNavBackStack.current
+    val navigate: (NavKey) -> Unit = onNavigate ?: { backStack.add(it) }
     pages.chat(
         NanoChatCallbacks(
-            onBack = BackInvoker(),
-            onSettings = { backStack.add(AssistantSettingsRoute) },
+            onBack = onBack,
+            onSettings = {
+                if (backStack.lastOrNull() != AssistantSettingsRoute) {
+                    backStack.add(AssistantSettingsRoute)
+                }
+            },
             onSearch = {
-                backStack.add(
+                navigate(
                     SearchRoute.Article(
                         feedUrls = emptyList(),
                         groupIds = emptyList(),
-                        articleIds = emptyList()
+                        articleIds = emptyList(),
                     )
                 )
             },
-            navigate = { backStack.add(it) },
+            navigate = navigate,
             formatDate = { millis -> millis.toDateTimeString() },
         ),
     )

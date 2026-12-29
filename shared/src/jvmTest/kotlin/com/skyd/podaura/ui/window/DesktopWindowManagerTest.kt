@@ -130,6 +130,35 @@ class DesktopWindowManagerTest {
     }
 
     @Test
+    fun openingNanoTwiceKeepsOneWindowAndRequestsActivation() {
+        val manager = DesktopWindowManager()
+
+        manager.openOrActivate(DesktopWindowSpec.Nano)
+        val firstActivation = manager.windows.single { it.id == DesktopWindowId.Nano }
+            .activationToken
+
+        manager.openOrActivate(DesktopWindowSpec.Nano)
+        val nanoEntries = manager.windows.filter { it.id == DesktopWindowId.Nano }
+
+        assertEquals(1, nanoEntries.size)
+        assertTrue(nanoEntries.single().activationToken > firstActivation)
+    }
+
+    @Test
+    fun closingNanoDoesNotAffectMainOrPlayerWindows() {
+        val manager = DesktopWindowManager()
+        manager.openOrActivate(DesktopWindowSpec.Player)
+        manager.openOrActivate(DesktopWindowSpec.Nano)
+
+        manager.close(DesktopWindowId.Nano)
+
+        assertEquals(
+            listOf(DesktopWindowId.Main, DesktopWindowId.Player),
+            manager.windows.map { it.id },
+        )
+    }
+
+    @Test
     fun mainWindowCannotBeRemovedFromManager() {
         val manager = DesktopWindowManager()
 

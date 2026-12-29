@@ -59,8 +59,9 @@ import com.skyd.podaura.ui.local.LocalWindowSizeClass
 import com.skyd.podaura.ui.screen.about.AboutRoute
 import com.skyd.podaura.ui.screen.history.HistoryRoute
 import com.skyd.podaura.ui.screen.nano.NanoIcon
+import com.skyd.podaura.ui.screen.nano.NanoOpener
 import com.skyd.podaura.ui.screen.nano.NanoPages
-import com.skyd.podaura.ui.screen.nano.NanoRoute
+import com.skyd.podaura.ui.screen.nano.rememberNanoOpener
 import com.skyd.podaura.ui.screen.playlist.PlaylistRoute
 import com.skyd.podaura.ui.screen.settings.SettingsRoute
 import com.skyd.podaura.ui.screen.settings.data.importexport.ImportExportRoute
@@ -84,6 +85,7 @@ data object MoreRoute : NavKey
 fun MoreScreen() {
     val koin = getKoin()
     val nano = remember(koin) { koin.getOrNull<NanoPages>() }
+    val nanoOpener = rememberNanoOpener()
     val navBackStack = LocalNavBackStack.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -113,8 +115,13 @@ fun MoreScreen() {
         val colorScheme: ColorScheme = MaterialTheme.colorScheme
         var dataList by remember { mutableStateOf(emptyList<MoreBean>()) }
 
-        LaunchedEffect(nano, colorScheme) {
-            dataList = getMoreBeanList(colorScheme, navBackStack, nano)
+        LaunchedEffect(nano, nanoOpener, colorScheme) {
+            dataList = getMoreBeanList(
+                colorScheme = colorScheme,
+                navBackStack = navBackStack,
+                nano = nano,
+                nanoOpener = nanoOpener,
+            )
         }
 
         LazyVerticalGrid(
@@ -186,6 +193,7 @@ private suspend fun getMoreBeanList(
     colorScheme: ColorScheme,
     navBackStack: MutableList<NavKey>,
     nano: NanoPages?,
+    nanoOpener: NanoOpener,
 ): MutableList<MoreBean> {
     return mutableListOf(
         MoreBean(
@@ -237,7 +245,7 @@ private suspend fun getMoreBeanList(
                     iconTint = colorScheme.onSecondary,
                     shape = MaterialShapes.Circle,
                     shapeColor = colorScheme.secondary,
-                    action = { navBackStack.add(NanoRoute) },
+                    action = nanoOpener::open,
                 )
             )
         }

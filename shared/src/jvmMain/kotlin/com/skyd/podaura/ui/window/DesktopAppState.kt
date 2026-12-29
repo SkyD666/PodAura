@@ -6,6 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation3.runtime.NavKey
 import com.skyd.fundation.di.get
 import com.skyd.podaura.ui.component.navigation.ExternalUrlHandler
 import com.skyd.podaura.ui.component.navigation.ExternalUrlHandler.UrlData
@@ -17,10 +18,14 @@ import com.skyd.podaura.ui.player.PlayerViewModel
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
 import com.skyd.podaura.ui.player.jumper.PlayDataMode
 import io.github.vinceglb.filekit.PlatformFile
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 sealed interface DesktopWindowId {
     data object Main : DesktopWindowId
     data object Player : DesktopWindowId
+    data object Nano : DesktopWindowId
     data class ImagePreview(val image: String) : DesktopWindowId
 }
 
@@ -33,6 +38,10 @@ sealed interface DesktopWindowSpec {
 
     data object Player : DesktopWindowSpec {
         override val id: DesktopWindowId = DesktopWindowId.Player
+    }
+
+    data object Nano : DesktopWindowSpec {
+        override val id: DesktopWindowId = DesktopWindowId.Nano
     }
 
     data class ImagePreview(val image: String, val title: String? = null) : DesktopWindowSpec {
@@ -116,6 +125,9 @@ class DesktopAppState internal constructor(
 ) : PlayerSession {
     private val playerEntry =
         PlatformPlayerEntry(windowManager, playerWindowController, hasAcceptedTerms)
+    private val mainRouteChannel = Channel<NavKey>(Channel.UNLIMITED)
+    internal val mainRouteRequests: Flow<NavKey> = mainRouteChannel.receiveAsFlow()
+
     override val coordinator: PlayerCoordinator?
         get() = playerWindowController.coordinator
 
@@ -136,12 +148,21 @@ class DesktopAppState internal constructor(
 
     suspend fun shutdown() {
         windowManager.close(DesktopWindowId.Player)
+        windowManager.close(DesktopWindowId.Nano)
         playerWindowController.shutdown()
     }
 
     override fun destroySession() {
         windowManager.close(DesktopWindowId.Player)
         playerWindowController.destroy()
+    }
+
+    fun openNano() {
+        windowManager.openOrActivate(DesktopWindowSpec.Nano)
+    }
+
+    fun closeNano() {
+        windowManager.close(DesktopWindowId.Nano)
     }
 
     fun openImagePreview(image: String, title: String? = null) {
@@ -154,6 +175,11 @@ class DesktopAppState internal constructor(
 
     fun openMainPage(deeplink: String) {
         ExternalUrlHandler.onNewUrl(UrlData(url = deeplink))
+        windowManager.activate(DesktopWindowId.Main)
+    }
+
+    fun openMainRoute(route: NavKey) {
+        mainRouteChannel.trySend(route)
         windowManager.activate(DesktopWindowId.Main)
     }
 }

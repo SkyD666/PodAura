@@ -21,6 +21,13 @@ class NanoNavigationTest {
     }
 
     @Test
+    fun windowEntriesOmitMiniPlayerMetadata() {
+        val entries = entryProvider<NavKey> { nanoWindowEntries(onNavigate = {}) }
+        assertFalse(entries(NanoRoute).metadata.hasMiniPlayerMetadata())
+        assertFalse(entries(AssistantSettingsRoute).metadata.hasMiniPlayerMetadata())
+    }
+
+    @Test
     fun routeKeysRoundTripWithShortNames() {
         val json = Json { serializersModule = PodAuraSerializersModule }
         val serializer = PolymorphicSerializer(NavKey::class)

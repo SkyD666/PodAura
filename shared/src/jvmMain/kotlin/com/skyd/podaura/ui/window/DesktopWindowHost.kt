@@ -42,6 +42,12 @@ fun DesktopWindowHost(
             appState = appState,
         )
 
+        DesktopWindowSpec.Nano -> NanoWindow(
+            entry = entry,
+            mainWindowState = mainWindowState,
+            appState = appState,
+        )
+
         is DesktopWindowSpec.ImagePreview -> ImagePreviewWindow(
             entry = entry,
             spec = spec,
@@ -67,7 +73,7 @@ private fun MainWindow(
             combine(
                 dataStore.flowOf(BackgroundPlayPreference),
                 snapshotFlow { appState.coordinator to appState.isFullPlayerVisible },
-            ) { background, (coordinator, visible) ->
+            ) { background, [coordinator, visible] ->
                 !background && coordinator != null && !visible
             }.collect { shouldClose ->
                 if (shouldClose) appState.destroySession()
