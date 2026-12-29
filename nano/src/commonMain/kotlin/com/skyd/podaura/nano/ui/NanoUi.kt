@@ -1,9 +1,21 @@
 package com.skyd.podaura.nano.ui
 
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_content_unreadable
 import com.skyd.nano.resources.nano_preparing
@@ -19,6 +31,7 @@ import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.core.UnreadableContent
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.contentPartKey
+import kotlinx.coroutines.flow.drop
 import org.jetbrains.compose.resources.stringResource
 
 internal class NanoCardViewport(
@@ -124,3 +137,53 @@ internal fun nanoContentKeys(
             ?.itemKeys(turnId = keyPrefix, content = content, showFallbackText = showFallbackText)
             ?: listOf("$keyPrefix-unknown-content")
     }
+
+// Workaround for material3 1.13.0 where OutlinedTextFieldDefaults.tonalColors() still fills
+// containers with OnPrimary instead of transparent (fixed upstream in I79be4).
+@Composable
+internal fun expressiveOutlinedTextFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.tonalColors().copy(
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent,
+        disabledContainerColor = Color.Transparent,
+    )
+
+@Composable
+internal fun rememberSyncedTextFieldState(
+    value: String,
+    onValueChange: (String) -> Unit,
+): TextFieldState {
+    val state = remember { TextFieldState(initialText = value) }
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val pendingLocalEdits = remember { ArrayDeque<String>() }
+    var ignoredSyncText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }
+            .drop(1)
+            .collect { currentText ->
+                if (currentText == ignoredSyncText) {
+                    ignoredSyncText = null
+                } else {
+                    ignoredSyncText = null
+                    pendingLocalEdits.addLast(currentText)
+                    latestOnValueChange(currentText)
+                }
+            }
+    }
+
+    LaunchedEffect(value) {
+        val echoIndex = pendingLocalEdits.indexOf(value)
+        if (echoIndex >= 0) {
+            repeat(echoIndex + 1) { pendingLocalEdits.removeFirst() }
+        } else {
+            pendingLocalEdits.clear()
+            if (state.text.toString() != value) {
+                ignoredSyncText = value
+                state.setTextAndPlaceCursorAtEnd(value)
+            }
+        }
+    }
+
+    return state
+}

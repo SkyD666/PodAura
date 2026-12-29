@@ -18,6 +18,12 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -42,7 +48,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
@@ -52,6 +60,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -65,8 +74,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +95,7 @@ import com.skyd.podaura.model.preference.language.AppLanguagePreference
 import com.skyd.podaura.model.repository.translation.DeepLTranslationProvider
 import com.skyd.podaura.model.repository.translation.GoogleTranslationProvider
 import com.skyd.podaura.ui.component.AnimatedDismissModalBottomSheet
+import com.skyd.podaura.ui.component.expressiveOutlinedTextFieldColors
 import com.skyd.podaura.ui.screen.settings.language.AppLanguageRoute
 import com.skyd.podaura.ui.screen.translation.translationErrorText
 import com.skyd.settings.BaseSettingsItem
@@ -397,8 +405,10 @@ private fun TranslationProfileEditor(
     onMakeDefault: (() -> Unit)?,
     onDelete: (() -> Unit)?,
 ) {
-    var name by remember(profile?.id) { mutableStateOf(profile?.name.orEmpty()) }
-    var apiKey by remember(profile?.id) { mutableStateOf("") }
+    val nameState = remember(profile?.id) { TextFieldState(initialText = profile?.name.orEmpty()) }
+    val name = nameState.text.toString()
+    val apiKeyState = remember(profile?.id) { TextFieldState() }
+    val apiKey = apiKeyState.text.toString()
     var apiKeyVisible by remember(profile?.id) { mutableStateOf(false) }
     var providerType by remember(profile?.id) {
         mutableStateOf(
@@ -416,9 +426,12 @@ private fun TranslationProfileEditor(
                 ?: providerOption.defaultTargetLanguage
         )
     }
-    var timeoutSeconds by remember(profile?.id) {
-        mutableStateOf(((profile?.requestTimeoutMillis ?: 60_000L) / 1000L).toString())
+    val timeoutSecondsState = remember(profile?.id) {
+        TextFieldState(
+            initialText = ((profile?.requestTimeoutMillis ?: 60_000L) / 1000L).toString(),
+        )
     }
+    val timeoutSeconds = timeoutSecondsState.text.toString()
     var enabled by remember(profile?.id, profile?.enabled) {
         mutableStateOf(profile?.enabled ?: true)
     }
@@ -437,7 +450,7 @@ private fun TranslationProfileEditor(
     val hasCredential = apiKey.isNotBlank() ||
             (profile?.providerType == providerType && profile.credentialId != null)
     val valid = name.isNotBlank() && hasCredential &&
-            timeout != null && timeout in 5L .. 120L && providerConfig != null
+            timeout != null && timeout in 5L..120L && providerConfig != null
     val draftProfile = timeout?.takeIf { valid }?.let { validTimeout ->
         TranslationProfile(
             id = draftId,
@@ -526,11 +539,13 @@ private fun TranslationProfileEditor(
                 }
             }
             OutlinedTextField(
+                state = nameState,
                 modifier = Modifier.fillMaxWidth(),
-                value = name,
-                onValueChange = { name = it },
+                labelPosition = TextFieldLabelPosition.Inside(),
                 label = { Text(stringResource(Res.string.translation_profile_name)) },
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                shape = OutlinedTextFieldDefaults.roundedShape,
+                colors = expressiveOutlinedTextFieldColors(),
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -546,17 +561,17 @@ private fun TranslationProfileEditor(
                     onValueChange = { option ->
                         if (option.type != providerType) {
                             providerType = option.type
-                            apiKey = ""
+                            apiKeyState.clearText()
                             if (targetLanguage !in option.targetLanguages) {
                                 targetLanguage = option.defaultTargetLanguage
                             }
                         }
                     },
                 )
-                OutlinedTextField(
+                OutlinedSecureTextField(
+                    state = apiKeyState,
                     modifier = Modifier.weight(0.6f),
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
+                    labelPosition = TextFieldLabelPosition.Inside(),
                     label = {
                         Text(
                             text = stringResource(Res.string.translation_api_key),
@@ -564,7 +579,9 @@ private fun TranslationProfileEditor(
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    placeholder = if (profile == null) null else {
+                    placeholder = if (profile == null) {
+                        null
+                    } else {
                         {
                             Text(
                                 text = stringResource(Res.string.translation_api_key_keep),
@@ -573,10 +590,10 @@ private fun TranslationProfileEditor(
                             )
                         }
                     },
-                    visualTransformation = if (apiKeyVisible) {
-                        VisualTransformation.None
+                    textObfuscationMode = if (apiKeyVisible) {
+                        TextObfuscationMode.Visible
                     } else {
-                        PasswordVisualTransformation()
+                        TextObfuscationMode.Hidden
                     },
                     trailingIcon = {
                         IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
@@ -596,7 +613,8 @@ private fun TranslationProfileEditor(
                             )
                         }
                     },
-                    singleLine = true,
+                    shape = OutlinedTextFieldDefaults.roundedShape,
+                    colors = expressiveOutlinedTextFieldColors(),
                 )
             }
             if (providerType == TranslationProviderType.DeepL) {
@@ -640,9 +658,9 @@ private fun TranslationProfileEditor(
                     onValueChange = { targetLanguage = it },
                 )
                 OutlinedTextField(
+                    state = timeoutSecondsState,
                     modifier = Modifier.weight(0.42f),
-                    value = timeoutSeconds,
-                    onValueChange = { timeoutSeconds = it.filter(Char::isDigit) },
+                    labelPosition = TextFieldLabelPosition.Inside(),
                     label = {
                         Text(
                             text = stringResource(Res.string.translation_timeout),
@@ -651,8 +669,16 @@ private fun TranslationProfileEditor(
                         )
                     },
                     suffix = { Text("s") },
+                    inputTransformation = InputTransformation {
+                        val filtered = asCharSequence().filter(Char::isDigit)
+                        if (filtered.length != length) {
+                            replace(0, length, filtered)
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    shape = OutlinedTextFieldDefaults.roundedShape,
+                    colors = expressiveOutlinedTextFieldColors(),
                 )
             }
             ToggleRow(
@@ -697,13 +723,20 @@ private fun <T> CompactDropdownField(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val displayText = optionLabel(value)
+    val textFieldState = remember { TextFieldState(initialText = displayText) }
+    LaunchedEffect(displayText) {
+        if (textFieldState.text.toString() != displayText) {
+            textFieldState.setTextAndPlaceCursorAtEnd(displayText)
+        }
+    }
     Box(modifier) {
         OutlinedTextField(
+            state = textFieldState,
             modifier = Modifier.fillMaxWidth(),
-            value = optionLabel(value),
-            onValueChange = {},
             readOnly = true,
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            labelPosition = TextFieldLabelPosition.Inside(),
             label = {
                 Text(
                     text = label,
@@ -714,6 +747,8 @@ private fun <T> CompactDropdownField(
             trailingIcon = {
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
             },
+            shape = OutlinedTextFieldDefaults.roundedShape,
+            colors = expressiveOutlinedTextFieldColors(),
         )
         Spacer(
             modifier = Modifier

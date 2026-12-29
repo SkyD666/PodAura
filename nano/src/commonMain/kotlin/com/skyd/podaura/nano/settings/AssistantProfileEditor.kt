@@ -27,8 +27,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircleOutline
@@ -52,10 +54,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,7 +108,9 @@ import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantProtocol
 import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.normalizeAssistantBaseUrl
+import com.skyd.podaura.nano.ui.expressiveOutlinedTextFieldColors
 import com.skyd.podaura.nano.ui.nanoFailureText
+import com.skyd.podaura.nano.ui.rememberSyncedTextFieldState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -180,7 +187,7 @@ internal fun AssistantProfileEditor(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    OutlinedTextField(
+                    val baseUrlState = rememberSyncedTextFieldState(
                         value = state.baseUrl,
                         onValueChange = { value ->
                             val recipient = runCatching {
@@ -194,11 +201,15 @@ internal fun AssistantProfileEditor(
                             }
                             dispatch(AssistantSettingsIntent.SetBaseUrl(value))
                         },
+                    )
+                    OutlinedTextField(
+                        state = baseUrlState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("nano_address"),
                         enabled = editable,
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        labelPosition = TextFieldLabelPosition.Inside(),
                         label = { Text(stringResource(Res.string.nano_base_url)) },
                         placeholder = { Text("https://api.example.com/v1") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -208,6 +219,8 @@ internal fun AssistantProfileEditor(
                         } else {
                             null
                         },
+                        shape = OutlinedTextFieldDefaults.roundedShape,
+                        colors = expressiveOutlinedTextFieldColors(),
                     )
                     SettingsChoice(
                         tag = "nano_protocol",
@@ -291,15 +304,21 @@ internal fun AssistantProfileEditor(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut(),
             ) {
-                OutlinedTextField(
+                val modelIdState = rememberSyncedTextFieldState(
                     value = state.modelId,
                     onValueChange = { dispatch(AssistantSettingsIntent.SetModelId(it)) },
+                )
+                OutlinedTextField(
+                    state = modelIdState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("nano_model_input"),
                     enabled = editable,
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    labelPosition = TextFieldLabelPosition.Inside(),
                     label = { Text(stringResource(Res.string.nano_model_id)) },
+                    shape = OutlinedTextFieldDefaults.roundedShape,
+                    colors = expressiveOutlinedTextFieldColors(),
                 )
             }
 
@@ -346,6 +365,7 @@ internal fun AssistantProfileEditor(
                     .fillMaxWidth()
                     .testTag("nano_key"),
                 enabled = editable,
+                labelPosition = TextFieldLabelPosition.Inside(),
                 label = { Text(stringResource(Res.string.nano_api_key)) },
                 trailingIcon = {
                     IconButton(
@@ -389,18 +409,26 @@ internal fun AssistantProfileEditor(
                 } else {
                     null
                 },
+                shape = OutlinedTextFieldDefaults.roundedShape,
+                colors = expressiveOutlinedTextFieldColors(),
             )
 
-            OutlinedTextField(
+            val profileNameState = rememberSyncedTextFieldState(
                 value = state.name,
                 onValueChange = { dispatch(AssistantSettingsIntent.SetName(it)) },
+            )
+            OutlinedTextField(
+                state = profileNameState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("nano_profile_name"),
+                labelPosition = TextFieldLabelPosition.Inside(),
                 label = { Text(stringResource(Res.string.nano_profile_name)) },
                 placeholder = { Text(state.modelId) },
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = editable,
+                shape = OutlinedTextFieldDefaults.roundedShape,
+                colors = expressiveOutlinedTextFieldColors(),
             )
 
             if (state.showActivateToggle) {
@@ -655,6 +683,12 @@ internal fun SettingsChoice(
     onSelect: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val textFieldState = remember { TextFieldState(initialText = selected) }
+    LaunchedEffect(selected) {
+        if (textFieldState.text.toString() != selected) {
+            textFieldState.setTextAndPlaceCursorAtEnd(selected)
+        }
+    }
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = {
@@ -664,12 +698,15 @@ internal fun SettingsChoice(
         },
     ) {
         OutlinedTextField(
-            value = selected,
-            onValueChange = {},
+            state = textFieldState,
             readOnly = true,
             enabled = enabled,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            labelPosition = TextFieldLabelPosition.Inside(),
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            shape = OutlinedTextFieldDefaults.roundedShape,
+            colors = expressiveOutlinedTextFieldColors(),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(tag)

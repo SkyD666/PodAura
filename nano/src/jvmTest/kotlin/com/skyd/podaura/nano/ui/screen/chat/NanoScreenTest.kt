@@ -136,6 +136,8 @@ import com.skyd.nano.resources.nano_open_search
 import com.skyd.nano.resources.nano_preparing
 import com.skyd.nano.resources.nano_retry
 import com.skyd.nano.resources.nano_settings_title
+import compone.shared.generated.resources.Res as ComponeRes
+import compone.shared.generated.resources.back
 import io.github.vinceglb.filekit.PlatformFile
 import java.io.File
 import java.nio.file.Files
@@ -1394,6 +1396,25 @@ class NanoScreenTest {
         }
     }
 
+    @Test
+    fun omitsTopBarBackButtonWhenOnBackIsNullWhileKeepingHistoryBack() =
+        runDesktopComposeUiTest(width = 480, height = 800) {
+            Fixture().use { fixture ->
+                var showBack by mutableStateOf(true)
+                setContent { fixture.Screen(showBack = showBack) }
+                waitForIdle()
+                onNodeWithContentDescription(fixture.backLabel).assertIsDisplayed()
+
+                showBack = false
+                waitForIdle()
+                onNodeWithContentDescription(fixture.backLabel).assertDoesNotExist()
+
+                onNodeWithTag("nano_history_open").performClick()
+                waitForIdle()
+                onNodeWithTag("nano_history_back").assertIsDisplayed()
+            }
+        }
+
     private fun DesktopComposeUiTest.assertComposerFits(width: Int, height: Int, action: String = "nano_send") {
         for (tag in listOf("nano_composer", action)) {
             val node = onNodeWithTag(tag).assertIsDisplayed()
@@ -1475,13 +1496,14 @@ class NanoScreenTest {
         var deleteStopLabel = ""
         var saveLabel = ""
         var retrySaveLabel = ""
+        var backLabel = ""
         private val formatArticleDate: (Long) -> String = { millis ->
             formattedDate = millis
             FORMATTED_DATE
         }
 
         @Composable
-        fun Screen(dark: Boolean = false, fontScale: Float = 1f) {
+        fun Screen(dark: Boolean = false, fontScale: Float = 1f, showBack: Boolean = true) {
             val backStack = rememberNavBackStack(
                 SavedStateConfiguration {
                     serializersModule = SerializersModule {
@@ -1512,11 +1534,16 @@ class NanoScreenTest {
                     deleteStopLabel = stringResource(Res.string.nano_delete_stop)
                     saveLabel = stringResource(Res.string.nano_save)
                     retrySaveLabel = stringResource(Res.string.nano_retry_save)
+                    backLabel = stringResource(ComponeRes.string.back)
                     Surface {
                         NanoScreen(
                             viewModel = viewModel,
                             formatDate = formatArticleDate,
-                            onBack = {},
+                            onBack = if (showBack) {
+                                {}
+                            } else {
+                                null
+                            },
                             onSettings = { settingsOpened++ },
                             onAction = { _, action ->
                                 if (action is ArticleSearchAction.OpenArticle) openedArticle = action.articleId

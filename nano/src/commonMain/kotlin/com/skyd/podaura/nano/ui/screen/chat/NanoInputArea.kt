@@ -167,12 +167,10 @@ private fun MessageInputBox(
                     },
                 placeholder = { Text(hint) }, minLines = 1, maxLines = 5,
                 textStyle = MaterialTheme.typography.bodyLarge,
-                colors = TextFieldDefaults.colors(
+                colors = TextFieldDefaults.tonalColors().copy(
                     focusedContainerColor = Color.Transparent,
                     unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
+                    disabledContainerColor = Color.Transparent,
                 ),
             )
             Row(

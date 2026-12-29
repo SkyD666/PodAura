@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.skyd.compone.component.BackIcon
 import com.skyd.compone.component.ComponeIconButton
-import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.pointerOnBack
@@ -48,7 +48,7 @@ internal fun NanoChatLayout(
     conversations: AssistantConversationsState,
     canNewConversation: Boolean,
     dispatch: (NanoIntent) -> Unit,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onOpenHistory: () -> Unit,
     windowInsets: WindowInsets,
     content: @Composable (PaddingValues) -> Unit,
@@ -83,8 +83,12 @@ internal fun NanoChatLayout(
                         )
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        ComponeScaffold(
-                            modifier = Modifier.pointerOnBack(onBack = onBack),
+                        Scaffold(
+                            modifier = if (onBack != null) {
+                                Modifier.pointerOnBack(onBack = onBack)
+                            } else {
+                                Modifier
+                            },
                             topBar = {
                                 ComponeTopBar(
                                     style = ComponeTopBarStyle.Small,
@@ -94,7 +98,11 @@ internal fun NanoChatLayout(
                                             style = MaterialTheme.typography.titleLarge
                                         )
                                     },
-                                    navigationIcon = { BackIcon(onClick = onBack) },
+                                    navigationIcon = {
+                                        if (onBack != null) {
+                                            BackIcon(onClick = onBack)
+                                        }
+                                    },
                                     actions = {
                                         if (!wide) {
                                             ComponeIconButton(

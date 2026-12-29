@@ -43,7 +43,7 @@ import kotlin.uuid.Uuid
 fun NanoScreen(
     viewModel: NanoViewModel,
     formatDate: (Long) -> String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onSettings: () -> Unit,
     onAction: (conversationId: Uuid, action: AssistantAction) -> Unit,
     onSearch: () -> Unit,
@@ -100,7 +100,7 @@ fun NanoScreen(
                 }
             }
 
-            NanoEvent.Back -> onBack()
+            NanoEvent.Back -> onBack?.invoke()
             NanoEvent.OpenSettings -> onSettings()
             NanoEvent.OpenSearch -> onSearch()
             is NanoEvent.Action -> {
@@ -149,7 +149,7 @@ fun NanoScreen(
         conversations = uiState.conversations,
         canNewConversation = state.turns.isNotEmpty() || state.draft.isNotEmpty(),
         dispatch = dispatch,
-        onBack = ::back,
+        onBack = onBack?.let { ::back },
         onOpenHistory = {
             followLatest = !editor.list.canScrollForward
             hideKeyboard()

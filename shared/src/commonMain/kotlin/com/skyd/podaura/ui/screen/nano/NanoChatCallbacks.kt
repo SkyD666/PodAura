@@ -4,7 +4,7 @@ import androidx.navigation3.runtime.NavKey
 
 /** Host actions and date formatting supplied to the chat page. */
 class NanoChatCallbacks(
-    val onBack: () -> Unit,
+    val onBack: (() -> Unit)?,
     val onSettings: () -> Unit,
     val onSearch: () -> Unit,
     val navigate: (NavKey) -> Unit,

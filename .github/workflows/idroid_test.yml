@@ -1,0 +1,481 @@
+name: iDroid Experimental Build Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target to test on ubuntu-24.04-arm via iDroid
+        type: choice
+        default: jvm-smoke
+        options:
+          - jvm-smoke
+          - native-macos-arm64
+          - ios-arm64
+          - all
+      gradle_xmx:
+        description: Gradle JVM max heap inside iDroid (e.g. 6G, 8G)
+        type: string
+        default: '6G'
+      kotlin_daemon_xmx:
+        description: Kotlin daemon max heap inside iDroid (e.g. 2G, 3G)
+        type: string
+        default: '2G'
+      guest_timeout_seconds:
+        description: Timeout in seconds for the guest build command
+        type: string
+        default: '4800'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan iDroid test matrix
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
+    steps:
+      - name: Select targets
+        id: select
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_TARGET" in
+            all)
+              echo 'targets=["native-macos-arm64","ios-arm64"]' >> "$GITHUB_OUTPUT"
+              ;;
+            jvm-smoke|native-macos-arm64|ios-arm64)
+              printf 'targets=["%s"]\n' "$INPUT_TARGET" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "Unsupported target: $INPUT_TARGET" >&2
+              exit 1
+              ;;
+          esac
+
+  test:
+    name: iDroid (${{ matrix.target }})
+    needs: plan
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      IDROID_WORK: /tmp/idroid-work
+      IDROID_ROOT: /tmp/idroid-work/root
+      NINJA_VERSION: '1.13.2'
+      MESON_VERSION: '1.13.1'
+      PKGCONF_VERSION: '2.3.0'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Read Artifact Version
+        shell: bash
+        env:
+          VERSION_FILE: gradle.properties
+          VERSION_PROPERTY: ${{ matrix.target == 'ios-arm64' && 'versionForIos' || 'versionForDesktop' }}
+        run: |
+          set -euo pipefail
+          ARTIFACT_VERSION=$(sed -n "s/^${VERSION_PROPERTY}=//p" "$VERSION_FILE" | tr -d '\r')
+          test -n "$ARTIFACT_VERSION"
+          echo "ARTIFACT_VERSION=$ARTIFACT_VERSION" >> "$GITHUB_ENV"
+
+      - name: Report initial runner resources
+        shell: bash
+        run: |
+          uname -a
+          nproc
+          free -h
+          df -h
+
+      - name: Provision Apple Xcode 27.3 on ARM64 Linux (iDroid)
+        id: xcode
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          work-dir: /tmp/idroid-work
+          free-disk-space: "true"
+          enable-network: "true"
+          mount-workspace: "true"
+          prepare-swiftpm: "false"
+          toolchain-extras-asset: ${{ matrix.target == 'ios-arm64' && 'xcode-27.3-metal.tar.zst' || '' }}
+
+      - name: Report resources after iDroid setup
+        shell: bash
+        run: |
+          free -h
+          df -h "$IDROID_WORK"
+
+      - name: Resolve macOS arm64 Zulu JDK 25 metadata
+        id: jdk-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, urllib.request
+
+          url = (
+              "https://api.azul.com/metadata/v1/zulu/packages/"
+              "?java_version=25&os=macos&arch=arm&archive_type=tar.gz"
+              "&java_package_type=jdk&javafx_bundled=false&crac_supported=false"
+              "&latest=true&release_status=ga&availability_types=CA"
+          )
+          req = urllib.request.Request(url, headers={"User-Agent": "PodAura-CI"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              pkgs = json.load(resp)
+          assert pkgs, "No macOS arm64 Zulu JDK 25 package found"
+          pkg = pkgs[0]
+          print(f"uuid={pkg['package_uuid']}")
+          print(f"name={pkg['name']}")
+          print(f"url={pkg['download_url']}")
+          PY
+
+      - name: Restore guest JDK and build tools cache
+        id: tools-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/opt/jdk
+            /tmp/idroid-work/root/opt/tools
+          key: idroid-macos-tools-v1-${{ steps.jdk-meta.outputs.uuid }}-ninja-${{ env.NINJA_VERSION }}-meson-${{ env.MESON_VERSION }}-pkgconf-${{ env.PKGCONF_VERSION }}
+
+      - name: Install macOS arm64 Zulu JDK 25 into guest /opt/jdk
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          JDK_URL: ${{ steps.jdk-meta.outputs.url }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$IDROID_ROOT/opt/jdk"
+          TMP_JDK="$(mktemp -d)"
+          trap 'rm -rf "$TMP_JDK"' EXIT
+          curl -fsSL --retry 3 "$JDK_URL" -o "$TMP_JDK/zulu-jdk25.tar.gz"
+          tar -xzf "$TMP_JDK/zulu-jdk25.tar.gz" -C "$IDROID_ROOT/opt/jdk"
+
+          JAVA_BIN="$(find "$IDROID_ROOT/opt/jdk" -path '*/Contents/Home/bin/java' -type f | head -n1 || true)"
+          if [ -z "$JAVA_BIN" ]; then
+            JAVA_BIN="$(find "$IDROID_ROOT/opt/jdk" -path '*/bin/java' -type f | head -n1)"
+          fi
+          test -n "$JAVA_BIN"
+          JAVA_HOME_HOST="$(dirname "$(dirname "$JAVA_BIN")")"
+          REL_JAVA_HOME="${JAVA_HOME_HOST#${IDROID_ROOT}/opt/jdk/}"
+          ln -sfn "$REL_JAVA_HOME" "$IDROID_ROOT/opt/jdk/current"
+          ls -la "$IDROID_ROOT/opt/jdk/current/bin/java"
+
+      - name: Install Ninja, Meson, and pkgconf source into guest /opt/tools
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$IDROID_ROOT/opt/tools/bin" "$IDROID_ROOT/work"
+          TMP_TOOLS="$(mktemp -d)"
+          trap 'rm -rf "$TMP_TOOLS"' EXIT
+
+          curl -fsSL --retry 3 \
+            "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-mac.zip" \
+            -o "$TMP_TOOLS/ninja-mac.zip"
+          unzip -oq "$TMP_TOOLS/ninja-mac.zip" -d "$IDROID_ROOT/opt/tools/bin"
+          chmod +x "$IDROID_ROOT/opt/tools/bin/ninja"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/mesonbuild/meson/releases/download/${MESON_VERSION}/meson-${MESON_VERSION}.tar.gz" \
+            -o "$TMP_TOOLS/meson.tar.gz"
+          rm -rf "$IDROID_ROOT/opt/tools/meson"
+          mkdir -p "$IDROID_ROOT/opt/tools/meson"
+          tar -xzf "$TMP_TOOLS/meson.tar.gz" --strip-components=1 -C "$IDROID_ROOT/opt/tools/meson"
+          cat <<'EOF' > "$IDROID_ROOT/opt/tools/bin/meson"
+          #!/bin/sh
+          exec python3 /opt/tools/meson/meson.py "$@"
+          EOF
+          chmod +x "$IDROID_ROOT/opt/tools/bin/meson"
+
+          curl -fsSL --retry 3 \
+            "https://github.com/pkgconf/pkgconf/archive/refs/tags/pkgconf-${PKGCONF_VERSION}.tar.gz" \
+            -o "$TMP_TOOLS/pkgconf.tar.gz"
+          rm -rf "$IDROID_ROOT/work/pkgconf-src"
+          mkdir -p "$IDROID_ROOT/work/pkgconf-src"
+          tar -xzf "$TMP_TOOLS/pkgconf.tar.gz" --strip-components=1 -C "$IDROID_ROOT/work/pkgconf-src"
+
+      - name: Expose JDK and build tools in guest /opt/homebrew/bin
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$IDROID_ROOT/opt/homebrew/bin" "$IDROID_ROOT/var/root"
+          chmod u+rwx "$IDROID_ROOT/var/root" 2>/dev/null || true
+          for bin in "$IDROID_ROOT"/opt/jdk/current/bin/*; do
+            [ -e "$bin" ] || continue
+            base="$(basename "$bin")"
+            ln -sfn "../../jdk/current/bin/$base" "$IDROID_ROOT/opt/homebrew/bin/$base"
+          done
+          for tool in meson ninja pkgconf pkg-config; do
+            ln -sfn "../../tools/bin/$tool" "$IDROID_ROOT/opt/homebrew/bin/$tool"
+          done
+          ls -la "$IDROID_ROOT/opt/homebrew/bin" | head -n 30
+
+      - name: Cache Kotlin/Native toolchain inside guest
+        if: matrix.target != 'jvm-smoke'
+        uses: actions/cache@v6
+        with:
+          path: /tmp/idroid-work/root/var/root/.konan
+          key: idroid-macos-arm64-konan-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Pre-download pinned MPVKit sources on Linux host
+        if: matrix.target != 'jvm-smoke'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures, json, sys
+          sys.path.insert(0, "platform/apple/mpvkit")
+          from artifacts import DEST, HEADERS, MANIFEST, MPV, download
+
+          manifest = json.loads(MANIFEST.read_text())
+          downloads = DEST / "downloads"
+          downloads.mkdir(parents=True, exist_ok=True)
+          jobs = [
+              (manifest["caCertificate"], downloads / "cacert.pem"),
+              (MPV, downloads / "mpv-v0.41.0.tar.gz"),
+              (HEADERS, downloads / "vulkan-headers.tar.gz"),
+          ] + [
+              (item, downloads / f"{item['name']}.zip")
+              for item in manifest["artifacts"]
+          ]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(lambda pair: download(*pair), jobs))
+          print(f"Pre-downloaded {len(jobs)} MPVKit files into {downloads}")
+          PY
+          df -h "$IDROID_WORK"
+
+      - name: Configure Gradle properties inside guest
+        shell: bash
+        env:
+          GRADLE_XMX: ${{ inputs.gradle_xmx }}
+          KOTLIN_DAEMON_XMX: ${{ inputs.kotlin_daemon_xmx }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$IDROID_ROOT/var/root/.gradle"
+          cat <<EOF > "$IDROID_ROOT/var/root/.gradle/gradle.properties"
+          org.gradle.jvmargs=-Xmx${GRADLE_XMX} -XX:MaxMetaspaceSize=1G -Dfile.encoding=UTF-8
+          org.gradle.daemon=false
+          org.gradle.vfs.watch=false
+          org.gradle.workers.max=2
+          kotlin.daemon.jvmargs=-Xmx${KOTLIN_DAEMON_XMX}
+          EOF
+          cat "$IDROID_ROOT/var/root/.gradle/gradle.properties"
+
+      - name: Run build inside headless macOS guest (ikernel)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          GUEST_TIMEOUT: ${{ inputs.guest_timeout_seconds }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$IDROID_ROOT/work/out"
+          cat <<'EOF' > "$IDROID_ROOT/work/idroid-build.sh"
+          #!/bin/bash
+          set -euo pipefail
+
+          export JAVA_HOME=/opt/jdk/current
+          export PATH="/opt/homebrew/bin:/opt/jdk/current/bin:/opt/tools/bin:${PATH}"
+          export GRADLE_USER_HOME=/var/root/.gradle
+          export KONAN_DATA_DIR=/var/root/.konan
+
+          echo "=== Guest environment ==="
+          /usr/bin/sw_vers
+          /usr/bin/uname -a
+          df -h / /work/workspace || true
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-path
+          python3 --version
+          meson --version
+          ninja --version
+
+          if [ ! -x /opt/tools/bin/pkg-config ]; then
+            echo "=== Building static pkgconf (pkg-config) inside guest ==="
+            rm -rf /tmp/pkgconf-build
+            meson setup /tmp/pkgconf-build /work/pkgconf-src \
+              --buildtype=release \
+              -Ddefault_library=static \
+              -Dtests=disabled
+            ninja -C /tmp/pkgconf-build pkgconf
+            cp /tmp/pkgconf-build/pkgconf /opt/tools/bin/pkgconf
+            chmod +x /opt/tools/bin/pkgconf
+            ln -sfn pkgconf /opt/tools/bin/pkg-config
+            rm -rf /tmp/pkgconf-build /work/pkgconf-src
+          fi
+          pkg-config --version
+
+          echo "=== Stage 1: Verify macOS ARM64 Zulu JDK 25 ==="
+          java -version
+          mkdir -p /tmp/java-smoke
+          cat <<'JAVA' > /tmp/java-smoke/Smoke.java
+          import java.nio.file.*;
+          public class Smoke {
+            public static void main(String[] args) throws Exception {
+              long sum = 0;
+              for (int i = 0; i < 200_000; i++) sum += (i * 31L) ^ (i >>> 3);
+              String text = null;
+              boolean caughtNpe = false;
+              try {
+                sum += text.length();
+              } catch (NullPointerException expected) {
+                caughtNpe = true;
+              }
+              System.out.println("JAVA_SMOKE_OK os=" + System.getProperty("os.name")
+                + " arch=" + System.getProperty("os.arch")
+                + " cpus=" + Runtime.getRuntime().availableProcessors()
+                + " npe=" + caughtNpe + " sum=" + sum);
+            }
+          }
+          JAVA
+          javac /tmp/java-smoke/Smoke.java
+          java -cp /tmp/java-smoke Smoke
+          rm -rf /tmp/java-smoke
+
+          cd /work/workspace
+
+          echo "=== Stage 2: Verify Gradle inside ikernel ==="
+          ./gradlew --version --no-daemon
+
+          case "$1" in
+            jvm-smoke)
+              echo "=== Running Gradle configuration smoke check ==="
+              ./gradlew :platform:tasks --group="compose desktop (native)" --no-daemon
+              ;;
+
+            native-macos-arm64)
+              echo "=== Building Native macOS arm64 .app bundle ==="
+              ./gradlew :platform:createDistributableNativeReleaseMacosArm64 --no-daemon
+              APP_BUNDLE="platform/build/compose/binaries/main/native-macosArm64-release-app-image/PodAura.app"
+              test -d "$APP_BUNDLE"
+              ls -la "$APP_BUNDLE/Contents/MacOS"
+              /usr/bin/file "$APP_BUNDLE/Contents/MacOS/PodAura"
+              /usr/bin/otool -L "$APP_BUNDLE/Contents/MacOS/PodAura" || true
+              ;;
+
+            ios-arm64)
+              echo "=== Archiving iOS arm64 app with xcodebuild ==="
+              rm -rf /work/out/PodAura.xcarchive /work/out/DerivedData
+              xcodebuild archive \
+                -project platform/ios/PodAura.xcodeproj \
+                -scheme PodAura \
+                -configuration Release \
+                -sdk iphoneos \
+                -destination 'generic/platform=iOS' \
+                -derivedDataPath /work/out/DerivedData \
+                -archivePath /work/out/PodAura.xcarchive \
+                ARCHS=arm64 \
+                JAVA_HOME=/opt/jdk/current \
+                GRADLE_USER_HOME=/var/root/.gradle \
+                KONAN_DATA_DIR=/var/root/.konan \
+                CODE_SIGNING_ALLOWED=NO \
+                CODE_SIGNING_REQUIRED=NO \
+                CODE_SIGNING_IDENTITY="" \
+                CODE_SIGN_ENTITLEMENTS="" \
+                DEVELOPMENT_TEAM=""
+              test -d /work/out/PodAura.xcarchive/Products/Applications/PodAura.app
+              ls -lh /work/out/PodAura.xcarchive/Products/Applications/PodAura.app
+              ;;
+
+            *)
+              echo "Unknown target: $1" >&2
+              exit 2
+              ;;
+          esac
+
+          echo "=== Guest disk usage after build ==="
+          df -h / /work/workspace || true
+          EOF
+          chmod +x "$IDROID_ROOT/work/idroid-build.sh"
+
+          "${{ steps.xcode.outputs.runner }}" \
+            --root "${{ steps.xcode.outputs.root }}" \
+            --ikernel "${{ steps.xcode.outputs.ikernel }}" \
+            --timeout "$GUEST_TIMEOUT" \
+            --log /tmp/ikernel-launchd.log \
+            -- /bin/bash /work/idroid-build.sh "$TARGET"
+
+      - name: Save guest JDK and build tools cache
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            /tmp/idroid-work/root/opt/jdk
+            /tmp/idroid-work/root/opt/tools
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+
+      - name: Setup rcodesign for Linux DMG packaging
+        if: matrix.target == 'native-macos-arm64'
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@v1
+        with:
+          skip-sdk: "true"
+
+      - name: Package, ad-hoc sign, and verify Native macOS DMG on Linux
+        if: matrix.target == 'native-macos-arm64'
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@v1
+        with:
+          app-name: PodAura
+          bundle-id: com.skyd.podaura
+          version: ${{ env.ARTIFACT_VERSION }}
+          min-macos-version: "12.0"
+          app-bundle: platform/build/compose/binaries/main/native-macosArm64-release-app-image/PodAura.app
+          strip-symbols: "false"
+          out-dir: platform/build/idroid-dist
+          build-dmg: "true"
+          dmg-out: platform/build/PodAura_${{ env.ARTIFACT_VERSION }}_macOS_arm64_Native_iDroid.dmg
+          codesign-identity: adhoc
+          verify: "true"
+
+      - name: Package unsigned iOS IPA on Linux
+        if: matrix.target == 'ios-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="$IDROID_ROOT/work/out/PodAura.xcarchive/Products/Applications/PodAura.app"
+          test -d "$APP_DIR"
+          rm -rf "$RUNNER_TEMP/Payload"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP_DIR" "$RUNNER_TEMP/Payload/"
+          ( cd "$RUNNER_TEMP" && zip -9 -r -y "$GITHUB_WORKSPACE/PodAura_${ARTIFACT_VERSION}_iOS_arm64_Unsigned_iDroid.ipa" Payload )
+          ls -lh "$GITHUB_WORKSPACE/PodAura_${ARTIFACT_VERSION}_iOS_arm64_Unsigned_iDroid.ipa"
+
+      - name: Upload Native macOS DMG (iDroid test)
+        if: matrix.target == 'native-macos-arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: PodAura_${{ env.ARTIFACT_VERSION }}_macOS_arm64_Native_iDroid
+          path: platform/build/PodAura_*_macOS_arm64_Native_iDroid.dmg
+          archive: false
+
+      - name: Upload iOS IPA (iDroid test)
+        if: matrix.target == 'ios-arm64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: PodAura_${{ env.ARTIFACT_VERSION }}_iOS_arm64_Unsigned_iDroid
+          path: PodAura_*_iOS_arm64_Unsigned_iDroid.ipa
+          archive: false
+
+      - name: Upload iDroid diagnostic logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: idroid-diagnostics-${{ matrix.target }}
+          path: |
+            /tmp/ikernel-launchd.log
+            /tmp/idroid-work/root/work/run.log
+          if-no-files-found: ignore
+
+      - name: Unmount guest workspace and report final disk usage
+        if: always()
+        env:
+          CLEANUP: ${{ steps.xcode.outputs.cleanup }}
+        run: |
+          if [ -n "$CLEANUP" ] && [ -f "$CLEANUP" ]; then
+            bash "$CLEANUP" || true
+          fi
+          df -h || true

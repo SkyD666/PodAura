@@ -13,7 +13,7 @@ import kotlin.uuid.Uuid
 /** Page content with host actions as callbacks; navigation and route types stay outside Nano. */
 @Composable
 fun NanoChat(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onSettings: () -> Unit,
     onSearch: () -> Unit,
     onAction: (conversationId: Uuid, action: AssistantAction) -> Unit,

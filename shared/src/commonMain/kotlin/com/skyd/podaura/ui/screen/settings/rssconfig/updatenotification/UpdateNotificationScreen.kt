@@ -21,6 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -38,11 +41,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +79,7 @@ import com.skyd.mvi.getDispatcher
 import com.skyd.podaura.model.bean.ArticleNotificationRuleBean
 import com.skyd.podaura.model.bean.group.GroupVo
 import com.skyd.podaura.ui.component.ClipboardTextField
+import com.skyd.podaura.ui.component.expressiveOutlinedTextFieldColors
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -557,7 +563,8 @@ private fun TargetPicker(
     onSelected: (List<String>) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberTextFieldState()
+    val query = queryState.text.toString()
     var pendingSelected by rememberSaveable { mutableStateOf(selected) }
     val allOptions = remember(options, selected) {
         options + selected.filterNot { it in options }.associateWith { it }
@@ -569,7 +576,7 @@ private fun TargetPicker(
         allOptions.filterValues { it.contains(query, ignoreCase = true) }.toList()
     }
     TextButton(onClick = {
-        query = ""
+        queryState.clearText()
         pendingSelected = selected
         open = true
     }) {
@@ -582,10 +589,13 @@ private fun TargetPicker(
             text = {
                 Column {
                     OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
+                        state = queryState,
+                        modifier = Modifier.fillMaxWidth(),
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        labelPosition = TextFieldLabelPosition.Inside(),
                         label = { Text(stringResource(Res.string.notification_search)) },
+                        shape = OutlinedTextFieldDefaults.roundedShape,
+                        colors = expressiveOutlinedTextFieldColors(),
                     )
                     TextButton(onClick = { pendingSelected = emptyList() }) {
                         Text(stringResource(Res.string.notification_unrestricted))
@@ -594,7 +604,7 @@ private fun TargetPicker(
                         items(
                             items = filteredOptions,
                             key = { it.first },
-                        ) { (id, label) ->
+                        ) { [id, label] ->
                             Row(
                                 Modifier
                                     .fillMaxWidth()

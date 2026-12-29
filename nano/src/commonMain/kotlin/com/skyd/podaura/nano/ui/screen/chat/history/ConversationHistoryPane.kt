@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material3.AlertDialog
@@ -19,9 +23,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +56,7 @@ import com.skyd.nano.resources.nano_save
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationsState
+import com.skyd.podaura.nano.ui.expressiveOutlinedTextFieldColors
 import com.skyd.podaura.nano.ui.screen.chat.NanoIntent
 import org.jetbrains.compose.resources.stringResource
 
@@ -167,24 +174,31 @@ internal fun ConversationHistoryPane(
         }
     }
     rename?.let { target ->
-        var title by remember(target.id) { mutableStateOf(target.title) }
+        val titleState = remember(target.id) { TextFieldState(initialText = target.title) }
+        val title = titleState.text.toString()
         AlertDialog(
             onDismissRequest = { rename = null },
             title = { Text(stringResource(Res.string.nano_rename)) },
             text = {
                 OutlinedTextField(
-                    value = title,
-                    onValueChange = { if (it.length <= AssistantLimits.TITLE_CHARS) title = it },
+                    state = titleState,
+                    labelPosition = TextFieldLabelPosition.Inside(),
                     label = { Text(stringResource(Res.string.nano_conversation_title)) },
-                    singleLine = true,
-                    modifier = Modifier.testTag("nano_rename_input")
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    inputTransformation = InputTransformation.maxLengthReject(AssistantLimits.TITLE_CHARS),
+                    shape = OutlinedTextFieldDefaults.roundedShape,
+                    colors = expressiveOutlinedTextFieldColors(),
+                    modifier = Modifier.testTag("nano_rename_input"),
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    dispatch(NanoIntent.Rename(target.id, title))
-                    rename = null
-                }, enabled = title.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        dispatch(NanoIntent.Rename(target.id, title))
+                        rename = null
+                    },
+                    enabled = title.isNotBlank(),
+                ) {
                     Text(stringResource(Res.string.nano_save))
                 }
             },
@@ -192,7 +206,8 @@ internal fun ConversationHistoryPane(
                 TextButton(onClick = { rename = null }) {
                     Text(stringResource(Res.string.nano_cancel))
                 }
-            })
+            },
+        )
     }
     delete?.let { target ->
         val running = target.id in state.runningIds
