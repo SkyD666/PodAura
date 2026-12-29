@@ -63,7 +63,7 @@ class AssistantSettingsViewModel(
                 is Input.Change -> {
                     val change = input.value
                     if (change is AssistantSettingsPartialStateChange.Finished) {
-                        flowOf(change.forProfiles(viewState.value.profiles))
+                        flowOf(change.reconcile(viewState.value))
                     } else {
                         flowOf(change)
                     }
@@ -136,6 +136,9 @@ class AssistantSettingsViewModel(
             filterIsInstance<AssistantSettingsIntent.SetManualModel>().map {
                 AssistantSettingsPartialStateChange.Edit(it)
             },
+            filterIsInstance<AssistantSettingsIntent.SetActivateOnSave>().map {
+                AssistantSettingsPartialStateChange.Edit(it)
+            },
             filterIsInstance<AssistantSettingsIntent.DiscardConflictingEdits>().map {
                 AssistantSettingsPartialStateChange.Edit(it)
             },
@@ -145,12 +148,21 @@ class AssistantSettingsViewModel(
             filterIsInstance<AssistantSettingsIntent.Save>().flatMapConcat { intent ->
                 flow {
                     val draft = viewState.value
-                    if (!draft.editable || !draft.dirty || draft.providerId == null ||
+                    val activate = intent.activate || draft.activateOnSave
+                    val canCommit = draft.dirty ||
+                            (activate && draft.saved.configId != null &&
+                                    draft.saved.configId != draft.profiles.activeProfileId)
+                    if (!draft.editable || !canCommit || draft.providerId == null ||
                         intent.editRevision != draft.editRevision || intent.keyRevision != draft.keyRevision
-                    ) return@flow
+                    ) {
+                        return@flow
+                    }
                     startOperation(AssistantSettingsOperation.SAVING) {
                         normalizeAssistantBaseUrl(input = draft.baseUrl, protocol = draft.protocol)
                         if (!draft.sameRecipient && (!draft.hasNewKey || intent.apiKey.isNullOrBlank())) {
+                            throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+                        }
+                        if (draft.hasNewKey && intent.apiKey.isNullOrBlank()) {
                             throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
                         }
                         // Finish the small local settings commit even when this VM is cleared.
@@ -161,7 +173,7 @@ class AssistantSettingsViewModel(
                                 apiKey = intent.apiKey,
                                 editing = draft.saved,
                                 name = draft.name,
-                                activate = intent.activate,
+                                activate = activate,
                                 providerId = draft.providerId,
                                 protocol = draft.protocol,
                                 reasoningEffort = draft.reasoningEffort,
@@ -169,31 +181,51 @@ class AssistantSettingsViewModel(
                         }
                         AssistantSettingsPartialStateChange.Finished(
                             saved = saved,
-                            event = AssistantSettingsEvent.Saved
+                            event = AssistantSettingsEvent.Saved,
                         )
                     }
                 }
             },
-            filterIsInstance<AssistantSettingsIntent.Verify>().flatMapConcat {
+            filterIsInstance<AssistantSettingsIntent.Verify>().flatMapConcat { intent ->
                 flow {
                     val draft = viewState.value
-                    if (!draft.canVerify) return@flow
+                    if (!draft.canVerify ||
+                        intent.editRevision != draft.editRevision ||
+                        intent.keyRevision != draft.keyRevision
+                    ) {
+                        return@flow
+                    }
                     startOperation(
                         operation = AssistantSettingsOperation.TESTING,
-                        testedProfile = draft.saved
+                        testedProfile = draft.saved,
+                        testedEditRevision = draft.editRevision,
                     ) {
+                        normalizeAssistantBaseUrl(input = draft.baseUrl, protocol = draft.protocol)
+                        if (!draft.sameRecipient && (!draft.hasNewKey || intent.apiKey.isNullOrBlank())) {
+                            throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+                        }
+                        if (draft.hasNewKey && intent.apiKey.isNullOrBlank()) {
+                            throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+                        }
                         val result = assistant.verify {
-                            repository.resolveConnection(
-                                configId = requireNotNull(draft.saved.configId),
-                                expectedRevision = draft.saved.revision,
+                            repository.resolveDraftConnection(
+                                baseUrl = draft.baseUrl,
+                                modelId = draft.modelId,
+                                apiKey = intent.apiKey,
+                                editing = draft.saved,
+                                protocol = draft.protocol,
+                                reasoningEffort = draft.reasoningEffort,
                             )
                         }
                         AssistantSettingsPartialStateChange.Finished(
                             event = if (result.success) {
                                 AssistantSettingsEvent.ConnectionSucceeded
-                            } else AssistantSettingsEvent.Failed(
-                                result.error ?: AssistantError.NETWORK
-                            )
+                            } else {
+                                AssistantSettingsEvent.Failed(
+                                    result.error ?: AssistantError.NETWORK
+                                )
+                            },
+                            verificationPassed = result.success,
                         )
                     }
                 }
@@ -234,6 +266,7 @@ class AssistantSettingsViewModel(
     private suspend fun FlowCollector<AssistantSettingsPartialStateChange>.startOperation(
         operation: AssistantSettingsOperation,
         testedProfile: AssistantSettings? = null,
+        testedEditRevision: Long? = null,
         block: suspend () -> AssistantSettingsPartialStateChange.Finished,
     ) {
         if (viewState.value.operation != null || operationJob != null) return
@@ -278,7 +311,14 @@ class AssistantSettingsViewModel(
             if (operationJob === job) operationJob = null
             // Also runs when cancellation happens before the lazy coroutine enters its body.
             // After VM disposal the closed channel drops this terminal change.
-            operationInputs.trySend(Input.Change(result.copy(testedProfile = testedProfile)))
+            operationInputs.trySend(
+                Input.Change(
+                    result.copy(
+                        testedProfile = testedProfile,
+                        testedEditRevision = testedEditRevision,
+                    )
+                )
+            )
         }
         // Process already queued edits/cancellation before starting the operation.
         operationInputs.trySend(Input.StartOperation(job))

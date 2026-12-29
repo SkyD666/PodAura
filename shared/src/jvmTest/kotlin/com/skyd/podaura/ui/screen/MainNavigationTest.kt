@@ -17,6 +17,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigationevent.NavigationEventInfo
@@ -28,11 +29,18 @@ import com.skyd.compone.component.navigation.multiplestacks.NavigationState
 import com.skyd.compone.component.navigation.multiplestacks.Navigator
 import com.skyd.podaura.model.preference.behavior.DefaultHomeTabPreference
 import com.skyd.podaura.ui.component.PodAuraNavDisplay
+import com.skyd.podaura.ui.screen.article.ArticleRoute
 import com.skyd.podaura.ui.screen.calendar.CalendarRoute
+import com.skyd.podaura.ui.screen.feed.FeedListRoute
 import com.skyd.podaura.ui.screen.feed.FeedRoute
+import com.skyd.podaura.ui.screen.feed.rememberFeedNavBackStack
 import com.skyd.podaura.ui.screen.media.MediaRoute
 import com.skyd.podaura.ui.screen.more.MoreRoute
 import com.skyd.podaura.ui.screen.playlist.PlaylistRoute
+import com.skyd.podaura.ui.screen.settings.SettingsListRoute
+import com.skyd.podaura.ui.screen.settings.appearance.AppearanceRoute
+import com.skyd.podaura.ui.screen.settings.behavior.BehaviorRoute
+import com.skyd.podaura.ui.screen.settings.rememberSettingsNavBackStack
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -150,6 +158,75 @@ class MainNavigationTest {
             assertEquals(FeedRoute, state.startRoute)
         }
     }
+
+    @Test
+    fun feedAndSettingsBackStacksPopulateDefaultDetailWhenExpandingFromSinglePane() =
+        runComposeUiTest {
+            val isSinglePane = mutableStateOf(true)
+            lateinit var feedBackStack: NavBackStack<NavKey>
+            lateinit var settingsBackStack: NavBackStack<NavKey>
+            setContent {
+                feedBackStack = rememberFeedNavBackStack(isSinglePane = isSinglePane.value)
+                settingsBackStack = rememberSettingsNavBackStack(isSinglePane = isSinglePane.value)
+            }
+
+            runOnIdle {
+                assertEquals(listOf<NavKey>(FeedListRoute()), feedBackStack.toList())
+                assertEquals(listOf<NavKey>(SettingsListRoute), settingsBackStack.toList())
+            }
+
+            // Simulates desktop startup (0x0 -> window size) or unfolding into dual-pane.
+            runOnIdle { isSinglePane.value = false }
+            runOnIdle {
+                assertEquals(
+                    listOf<NavKey>(FeedListRoute(), ArticleRoute()),
+                    feedBackStack.toList(),
+                )
+                assertEquals(
+                    listOf<NavKey>(SettingsListRoute, AppearanceRoute),
+                    settingsBackStack.toList(),
+                )
+            }
+
+            // Existing detail routes must be preserved across single/dual-pane transitions.
+            val selectedFeedArticle = ArticleRoute(feedUrls = listOf("https://example.com/feed"))
+            runOnIdle {
+                feedBackStack.removeAll { it !is FeedListRoute }
+                feedBackStack.add(selectedFeedArticle)
+                settingsBackStack.removeAll { it !is SettingsListRoute }
+                settingsBackStack.add(BehaviorRoute)
+                isSinglePane.value = true
+            }
+            runOnIdle { isSinglePane.value = false }
+            runOnIdle {
+                assertEquals(
+                    listOf<NavKey>(FeedListRoute(), selectedFeedArticle),
+                    feedBackStack.toList(),
+                )
+                assertEquals(
+                    listOf<NavKey>(SettingsListRoute, BehaviorRoute),
+                    settingsBackStack.toList(),
+                )
+            }
+
+            // Popping back to the list pane in single-pane mode restores defaults upon re-expanding.
+            runOnIdle {
+                isSinglePane.value = true
+                feedBackStack.removeAll { it !is FeedListRoute }
+                settingsBackStack.removeAll { it !is SettingsListRoute }
+            }
+            runOnIdle { isSinglePane.value = false }
+            runOnIdle {
+                assertEquals(
+                    listOf<NavKey>(FeedListRoute(), ArticleRoute()),
+                    feedBackStack.toList(),
+                )
+                assertEquals(
+                    listOf<NavKey>(SettingsListRoute, AppearanceRoute),
+                    settingsBackStack.toList(),
+                )
+            }
+        }
 
     @Composable
     private fun CounterPage(route: NavKey) {

@@ -171,4 +171,71 @@ class AssistantSettingsRepositoryTest {
         assertEquals("first", restarted.connection().apiKey)
         assertEquals(listOf("first"), credentials.values.values.toList())
     }
+
+    @Test
+    fun draftConnectionVerifiesUnsavedInputsWithoutPersistingAndProtectsSavedSecrets() = runTest {
+        val preferences = PreferencesStore()
+        val credentials = Credentials()
+        val repository = AssistantSettingsRepository(preferences, credentials)
+
+        val unsaved = repository.resolveDraftConnection(
+            baseUrl = "https://api.openai.com/v1",
+            modelId = "gpt-6.2-astra",
+            apiKey = "draft-secret",
+        )
+        assertEquals("https://api.openai.com/v1/", unsaved.baseUrl)
+        assertEquals("gpt-6.2-astra", unsaved.modelId)
+        assertEquals("draft-secret", unsaved.apiKey)
+        assertFalse(repository.snapshot().configured)
+        assertTrue(credentials.values.isEmpty())
+
+        val saved = repository.save(
+            baseUrl = "https://first.example/v1",
+            modelId = "saved-model",
+            apiKey = "saved-secret",
+        )
+        val editedModel = repository.resolveDraftConnection(
+            baseUrl = "https://first.example/v1/chat/completions",
+            modelId = "candidate-model",
+            apiKey = null,
+            editing = saved,
+        )
+        assertEquals("candidate-model", editedModel.modelId)
+        assertEquals("saved-secret", editedModel.apiKey)
+        assertEquals("saved-model", repository.snapshot().modelId)
+
+        assertEquals(AssistantError.CONFIGURATION_REQUIRED, assertFailsWith<AssistantException> {
+            repository.resolveDraftConnection(
+                baseUrl = "https://other.example/v1",
+                modelId = "candidate-model",
+                apiKey = null,
+                editing = saved,
+            )
+        }.error)
+
+        val updated = repository.save(
+            baseUrl = saved.baseUrl,
+            modelId = "updated-model",
+            apiKey = null,
+            editing = saved,
+        )
+        assertEquals(AssistantError.CONFIGURATION_CHANGED, assertFailsWith<AssistantException> {
+            repository.resolveDraftConnection(
+                baseUrl = saved.baseUrl,
+                modelId = "candidate-model",
+                apiKey = null,
+                editing = saved,
+            )
+        }.error)
+        assertEquals("updated-model", repository.snapshot().modelId)
+        assertEquals(updated.revision, repository.snapshot().revision)
+
+        assertEquals(AssistantError.CREDENTIAL_TOO_LONG, assertFailsWith<AssistantException> {
+            repository.resolveDraftConnection(
+                baseUrl = "https://example.org",
+                modelId = "model",
+                apiKey = "x".repeat(8193),
+            )
+        }.error)
+    }
 }

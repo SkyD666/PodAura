@@ -31,6 +31,8 @@ data class AssistantSettingsState(
     val providerId: String? = null,
     val protocol: AssistantProtocol = AssistantProtocol.OPENAI_COMPATIBLE,
     val manualModel: Boolean = false,
+    val activateOnSave: Boolean = false,
+    val verificationPassed: Boolean = false,
     val editRevision: Long = 0,
     val keyRevision: Long = 0,
     val failure: AssistantSettingsEvent.Failed? = null,
@@ -60,12 +62,19 @@ data class AssistantSettingsState(
         )
     val editable: Boolean get() = loaded && operation == null && saved.readError == null && available
     val custom: Boolean get() = providerId != null && AssistantProviderPresets.find(providerId) == null
-    val canSave: Boolean
-        get() = editable && dirty && !hasEditConflict && providerId != null && normalizedBaseUrl != null &&
+    val showActivateToggle: Boolean
+        get() = profiles.activeProfileId != null && saved.configId != profiles.activeProfileId
+    val canActivateExisting: Boolean
+        get() = saved.configId != null && showActivateToggle && activateOnSave
+    private val hasValidConnectionInputs: Boolean
+        get() = editable && !hasEditConflict && providerId != null && normalizedBaseUrl != null &&
                 modelId.isNotBlank() && (hasNewKey || (sameRecipient && saved.hasApiKey))
+    val canSave: Boolean
+        get() = hasValidConnectionInputs && (dirty || canActivateExisting)
     val canVerify: Boolean
-        get() = loaded && operation == null && !dirty && saved.configured
+        get() = hasValidConnectionInputs
 
     override fun toString() = "AssistantSettingsState(loaded=$loaded, operation=$operation, " +
-            "hasNewKey=$hasNewKey, savedRevision=$savedRevision)"
+            "hasNewKey=$hasNewKey, savedRevision=$savedRevision, " +
+            "activateOnSave=$activateOnSave, verificationPassed=$verificationPassed)"
 }

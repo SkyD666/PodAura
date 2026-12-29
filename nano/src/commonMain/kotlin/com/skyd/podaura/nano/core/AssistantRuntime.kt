@@ -15,6 +15,6 @@ interface AssistantRuntime {
         connection: AssistantConnection,
     ): Flow<AssistantRunEvent> = flow { throw AssistantException(AssistantError.UNAVAILABLE) }
 
-    /** Uses the saved configuration and synthetic data; does not access application business data. */
+    /** Uses the supplied connection and synthetic data; does not access application business data. */
     suspend fun verify(connection: suspend () -> AssistantConnection): AssistantConnectionResult
 }

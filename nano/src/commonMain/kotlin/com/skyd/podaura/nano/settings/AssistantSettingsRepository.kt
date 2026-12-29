@@ -229,6 +229,47 @@ class AssistantSettingsRepository(
             stored.connection()
         }
 
+    suspend fun resolveDraftConnection(
+        baseUrl: String,
+        modelId: String,
+        apiKey: String?,
+        editing: AssistantSettings = AssistantSettings(),
+        protocol: AssistantProtocol = AssistantProtocol.OPENAI_COMPATIBLE,
+        reasoningEffort: AssistantReasoningEffort = AssistantReasoningEffort.LOW,
+    ): AssistantConnection = mutex.withLock {
+        val normalized = normalizeAssistantBaseUrl(input = baseUrl, protocol = protocol)
+        val model = modelId.trim()
+        if (!validLabel(model)) throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+        val replacement = apiKey?.trim()?.takeIf(String::isNotEmpty)
+        if (replacement != null && replacement.length > 8192) {
+            throw AssistantException(AssistantError.CREDENTIAL_TOO_LONG)
+        }
+        if (replacement?.any(Char::isISOControl) == true) {
+            throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+        }
+        val secret = if (replacement != null) {
+            replacement
+        } else {
+            val previous = editing.configId?.let { read().profile(it) }
+                ?: throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+            if (previous.revision != editing.revision) {
+                throw AssistantException(AssistantError.CONFIGURATION_CHANGED)
+            }
+            val existing = previous
+                .takeIf { it.baseUrl == normalized && it.connectionProtocol() == protocol }
+                ?.credentialId
+                ?: throw AssistantException(AssistantError.CONFIGURATION_REQUIRED)
+            readSecret(existing)
+        }
+        AssistantConnection(
+            baseUrl = normalized,
+            modelId = model,
+            apiKey = secret,
+            protocol = protocol,
+            reasoningEffort = reasoningEffort,
+        )
+    }
+
     private suspend fun readSecret(credentialId: String?): String {
         val secret = try {
             credentialId?.let { credentialStore.get(it) }
@@ -269,11 +310,17 @@ class AssistantSettingsRepository(
         ?: throw ConfigurationReadException(AssistantConfigurationReadError.UNKNOWN_PROTOCOL)
 
     private fun decode(raw: String?): Catalog {
-        if (raw == null) return Catalog(version = FORMAT_VERSION, profiles = emptyList(), activeProfileId = null)
+        if (raw == null) return Catalog(
+            version = FORMAT_VERSION,
+            profiles = emptyList(),
+            activeProfileId = null
+        )
         try {
             val fields = json.parseToJsonElement(raw).jsonObject
             val version = fields["version"]?.jsonPrimitive?.intOrNull ?: corrupt()
-            if (version > FORMAT_VERSION) throw ConfigurationReadException(AssistantConfigurationReadError.NEWER_FORMAT)
+            if (version > FORMAT_VERSION) throw ConfigurationReadException(
+                AssistantConfigurationReadError.NEWER_FORMAT
+            )
             if (version != FORMAT_VERSION) corrupt()
             val catalog = json.decodeFromString<Catalog>(raw)
             val ids = mutableSetOf<String>()

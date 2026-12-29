@@ -33,6 +33,7 @@ internal sealed interface AssistantSettingsPartialStateChange {
                 if (!intent.value) {
                     return oldState.copy(
                         hasNewKey = false,
+                        verificationPassed = false,
                         editRevision = oldState.editRevision + 1,
                     )
                 }
@@ -78,6 +79,15 @@ internal sealed interface AssistantSettingsPartialStateChange {
             if (target != null) {
                 return oldState.applySwitch(target)
             }
+            val connectionChanged = when (intent) {
+                is AssistantSettingsIntent.SetBaseUrl,
+                is AssistantSettingsIntent.SetModelId,
+                is AssistantSettingsIntent.SetReasoningEffort,
+                is AssistantSettingsIntent.SetHasNewKey,
+                    -> true
+
+                else -> false
+            }
             val edited = when (intent) {
                 is AssistantSettingsIntent.SetBaseUrl -> {
                     val value = intent.value
@@ -103,13 +113,15 @@ internal sealed interface AssistantSettingsPartialStateChange {
                 }
 
                 is AssistantSettingsIntent.SetManualModel -> oldState.copy(manualModel = intent.value)
+                is AssistantSettingsIntent.SetActivateOnSave -> oldState.copy(activateOnSave = intent.value)
                 is AssistantSettingsIntent.SetName -> oldState.copy(name = intent.value)
                 is AssistantSettingsIntent.SetHasNewKey -> oldState.copy(hasNewKey = intent.value)
                 else -> return oldState
             }
             return edited.normalizeReasoningEffort(oldState).copy(
+                verificationPassed = if (connectionChanged) false else edited.verificationPassed,
                 editRevision = oldState.editRevision + 1,
-                failure = null
+                failure = null,
             )
         }
     }
@@ -117,7 +129,13 @@ internal sealed interface AssistantSettingsPartialStateChange {
     data class Started(val operation: AssistantSettingsOperation) :
         AssistantSettingsPartialStateChange {
         override fun reduce(oldState: AssistantSettingsState) = oldState.copy(
-            operation = operation, failure = null,
+            operation = operation,
+            failure = null,
+            verificationPassed = if (operation == AssistantSettingsOperation.TESTING) {
+                false
+            } else {
+                oldState.verificationPassed
+            },
         )
     }
 
@@ -125,16 +143,31 @@ internal sealed interface AssistantSettingsPartialStateChange {
         val saved: AssistantSettings? = null,
         val event: AssistantSettingsEvent? = null,
         val testedProfile: AssistantSettings? = null,
+        val testedEditRevision: Long? = null,
+        val verificationPassed: Boolean = false,
     ) : AssistantSettingsPartialStateChange {
-        fun forProfiles(catalog: AssistantProfiles): Finished {
+        fun reconcile(current: AssistantSettingsState): Finished {
             val tested = testedProfile ?: return this
-            val current = catalog.profiles.find { it.configId == tested.configId }
-            return if (current?.revision == tested.revision) this else copy(event = null)
+            val staleProfile = tested.configId != null &&
+                    current.profiles.profiles.find { it.configId == tested.configId }?.revision != tested.revision
+            val staleEdit = testedEditRevision != null && current.editRevision != testedEditRevision
+            return if (staleProfile || staleEdit) {
+                copy(event = null, verificationPassed = false)
+            } else {
+                this
+            }
         }
 
         override fun reduce(oldState: AssistantSettingsState): AssistantSettingsState {
-            val idle =
-                oldState.copy(operation = null, failure = event as? AssistantSettingsEvent.Failed)
+            val idle = oldState.copy(
+                operation = null,
+                failure = event as? AssistantSettingsEvent.Failed,
+                verificationPassed = if (testedProfile != null) {
+                    verificationPassed
+                } else {
+                    oldState.verificationPassed
+                },
+            )
             return if (saved != null) {
                 idle.withSaved(saved).copy(editing = false, savedRevision = idle.savedRevision + 1)
             } else {
@@ -159,6 +192,7 @@ private fun AssistantSettingsState.applySwitch(target: AssistantProviderSwitch):
         name = defaultNameFor(model),
         protocol = target.protocol ?: preset?.protocol ?: protocol,
         manualModel = preset == null,
+        verificationPassed = false,
         editRevision = editRevision + 1,
         failure = null,
     ).normalizeReasoningEffort(this)
@@ -197,6 +231,8 @@ private fun AssistantSettingsState.withSaved(saved: AssistantSettings): Assistan
         providerId = provider,
         protocol = saved.protocol,
         manualModel = saved.modelId !in AssistantProviderPresets.find(provider)?.models.orEmpty(),
+        activateOnSave = false,
+        verificationPassed = false,
         hasNewKey = false,
         loaded = true,
         editRevision = editRevision + 1,

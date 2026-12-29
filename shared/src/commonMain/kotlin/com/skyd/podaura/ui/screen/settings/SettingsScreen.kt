@@ -4,8 +4,10 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.savedstate.serialization.SavedStateConfiguration
@@ -29,17 +31,7 @@ fun SettingsScreen() {
                 .copy(horizontalPartitionSpacerSize = 0.dp)
         }
     )
-    val newBackStack = rememberNavBackStack(
-        configuration = SavedStateConfiguration {
-            serializersModule = PodAuraSerializersModule
-        },
-        *buildList {
-            add(SettingsListRoute)
-            if (!listDetailStrategy.isSinglePane) {
-                add(AppearanceRoute)
-            }
-        }.toTypedArray<NavKey>()
-    )
+    val newBackStack = rememberSettingsNavBackStack(isSinglePane = listDetailStrategy.isSinglePane)
 
     CompositionLocalProvider(LocalNavBackStack provides newNavBackStack(newBackStack)) {
         val navBackStack = LocalNavBackStack.current
@@ -51,4 +43,25 @@ fun SettingsScreen() {
             } else null,
         )
     }
+}
+
+@Composable
+internal fun rememberSettingsNavBackStack(isSinglePane: Boolean): NavBackStack<NavKey> {
+    val backStack = rememberNavBackStack(
+        configuration = SavedStateConfiguration {
+            serializersModule = PodAuraSerializersModule
+        },
+        *buildList {
+            add(SettingsListRoute)
+            if (!isSinglePane) {
+                add(AppearanceRoute)
+            }
+        }.toTypedArray<NavKey>()
+    )
+    LaunchedEffect(isSinglePane) {
+        if (!isSinglePane && backStack.none { it !is SettingsListRoute }) {
+            backStack.add(AppearanceRoute)
+        }
+    }
+    return backStack
 }

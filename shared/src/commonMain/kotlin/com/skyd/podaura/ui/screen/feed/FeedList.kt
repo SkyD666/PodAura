@@ -47,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -69,7 +70,7 @@ import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.plus
-import com.skyd.fundation.util.isJvm
+import com.skyd.fundation.util.isPhone
 import com.skyd.fundation.util.platform
 import com.skyd.mvi.MviEventListener
 import com.skyd.mvi.getDispatcher
@@ -148,6 +149,7 @@ internal fun FeedList(
     var createGroupDialogGroup by rememberSaveable { mutableStateOf("") }
 
     var fabHeight by remember { mutableStateOf(0.dp) }
+    val supportsInitialItemFocus = !platform.isPhone
     val initialPaneFocusRequester = remember { FocusRequester() }
     val initialItemFocusRequester = remember { FocusRequester() }
     var initialPaneFocused by remember { mutableStateOf(false) }
@@ -159,7 +161,7 @@ internal fun FeedList(
         Res.string.feed_screen_refreshing_subscriptions_in_background
     )
 
-    if (platform.isJvm && !initialFocusHandled) {
+    if (supportsInitialItemFocus && !initialFocusHandled) {
         LaunchedEffect(initialPaneFocusRequester) {
             initialPaneFocusRequester.requestFocus()
         }
@@ -168,7 +170,7 @@ internal fun FeedList(
     Scaffold(
         // Keep startup focus in the list pane while its Paging data is still loading. The
         // temporary focus target is removed after focus has moved to the first real item.
-        modifier = if (platform.isJvm && !initialFocusHandled) {
+        modifier = if (supportsInitialItemFocus && !initialFocusHandled) {
             Modifier
                 .onFocusChanged { focusState ->
                     val wasFocused = initialPaneFocused
@@ -265,14 +267,19 @@ internal fun FeedList(
             is ListState.Success -> {
                 val lazyPagingItems = listState.dataPagingDataFlow.collectAsLazyPagingItems()
                 val itemSnapshotList = lazyPagingItems.itemSnapshotList
-                if (platform.isJvm && initialPaneFocused && !initialFocusHandled &&
+                if (supportsInitialItemFocus && initialPaneFocused && !initialFocusHandled &&
                     itemSnapshotList.items.isNotEmpty()
                 ) {
                     LaunchedEffect(itemSnapshotList) {
-                        if (initialPaneFocused && !initialFocusHandled &&
-                            initialItemFocusRequester.requestFocus()
-                        ) {
+                        if (initialItemFocusRequester.requestFocus()) {
                             initialFocusHandled = true
+                        } else {
+                            withFrameNanos {}
+                            if (initialPaneFocused && !initialFocusHandled &&
+                                initialItemFocusRequester.requestFocus()
+                            ) {
+                                initialFocusHandled = true
+                            }
                         }
                     }
                 }
@@ -281,7 +288,7 @@ internal fun FeedList(
                     modifier = Modifier
                         .nestedScroll(scrollBehavior.nestedScrollConnection)
                         .then(
-                            if (platform.isJvm && !initialFocusHandled) {
+                            if (supportsInitialItemFocus && !initialFocusHandled) {
                                 Modifier.focusRequester(initialItemFocusRequester)
                             } else {
                                 Modifier

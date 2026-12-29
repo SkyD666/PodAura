@@ -29,9 +29,19 @@ sealed interface AssistantSettingsIntent : MviIntent {
     data class SelectProvider(val id: String) : AssistantSettingsIntent
     data class SelectProtocol(val protocol: AssistantProtocol) : AssistantSettingsIntent
     data class SetManualModel(val value: Boolean) : AssistantSettingsIntent
+    data class SetActivateOnSave(val value: Boolean) : AssistantSettingsIntent
     data object DiscardConflictingEdits : AssistantSettingsIntent
     data object Reload : AssistantSettingsIntent
-    data object Verify : AssistantSettingsIntent
+
+    // MVI logs every intent. Never let a credential enter generated data-class output.
+    class Verify(
+        val apiKey: String?,
+        val editRevision: Long,
+        val keyRevision: Long,
+    ) : AssistantSettingsIntent {
+        override fun toString() = "Verify([redacted])"
+    }
+
     data object CloseEditor : AssistantSettingsIntent
     data class SelectProfile(val id: String) : AssistantSettingsIntent
     data class EditProfile(val id: String?) : AssistantSettingsIntent

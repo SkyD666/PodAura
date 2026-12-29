@@ -1,11 +1,16 @@
 package com.skyd.podaura.ui.screen.feed
 
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.material3.adaptive.layout.PaneScaffoldDirective
 import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.savedstate.serialization.SavedStateConfiguration
@@ -23,22 +28,16 @@ data object FeedRoute : NavKey
 
 @Composable
 fun FeedScreen() {
+    val containerSize = LocalWindowInfo.current.containerSize
+    if (containerSize.width <= 0 || containerSize.height <= 0) return
+
     val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
     val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
         directive = remember(windowAdaptiveInfo) {
-            calculatePaneScaffoldDirective(windowAdaptiveInfo)
-                .copy(horizontalPartitionSpacerSize = 0.dp)
+            calculateFeedPaneScaffoldDirective(windowAdaptiveInfo)
         }
     )
-    val newBackStack = rememberNavBackStack(
-        configuration = SavedStateConfiguration { serializersModule = PodAuraSerializersModule },
-        *buildList {
-            add(FeedListRoute())
-            if (!listDetailStrategy.isSinglePane) {
-                add(ArticleRoute())
-            }
-        }.toTypedArray()
-    )
+    val newBackStack = rememberFeedNavBackStack(isSinglePane = listDetailStrategy.isSinglePane)
 
     CompositionLocalProvider(LocalNavBackStack provides newNavBackStack(newBackStack)) {
         val navBackStack = LocalNavBackStack.current
@@ -47,4 +46,39 @@ fun FeedScreen() {
             sceneStrategy = listDetailStrategy,
         )
     }
+}
+
+internal fun calculateFeedPaneScaffoldDirective(
+    windowAdaptiveInfo: WindowAdaptiveInfo,
+): PaneScaffoldDirective {
+    val base = calculatePaneScaffoldDirective(windowAdaptiveInfo)
+    return PaneScaffoldDirective(
+        maxHorizontalPartitions = base.maxHorizontalPartitions,
+        horizontalPartitionSpacerSize = 0.dp,
+        maxVerticalPartitions = base.maxVerticalPartitions,
+        verticalPartitionSpacerSize = base.verticalPartitionSpacerSize,
+        defaultPanePreferredWidth = base.defaultPanePreferredWidth,
+        defaultPanePreferredHeight = base.defaultPanePreferredHeight,
+        excludedBounds = base.excludedBounds,
+        shouldAutoFocusCurrentDestination = false,
+    )
+}
+
+@Composable
+internal fun rememberFeedNavBackStack(isSinglePane: Boolean): NavBackStack<NavKey> {
+    val backStack = rememberNavBackStack(
+        configuration = SavedStateConfiguration { serializersModule = PodAuraSerializersModule },
+        *buildList {
+            add(FeedListRoute())
+            if (!isSinglePane) {
+                add(ArticleRoute())
+            }
+        }.toTypedArray()
+    )
+    LaunchedEffect(isSinglePane) {
+        if (!isSinglePane && backStack.none { it !is FeedListRoute }) {
+            backStack.add(ArticleRoute())
+        }
+    }
+    return backStack
 }
