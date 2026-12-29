@@ -67,7 +67,7 @@ jobs:
       IDROID_WORK: /tmp/idroid-work
       IDROID_ROOT: /tmp/idroid-work/root
       NINJA_VERSION: '1.13.2'
-      MESON_VERSION: '1.13.1'
+      MESON_VERSION: '1.11.2'
       PKGCONF_VERSION: '2.3.0'
 
     steps:
