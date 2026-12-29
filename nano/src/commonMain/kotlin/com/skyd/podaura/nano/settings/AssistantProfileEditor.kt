@@ -34,11 +34,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.skyd.nano.resources.Res
-import com.skyd.nano.resources.ic_model_claude
-import com.skyd.nano.resources.ic_model_deepseek
-import com.skyd.nano.resources.ic_model_gemini
-import com.skyd.nano.resources.ic_model_grok
-import com.skyd.nano.resources.ic_model_openai
 import com.skyd.nano.resources.nano_api_key
 import com.skyd.nano.resources.nano_api_key_keep
 import com.skyd.nano.resources.nano_api_key_required
@@ -328,14 +323,7 @@ internal fun AssistantProfileEditor(
 
 @Composable
 private fun ProviderIcon(providerId: String) {
-    val icon = when (providerId) {
-        "openai" -> Res.drawable.ic_model_openai
-        "deepseek" -> Res.drawable.ic_model_deepseek
-        "claude" -> Res.drawable.ic_model_claude
-        "gemini" -> Res.drawable.ic_model_gemini
-        "grok" -> Res.drawable.ic_model_grok
-        else -> null
-    }
+    val icon = AssistantProviderPresets.find(providerId)?.icon
     if (icon != null) {
         Icon(
             painter = painterResource(icon),

@@ -26,6 +26,7 @@ import com.skyd.nano.resources.ic_model_claude
 import com.skyd.nano.resources.ic_model_deepseek
 import com.skyd.nano.resources.ic_model_gemini
 import com.skyd.nano.resources.ic_model_grok
+import com.skyd.nano.resources.ic_model_hunyuan
 import com.skyd.nano.resources.ic_model_openai
 import org.jetbrains.skia.Image
 import java.io.File
@@ -44,7 +45,10 @@ class NanoModelAvatarTest {
         assertEquals(Res.drawable.ic_model_claude, nanoModelIcon("anthropic/claude-sonnet-5-5"))
         assertEquals(Res.drawable.ic_model_gemini, nanoModelIcon("models/gemini-4-hydrogen"))
         assertEquals(Res.drawable.ic_model_grok, nanoModelIcon("x-ai/grok-4.7"))
-        for (model in listOf(null, "", "custom-model", "not-claude-sonnet", "o30", "my-gpt-proxy")) {
+        for (model in listOf("hy4-flash", "hy4", "hy3", "hy4.1-flash", "tencent/Hy4-flash", "tencent/hunyuan-turbos-latest", "hy-mt3-pro")) {
+            assertEquals(Res.drawable.ic_model_hunyuan, nanoModelIcon(model))
+        }
+        for (model in listOf(null, "", "custom-model", "not-claude-sonnet", "o30", "my-gpt-proxy", "hybrid-model", "hy30", "not-hunyuan")) {
             assertNull(nanoModelIcon(model))
         }
     }
@@ -61,7 +65,7 @@ class NanoModelAvatarTest {
                                     modifier = Modifier.padding(24.dp),
                                     verticalArrangement = Arrangement.spacedBy(24.dp)
                                 ) {
-                                    for (model in listOf("gpt-6.1-sol", "deepseek-flash", "claude-sonnet-5-5", "gemini-4-hydrogen", "grok-4.7", "custom-model")) {
+                                    for (model in listOf("gpt-6.1-sol", "deepseek-flash", "claude-sonnet-5-5", "gemini-4-hydrogen", "grok-4.7", "hy4-flash", "custom-model")) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)

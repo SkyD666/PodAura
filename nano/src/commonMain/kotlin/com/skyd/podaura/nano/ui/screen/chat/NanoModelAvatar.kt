@@ -16,6 +16,7 @@ import com.skyd.nano.resources.ic_model_claude
 import com.skyd.nano.resources.ic_model_deepseek
 import com.skyd.nano.resources.ic_model_gemini
 import com.skyd.nano.resources.ic_model_grok
+import com.skyd.nano.resources.ic_model_hunyuan
 import com.skyd.nano.resources.ic_model_openai
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -57,6 +58,10 @@ internal fun nanoModelIcon(modelId: String?): DrawableResource? {
         model.startsWith("claude-") -> Res.drawable.ic_model_claude
         model.startsWith("gemini-") -> Res.drawable.ic_model_gemini
         model.startsWith("grok-") -> Res.drawable.ic_model_grok
+        model == "hunyuan" || model.startsWith("hunyuan-") || model.startsWith("hy-") ||
+                listOf("hy3", "hy4").any {
+                    model == it || model.startsWith("$it-") || model.startsWith("$it.")
+                } -> Res.drawable.ic_model_hunyuan
         else -> null
     }
 }

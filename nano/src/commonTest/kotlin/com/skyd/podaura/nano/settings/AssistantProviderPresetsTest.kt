@@ -2,6 +2,7 @@ package com.skyd.podaura.nano.settings
 
 import com.skyd.podaura.nano.core.AssistantProtocol
 import com.skyd.podaura.nano.core.assistantEndpointPath
+import com.skyd.podaura.nano.core.supportsAssistantReasoningEffort
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -11,8 +12,8 @@ class AssistantProviderPresetsTest {
     @Test
     fun catalogueHasUniqueIdsAndUsableDefaultsWithoutChangingSavedModels() {
         val entries = AssistantProviderPresets.entries
-        assertEquals(setOf("openai", "deepseek", "claude", "gemini", "grok"), entries.map { it.id }.toSet())
-        assertEquals(5, entries.size)
+        assertEquals(setOf("openai", "deepseek", "claude", "gemini", "grok", "hunyuan"), entries.map { it.id }.toSet())
+        assertEquals(6, entries.size)
         entries.forEach { preset ->
             assertTrue(preset.defaultModelId in preset.models)
             assertEquals(preset.models.distinct(), preset.models)
@@ -66,6 +67,46 @@ class AssistantProviderPresetsTest {
             assertEquals("chat/completions", assistantEndpointPath(baseUrl = "https://gateway.example/v1/", modelId = model))
             assertEquals("responses", assistantEndpointPath(baseUrl = preset.baseUrl, modelId = " $model-test-snapshot "))
             assertEquals("chat/completions", assistantEndpointPath(baseUrl = "https://api.openai.com.example.org/v1/", modelId = model))
+        }
+    }
+
+    @Test
+    fun hunyuanModelsUseTokenHubChatCompletionsWithoutOpenAiReasoningEffort() {
+        val preset = AssistantProviderPresets.find("hunyuan")!!
+        assertEquals("Hunyuan", preset.displayName)
+        assertEquals("https://tokenhub.tencentmaas.com/v1/", preset.baseUrl)
+        assertEquals(AssistantProtocol.OPENAI_COMPATIBLE, preset.protocol)
+        assertEquals("hy4-flash", preset.defaultModelId)
+        assertEquals(listOf("hy4-flash", "hy4", "hy3"), preset.models)
+        for (model in preset.models) {
+            assertEquals(
+                "chat/completions",
+                assistantEndpointPath(
+                    baseUrl = preset.baseUrl,
+                    modelId = model,
+                    protocol = preset.protocol,
+                ),
+            )
+            assertFalse(
+                supportsAssistantReasoningEffort(
+                    baseUrl = preset.baseUrl,
+                    modelId = model,
+                    protocol = preset.protocol,
+                )
+            )
+        }
+        assertEquals(
+            "hunyuan",
+            AssistantProviderPresets.selection(AssistantSettings(baseUrl = "https://tokenhub.tencentmaas.com/v1/")),
+        )
+        for (url in listOf(
+            "https://tokenhub-intl.tencentmaas.com/v1/",
+            "https://tokenhub.tencentmaas.com.example.org/v1/",
+        )) {
+            assertEquals(
+                AssistantProviderPresets.CUSTOM,
+                AssistantProviderPresets.selection(AssistantSettings(baseUrl = url)),
+            )
         }
     }
 }

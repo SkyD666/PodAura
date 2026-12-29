@@ -4,6 +4,7 @@ import ai.koog.prompt.streaming.StreamFrame
 import com.skyd.podaura.nano.capabilities.articles.RecordingCatalog
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
+import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
@@ -696,6 +697,79 @@ class NanoStreamingTest {
             assertEquals(AssistantRunEvent.Completed, multiEvents.last())
             val replayedInput = multiScript.requests[1]["input"]!!.jsonArray
             assertTrue(c1 in replayedInput && t1 in replayedInput && c2 in replayedInput && t2 in replayedInput)
+        }
+    }
+
+    @Test
+    fun hunyuanPreservedThinkingReplaysVerbatimAcrossToolCallsAndHandlesEmptyArgumentsAndUsageChunks() = runTest {
+        withContext(Dispatchers.Default) {
+            val catalog = RecordingCatalog()
+            val hunyuan = AssistantConnection(
+                baseUrl = "https://tokenhub.tencentmaas.com/v1/",
+                modelId = "hy4-flash",
+                apiKey = TEST_KEY,
+            )
+            val turn1Reasoning = "先检索本地文章\n 确认结果后再回答"
+            val turn1 = sseReply(
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"先检索本地文章"},"finish_reason":""}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"","reasoning_content":"\n"},"finish_reason":""}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"","reasoning_content":" "},"finish_reason":null}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"","reasoning_content":"确认结果后再回答"},"finish_reason":null}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"","tool_calls":[{"index":0,"id":"call_hy_1","type":"function","function":{"name":"search_articles","arguments":""}}]},"finish_reason":null}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
+                """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","usage":{"prompt_tokens":10,"completion_tokens":15,"total_tokens":25}}""",
+                "[DONE]",
+            )
+            val cardJson = """{"kind":"RESULTS","text":"找到文章","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
+            val turn2 = sseReply(
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"组织回复"},"finish_reason":""}]}""",
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":${nanoJson.encodeToString(cardJson.take(28))}},"finish_reason":null}]}""",
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":${nanoJson.encodeToString(cardJson.drop(28))}},"finish_reason":null}]}""",
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":""}]}""",
+                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":null,"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}}""",
+                "[DONE]",
+            )
+            val script = HttpScript(turn1, turn2)
+            val events = KoogAssistantRuntime(
+                capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
+                httpClient = script::client,
+            ).run(request = AssistantTurnRequest("找文章"), connection = hunyuan).toList()
+
+            assertEquals(listOf("/v1/chat/completions", "/v1/chat/completions"), script.paths)
+            assertEquals(JsonPrimitive("hy4-flash"), script.requests[0]["model"])
+            val replayedAssistant = (script.requests[1]["messages"] as JsonArray)
+                .map { it.jsonObject }
+                .first { it["role"] == JsonPrimitive("assistant") }
+            assertEquals(JsonPrimitive(turn1Reasoning), replayedAssistant["reasoning_content"])
+            assertEquals(listOf("找到", "文章"), events.filterIsInstance<AssistantRunEvent.ReplyDelta>().map { it.text })
+            assertFalse(events.any { it is AssistantRunEvent.ReplyDelta && "组织回复" in it.text })
+            assertTrue(events.any { it is AssistantRunEvent.ContentReady && it.content is ArticleSearchContent })
+            assertEquals(AssistantRunEvent.Completed, events.last())
+
+            // Connection probe also replays reasoning_content and accepts streamed reasoning + text ack.
+            val probeScript = HttpScript(
+                chatToolCalls(
+                    name = "nano_echo",
+                    "call_probe_1" to """{"value":"nano-capability"}""",
+                    reasoning = "先调用探针工具\n验证连接",
+                ),
+                sseReply(
+                    """{"id":"hy-p2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"工具返回正常"},"finish_reason":""}]}""",
+                    """{"id":"hy-p2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}""",
+                    """{"id":"hy-p2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""",
+                    "[DONE]",
+                ),
+            )
+            val probeResult = NanoConnectionProbe(
+                connection = { hunyuan },
+                httpClient = probeScript::client,
+            ).verify()
+            assertTrue(probeResult.success, probeResult.error?.toString())
+            val probeReplayed = (probeScript.requests[1]["messages"] as JsonArray)
+                .map { it.jsonObject }
+                .first { it["role"] == JsonPrimitive("assistant") }
+            assertEquals(JsonPrimitive("先调用探针工具\n验证连接"), probeReplayed["reasoning_content"])
         }
     }
 

@@ -279,6 +279,7 @@ class AssistantSettingsScreenTest {
             "Claude" to "https://api.anthropic.com/v1/messages",
             "Gemini" to "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
             "Grok" to "https://api.x.ai/v1/chat/completions",
+            "Hunyuan" to "https://tokenhub.tencentmaas.com/v1/chat/completions",
         )
         for ((provider, endpoint) in endpoints) {
             runDesktopComposeUiTest(width = 450, height = 850) {

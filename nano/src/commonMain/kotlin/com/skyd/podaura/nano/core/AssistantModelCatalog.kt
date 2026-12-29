@@ -21,9 +21,15 @@ internal object AssistantModelCatalog {
         "gemini-3.8-flash",
     )
     val grok = listOf("grok-4.7")
+    val hunyuan = listOf("hy4-flash", "hy4", "hy3")
+
+    private fun String.matchesHosts(vararg hosts: String): Boolean {
+        val host = runCatching { Url(this).host }.getOrNull() ?: return false
+        return hosts.any { host.equals(it, ignoreCase = true) }
+    }
 
     class ModelPolicy(
-        val protocol: AssistantProtocol,
+        val protocols: Set<AssistantProtocol>,
         val models: List<String> = emptyList(),
         val matchesEndpoint: (String) -> Boolean = { true },
         val supportsReasoningEffort: Boolean = false,
@@ -33,20 +39,28 @@ internal object AssistantModelCatalog {
     // First match wins. Put model-specific declarations before protocol-wide defaults.
     private val policies = listOf(
         ModelPolicy(
-            protocol = AssistantProtocol.OPENAI_COMPATIBLE,
+            protocols = setOf(AssistantProtocol.OPENAI_COMPATIBLE),
             models = openAiResponses,
-            matchesEndpoint = { url ->
-                runCatching { Url(url).host }.getOrNull()
-                    .equals("api.openai.com", ignoreCase = true)
-            },
+            matchesEndpoint = { it.matchesHosts("api.openai.com") },
             supportsReasoningEffort = true,
         ),
         ModelPolicy(
-            protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
+            protocols = setOf(
+                AssistantProtocol.OPENAI_COMPATIBLE,
+                AssistantProtocol.ANTHROPIC_MESSAGES,
+            ),
+            models = hunyuan,
+            matchesEndpoint = {
+                it.matchesHosts("tokenhub.tencentmaas.com", "tokenhub-intl.tencentmaas.com")
+            },
             timeouts = AssistantTimeouts.EXTENDED,
         ),
         ModelPolicy(
-            protocol = AssistantProtocol.OPENAI_COMPATIBLE,
+            protocols = setOf(AssistantProtocol.GEMINI_GENERATE_CONTENT),
+            timeouts = AssistantTimeouts.EXTENDED,
+        ),
+        ModelPolicy(
+            protocols = setOf(AssistantProtocol.OPENAI_COMPATIBLE),
             matchesEndpoint = {
                 it.startsWith(
                     "https://generativelanguage.googleapis.com/",
@@ -60,7 +74,7 @@ internal object AssistantModelCatalog {
     fun policy(baseUrl: String, modelId: String, protocol: AssistantProtocol): ModelPolicy? {
         val model = modelId.trim()
         return policies.firstOrNull { policy ->
-            policy.protocol == protocol &&
+            protocol in policy.protocols &&
                     (policy.models.isEmpty() || policy.models.any {
                         model == it || model.startsWith("$it-")
                     }) && policy.matchesEndpoint(baseUrl)

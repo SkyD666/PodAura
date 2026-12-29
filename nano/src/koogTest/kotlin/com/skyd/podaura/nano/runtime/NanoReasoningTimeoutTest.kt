@@ -98,6 +98,47 @@ class NanoReasoningTimeoutTest {
     }
 
     @Test
+    fun hunyuanOnTokenHubUsesExtendedTimeoutsWithoutAffectingOtherHosts() {
+        val tokenHubUrls = listOf(
+            "https://tokenhub.tencentmaas.com/v1/",
+            "https://tokenhub-intl.tencentmaas.com/v1/",
+        )
+        for (baseUrl in tokenHubUrls) {
+            for (modelId in listOf("hy4-flash", "hy4", "hy3", "hy4-preview")) {
+                for (protocol in listOf(
+                    AssistantProtocol.OPENAI_COMPATIBLE,
+                    AssistantProtocol.ANTHROPIC_MESSAGES,
+                )) {
+                    val connection = AssistantConnection(
+                        baseUrl = baseUrl,
+                        modelId = modelId,
+                        apiKey = TEST_KEY,
+                        protocol = protocol,
+                    )
+                    assertEquals(AssistantTimeouts.EXTENDED, connection.timeouts, "$baseUrl $modelId $protocol")
+                }
+            }
+            val otherModel = AssistantConnection(
+                baseUrl = baseUrl,
+                modelId = "deepseek-v4-pro",
+                apiKey = TEST_KEY,
+            )
+            assertEquals(AssistantTimeouts.STANDARD, otherModel.timeouts)
+        }
+        for (baseUrl in listOf(
+            "https://gateway.example/v1/",
+            "https://tokenhub.tencentmaas.com.example/v1/",
+        )) {
+            val connection = AssistantConnection(
+                baseUrl = baseUrl,
+                modelId = "hy4-flash",
+                apiKey = TEST_KEY,
+            )
+            assertEquals(AssistantTimeouts.STANDARD, connection.timeouts)
+        }
+    }
+
+    @Test
     fun geminiCanFinishSlowRequestsWithinItsExtendedTimeout() = runTest {
         val connections = listOf(
             AssistantConnection(
