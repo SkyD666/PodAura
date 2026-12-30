@@ -35,20 +35,6 @@ jobs:
                              Android_x86_GitHub,
                              Android_universal_GitHub,
                              Android_mapping ]
-          - os: macos-26
-            target-platform: JVM macOS arm64
-            build-command: |
-              ./gradlew packageReleaseDistributionForCurrentOS
-              mv platform/build/compose/binaries/main-release/dmg/*.dmg "platform/build/PodAura_${ARTIFACT_VERSION}_macOS_arm64_JVM.dmg"
-            artifact-path: [ platform/build/PodAura_*_macOS_arm64_JVM.dmg ]
-            artifact-name: [ macOS_arm64_JVM, Skipped, Skipped, Skipped, Skipped, Skipped ]
-          - os: macos-26-intel
-            target-platform: JVM macOS x64
-            build-command: |
-              ./gradlew packageReleaseDistributionForCurrentOS
-              mv platform/build/compose/binaries/main-release/dmg/*.dmg "platform/build/PodAura_${ARTIFACT_VERSION}_macOS_x64_JVM.dmg"
-            artifact-path: [ platform/build/PodAura_*_macOS_x64_JVM.dmg ]
-            artifact-name: [ macOS_x64_JVM, Skipped, Skipped, Skipped, Skipped, Skipped ]
           - os: windows-latest
             target-platform: JVM Windows x64
             build-command: |
@@ -149,6 +135,181 @@ jobs:
           name: PodAura_${{ env.ARTIFACT_VERSION }}_${{ matrix.artifact-name[5] }}
           path: ${{ matrix.artifact-path[5] }}
           archive: true
+          compression-level: 9
+
+  build-jvm-macos:
+    if: ${{ !contains(github.event.head_commit.message, '[skip_ci]') }}
+    name: Build for JVM macOS ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - arm64
+          - x64
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Read Artifact Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_VERSION=$(sed -n 's/^versionForDesktop=//p' gradle.properties | tr -d '\r')
+          test -n "$ARTIFACT_VERSION"
+          echo "ARTIFACT_VERSION=$ARTIFACT_VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Linux JDK 25 (Zulu)
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Setup macOS cross-compilation toolchain and rcodesign on Linux
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          accept-apple-sdk-license: "true"
+          sdk-version: "latest-universal"
+          deployment-target: "11.0"
+
+      - name: Resolve matching macOS Zulu JDK 25 metadata
+        id: macos-jdk-meta
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          HOST_JAVA_VERSION=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^[[:space:]]*java\.version = //p' | head -n1 | tr -d '\r')
+          python3 - "$TARGET_ARCH" "$HOST_JAVA_VERSION" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys, urllib.parse, urllib.request
+
+          target_arch = sys.argv[1]
+          host_ver = sys.argv[2]
+          azul_arch = "arm" if target_arch == "arm64" else "x86"
+
+          def query(java_ver: str):
+              params = urllib.parse.urlencode(
+                  {
+                      "java_version": java_ver,
+                      "os": "macos",
+                      "arch": azul_arch,
+                      "archive_type": "tar.gz",
+                      "java_package_type": "jdk",
+                      "javafx_bundled": "false",
+                      "crac_supported": "false",
+                      "latest": "true",
+                      "release_status": "ga",
+                      "availability_types": "CA",
+                  }
+              )
+              url = f"https://api.azul.com/metadata/v1/zulu/packages/?{params}"
+              req = urllib.request.Request(url, headers={"User-Agent": "PodAura-CI"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+
+          pkgs = query(host_ver) if host_ver else []
+          if not pkgs:
+              pkgs = query("25")
+          assert pkgs, f"No macOS {target_arch} Zulu JDK 25 package found"
+          pkg = pkgs[0]
+          print(f"uuid={pkg['package_uuid']}")
+          print(f"name={pkg['name']}")
+          print(f"url={pkg['download_url']}")
+          PY
+
+      - name: Cache macOS Zulu JDK 25 for cross-jlink
+        id: macos-jdk-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/macos-jdk-${{ matrix.arch }}
+          key: macos-jvm-jdk-v1-${{ matrix.arch }}-${{ steps.macos-jdk-meta.outputs.uuid }}
+
+      - name: Download macOS Zulu JDK 25 for cross-jlink
+        if: steps.macos-jdk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          JDK_URL: ${{ steps.macos-jdk-meta.outputs.url }}
+          JDK_DIR: /tmp/macos-jdk-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          rm -rf "$JDK_DIR"
+          mkdir -p "$JDK_DIR"
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "$TMP_ARCHIVE"' EXIT
+          curl -fsSL --retry 3 "$JDK_URL" -o "$TMP_ARCHIVE"
+          tar -xzf "$TMP_ARCHIVE" -C "$JDK_DIR"
+
+      - name: Locate macOS JDK Home
+        id: macos-jdk-home
+        shell: bash
+        env:
+          JDK_DIR: /tmp/macos-jdk-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          JBASE="$(find "$JDK_DIR" -path '*/jmods/java.base.jmod' -type f | head -n1)"
+          test -n "$JBASE"
+          JDK_HOME="$(dirname "$(dirname "$JBASE")")"
+          echo "home=$JDK_HOME" >> "$GITHUB_OUTPUT"
+
+      - name: Build ProGuarded JVM JARs, macOS media shim, and Info.plist on Linux
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :platform:proguardReleaseJars \
+            :shared:prepareMacMediaPlayerAppResources \
+            :platform:writeMacOSJvmInfoPlist \
+            -Ppodaura.desktopTargetOs=macos \
+            -Ppodaura.desktopTargetArch="$TARGET_ARCH" \
+            --no-daemon
+
+      - name: Assemble macOS JVM .app bundle on Linux
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          MACOS_JDK_HOME: ${{ steps.macos-jdk-home.outputs.home }}
+        run: |
+          set -euo pipefail
+          python3 scripts/assemble-macos-jvm-app.py \
+            --arch "$TARGET_ARCH" \
+            --app-name PodAura \
+            --bundle-id com.skyd.podaura \
+            --version "$ARTIFACT_VERSION" \
+            --proguard-dir platform/build/compose/tmp/main-release/proguard \
+            --info-plist platform/build/compose/tmp/macos-jvm/Info.plist \
+            --icon shared/icons/icon_512x512.icns \
+            --app-resources-dir shared/build/generated/desktopMediaPlayer/appResources/macos \
+            --macos-jdk-home "$MACOS_JDK_HOME" \
+            --output-app "platform/build/macos-jvm-${TARGET_ARCH}/PodAura.app"
+
+      - name: Sign, verify, and package macOS JVM DMG on Linux
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          app-name: PodAura
+          bundle-id: com.skyd.podaura
+          version: ${{ env.ARTIFACT_VERSION }}
+          min-macos-version: "11.0"
+          app-bundle: platform/build/macos-jvm-${{ matrix.arch }}/PodAura.app
+          strip-symbols: "false"
+          out-dir: platform/build/macos-jvm-dist-${{ matrix.arch }}
+          build-dmg: "true"
+          dmg-out: platform/build/PodAura_${{ env.ARTIFACT_VERSION }}_macOS_${{ matrix.arch }}_JVM.dmg
+          codesign-identity: adhoc
+          verify: "true"
+
+      - name: Upload Artifact - macOS_${{ matrix.arch }}_JVM
+        uses: actions/upload-artifact@v7
+        with:
+          name: PodAura_${{ env.ARTIFACT_VERSION }}_macOS_${{ matrix.arch }}_JVM
+          path: platform/build/PodAura_*_macOS_${{ matrix.arch }}_JVM.dmg
+          archive: false
           compression-level: 9
 
   build-apple-idroid:
@@ -557,8 +718,8 @@ jobs:
 
   telegram:
     name: Post APK, IPA, Native DMG and Windows Portable to Telegram
-    needs: [build, build-apple-idroid]
-    if: ${{ always() && !cancelled() && (needs.build.result != 'skipped' || needs.build-apple-idroid.result != 'skipped') && github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip_post]') }}
+    needs: [build, build-jvm-macos, build-apple-idroid]
+    if: ${{ always() && !cancelled() && (needs.build.result != 'skipped' || needs.build-jvm-macos.result != 'skipped' || needs.build-apple-idroid.result != 'skipped') && github.ref == 'refs/heads/master' && !contains(github.event.head_commit.message, '[skip_post]') }}
     permissions:
       actions: read
       contents: read
