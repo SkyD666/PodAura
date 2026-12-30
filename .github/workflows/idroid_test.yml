@@ -115,6 +115,37 @@ jobs:
           free -h
           df -h /
 
+      - name: Pre-clone tiann/iDroid and allow macOS heap spillover above 10 GiB
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo mkdir -p "$IDROID_WORK"
+          sudo chown "$(id -u):$(id -g)" "$IDROID_WORK"
+          rm -rf "$IDROID_WORK/iDroid"
+          git clone --depth 1 https://github.com/tiann/iDroid.git "$IDROID_WORK/iDroid"
+          python3 - "$IDROID_WORK/iDroid/kernel/vm.cpp" <<'PY'
+          import pathlib, sys
+
+          p = pathlib.Path(sys.argv[1])
+          src = p.read_text()
+          target = (
+              "        uint64_t hint = (addr >= kHeapRangeLo && addr < kHeapRangeHi) ? addr : kHeapRangeLo;\n"
+              "        addr = allocate_in_ranges(len, align, kHeapRangeLo, kHeapRangeHi, hint,\n"
+              "                                  hint == kHeapRangeLo ? &g_heap_cur : nullptr, 0, 0, 0);"
+          )
+          replacement = (
+              "        uint64_t hint = (addr >= kHeapRangeLo && addr < kHeapRangeHi) ? addr : kHeapRangeLo;\n"
+              "        addr = allocate_in_ranges(len, align, kHeapRangeLo, kHeapRangeHi, hint,\n"
+              "                                  hint == kHeapRangeLo ? &g_heap_cur : nullptr,\n"
+              "                                  identity::mac() ? kNestingEnd : 0ull,\n"
+              "                                  identity::mac() ? g_guest_hi : 0ull,\n"
+              "                                  identity::mac() ? kNestingEnd : 0ull);"
+          )
+          assert src.count(target) == 1, f"Expected 1 match in {p}, found {src.count(target)}"
+          p.write_text(src.replace(target, replacement, 1))
+          PY
+          git -C "$IDROID_WORK/iDroid" diff kernel/vm.cpp
+
       - name: Provision Apple Xcode 27.3 on ARM64 Linux (iDroid)
         id: xcode
         uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
