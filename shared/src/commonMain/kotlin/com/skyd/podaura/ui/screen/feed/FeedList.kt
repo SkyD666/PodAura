@@ -3,11 +3,9 @@ package com.skyd.podaura.ui.screen.feed
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,13 +22,9 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UnfoldLess
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -67,6 +61,8 @@ import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.DefaultTrailingIcon
 import com.skyd.compone.component.dialog.WaitingDialog
+import com.skyd.compone.component.menu.DropdownMenuAction
+import com.skyd.compone.component.menu.GroupedDropdownMenu
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.plus
@@ -590,86 +586,55 @@ private fun MoreMenu(
     onDismissRequest: () -> Unit,
 ) {
     val globalNavBackStack = LocalGlobalNavBackStack.current
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
-        val texts = listOf(
+    GroupedDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        listOf(
             listOf(
-                stringResource(Res.string.feed_screen_refresh_all_subscriptions),
-                stringResource(Res.string.feed_screen_all_articles),
-            ),
-            listOf(
-                stringResource(
-                    if (allGroupCollapsed) Res.string.expand_all_groups
-                    else Res.string.collapse_all_groups
+                DropdownMenuAction(
+                    text = stringResource(Res.string.feed_screen_refresh_all_subscriptions),
+                    icon = Icons.Outlined.Refresh,
+                    enabled = !refreshAllFeedsInProgress,
+                    onClick = onRefreshAllFeeds,
                 ),
-                stringResource(Res.string.reorder_group_screen_name),
-                stringResource(Res.string.mute_feed_screen_name),
-                stringResource(Res.string.feed_style_screen_name),
-            )
-        )
-        val leadingIcons = listOf(
-            listOf(
-                Icons.Outlined.Refresh,
-                Icons.AutoMirrored.Outlined.Article,
+                DropdownMenuAction(
+                    text = stringResource(Res.string.feed_screen_all_articles),
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    onClick = onShowAllArticles,
+                ),
             ),
             listOf(
-                if (allGroupCollapsed) Icons.Outlined.UnfoldMore else Icons.Outlined.UnfoldLess,
-                Icons.AutoMirrored.Outlined.Sort,
-                Icons.AutoMirrored.Outlined.VolumeOff,
-                null,
-            )
-        )
-        val onClicks = listOf<List<() -> Unit>>(
-            listOf(
-                {
-                    onDismissRequest()
-                    onRefreshAllFeeds()
-                },
-                {
-                    onDismissRequest()
-                    onShowAllArticles()
-                }
+                DropdownMenuAction(
+                    text = stringResource(
+                        if (allGroupCollapsed) {
+                            Res.string.expand_all_groups
+                        } else {
+                            Res.string.collapse_all_groups
+                        }
+                    ),
+                    icon = if (allGroupCollapsed) {
+                        Icons.Outlined.UnfoldMore
+                    } else {
+                        Icons.Outlined.UnfoldLess
+                    },
+                    onClick = { onCollapseAllGroup(!allGroupCollapsed) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.reorder_group_screen_name),
+                    icon = Icons.AutoMirrored.Outlined.Sort,
+                    onClick = { globalNavBackStack.add(ReorderGroupRoute) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.mute_feed_screen_name),
+                    icon = Icons.AutoMirrored.Outlined.VolumeOff,
+                    onClick = { globalNavBackStack.add(MuteFeedRoute) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.feed_style_screen_name),
+                    onClick = { globalNavBackStack.add(FeedStyleRoute) },
+                ),
             ),
-            listOf(
-                {
-                    onDismissRequest()
-                    onCollapseAllGroup(!allGroupCollapsed)
-                },
-                {
-                    onDismissRequest()
-                    globalNavBackStack.add(ReorderGroupRoute)
-                },
-                {
-                    onDismissRequest()
-                    globalNavBackStack.add(MuteFeedRoute)
-                },
-                {
-                    onDismissRequest()
-                    globalNavBackStack.add(FeedStyleRoute)
-                },
-            )
         )
-        val enabledItems = listOf(
-            listOf(!refreshAllFeedsInProgress, true),
-            listOf(true, true, true, true),
-        )
-
-        texts.forEachIndexed { groupIndex, subTexts ->
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, texts.size)) {
-                subTexts.forEachIndexed { index, text ->
-                    DropdownMenuItem(
-                        text = { Text(text = text) },
-                        shape = MenuDefaults.itemShape(index, subTexts.size).shape,
-                        leadingIcon = leadingIcons[groupIndex][index]?.let { icon ->
-                            {
-                                Icon(imageVector = icon, contentDescription = null)
-                            }
-                        },
-                        enabled = enabledItems[groupIndex][index],
-                        onClick = onClicks[groupIndex][index],
-                    )
-                }
-            }
-            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-        }
     }
 }

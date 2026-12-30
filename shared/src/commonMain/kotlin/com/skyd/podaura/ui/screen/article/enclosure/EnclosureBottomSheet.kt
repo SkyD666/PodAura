@@ -15,13 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -41,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.skyd.compone.component.ComponeIconButton
 import com.skyd.compone.component.TagText
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.ext.setText
 import com.skyd.podaura.ext.fileSize
 import com.skyd.podaura.ext.getOrDefault
@@ -294,24 +291,16 @@ private fun EnclosureItemMenu(
     onDismissRequest: () -> Unit,
     onCopy: () -> Unit,
 ) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
-        val texts = listOf(stringResource(Res.string.copy))
-        val leadingIcons = listOf(Icons.Outlined.ContentCopy)
-        val onClicks = listOf {
-            onCopy()
-            onDismissRequest()
-        }
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            texts.forEachIndexed { index, text ->
-                DropdownMenuItem(
-                    text = { Text(text = text) },
-                    shape = MenuDefaults.itemShape(index, texts.size).shape,
-                    leadingIcon = {
-                        Icon(imageVector = leadingIcons[index], contentDescription = null)
-                    },
-                    onClick = onClicks[index],
-                )
-            }
-        }
+    ActionDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        listOf(
+            DropdownMenuAction(
+                text = stringResource(Res.string.copy),
+                icon = Icons.Outlined.ContentCopy,
+                onClick = onCopy,
+            ),
+        )
     }
 }

@@ -51,15 +51,11 @@ import androidx.compose.material.icons.outlined.ToggleOff
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -98,6 +94,8 @@ import com.skyd.compone.component.ComponeIconButton
 import com.skyd.compone.component.blockString
 import com.skyd.compone.component.connectedButtonShapes
 import com.skyd.compone.component.dialog.ComponeDialog
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.component.dialog.DeleteWarningDialog
 import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
@@ -644,37 +642,22 @@ private fun LinkArea(link: String, onLinkClick: () -> Unit) {
             onIconClick = { uriHandler.safeOpenUri(link) },
         )
 
-        DropdownMenuPopup(expanded = openMenu, onDismissRequest = { openMenu = false }) {
-            val texts = listOf(
-                stringResource(Res.string.open_link_in_browser),
-                stringResource(Res.string.copy)
+        ActionDropdownMenu(
+            expanded = openMenu,
+            onDismissRequest = { openMenu = false },
+        ) {
+            listOf(
+                DropdownMenuAction(
+                    text = stringResource(Res.string.open_link_in_browser),
+                    icon = Icons.Outlined.OpenInBrowser,
+                    onClick = { uriHandler.safeOpenUri(link) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.copy),
+                    icon = Icons.Outlined.ContentCopy,
+                    onClick = { scope.launch { clipboard.setText(link) } },
+                ),
             )
-            val leadingIcons = listOf(
-                Icons.Outlined.OpenInBrowser,
-                Icons.Outlined.ContentCopy
-            )
-            val onClicks = listOf(
-                {
-                    uriHandler.safeOpenUri(link)
-                    openMenu = false
-                },
-                {
-                    scope.launch { clipboard.setText(link) }
-                    openMenu = false
-                }
-            )
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                texts.forEachIndexed { index, text ->
-                    DropdownMenuItem(
-                        text = { Text(text = text) },
-                        shape = MenuDefaults.itemShape(index, texts.size).shape,
-                        leadingIcon = {
-                            Icon(imageVector = leadingIcons[index], contentDescription = null)
-                        },
-                        onClick = onClicks[index],
-                    )
-                }
-            }
         }
     }
 }

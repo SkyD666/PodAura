@@ -33,15 +33,11 @@ import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
@@ -74,7 +70,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavKey
 import com.skyd.compone.component.blockString
-import com.skyd.compone.component.menu.DropdownMenuDeleteItem
+import com.skyd.compone.component.menu.DropdownMenuAction
+import com.skyd.compone.component.menu.GroupedDropdownMenu
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.thenIf
 import com.skyd.compone.ext.thenIfNotNull
@@ -605,114 +602,76 @@ private fun ArticleMenu(
     val articleLink = articleWithEnclosure.article.link
     var openDeleteWarningDialog by rememberSaveable { mutableStateOf(false) }
 
-    DropdownMenuPopup(
+    GroupedDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
     ) {
-        val texts = listOf(
-            listOfNotNull(
-                onEnterSelection?.let { stringResource(Res.string.article_select) },
-                stringResource(
-                    if (isFavorite) Res.string.article_screen_unfavorite
-                    else Res.string.article_screen_favorite
-                ),
-                stringResource(
-                    if (isRead) Res.string.article_screen_mark_as_unread
-                    else Res.string.article_screen_mark_as_read
-                )
-            ),
-            listOf(
-                stringResource(Res.string.article_screen_read),
-                stringResource(Res.string.bottom_sheet_enclosure_title),
-                stringResource(Res.string.add_to_playlist),
-                stringResource(Res.string.open_link_in_browser),
-            ),
-        )
-        val leadingIcons = listOf(
-            listOfNotNull(
-                onEnterSelection?.let { Icons.Outlined.Checklist },
-                if (isFavorite) Icons.Outlined.FavoriteBorder else Icons.Outlined.Favorite,
-                if (isRead) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead,
-            ),
-            listOf(
-                Icons.Outlined.ImportContacts,
-                Icons.Outlined.AttachFile,
-                Icons.AutoMirrored.Outlined.PlaylistAdd,
-                Icons.Outlined.OpenInBrowser,
-            ),
-        )
-        val onClicks = listOf(
+        listOf(
             listOfNotNull(
                 onEnterSelection?.let { onSelect ->
-                    {
-                        onDismissRequest()
-                        onSelect()
-                    }
+                    DropdownMenuAction(
+                        text = stringResource(Res.string.article_select),
+                        icon = Icons.Outlined.Checklist,
+                        onClick = onSelect,
+                    )
                 },
-                {
-                    onFavorite(data, !isFavorite)
-                    onDismissRequest()
-                },
-                {
-                    onRead(data, !isRead)
-                    onDismissRequest()
-                },
+                DropdownMenuAction(
+                    text = stringResource(
+                        if (isFavorite) {
+                            Res.string.article_screen_unfavorite
+                        } else {
+                            Res.string.article_screen_favorite
+                        }
+                    ),
+                    icon = if (isFavorite) Icons.Outlined.FavoriteBorder else Icons.Outlined.Favorite,
+                    onClick = { onFavorite(data, !isFavorite) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(
+                        if (isRead) {
+                            Res.string.article_screen_mark_as_unread
+                        } else {
+                            Res.string.article_screen_mark_as_read
+                        }
+                    ),
+                    icon = if (isRead) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead,
+                    onClick = { onRead(data, !isRead) },
+                ),
             ),
             listOf(
-                {
-                    navigateToReadScreen(
-                        navBackStack = navBackStack,
-                        data = articleWithEnclosure,
-                    )
-                    onDismissRequest()
-                },
-                {
-                    onShowEnclosureBottomSheet()
-                    onDismissRequest()
-                },
-                {
-                    onOpenAddToPlaylistSheet()
-                    onDismissRequest()
-                },
-                {
-                    articleLink?.let { uriHandler.safeOpenUri(it) }
-                    onDismissRequest()
-                },
+                DropdownMenuAction(
+                    text = stringResource(Res.string.article_screen_read),
+                    icon = Icons.Outlined.ImportContacts,
+                    onClick = {
+                        navigateToReadScreen(
+                            navBackStack = navBackStack,
+                            data = articleWithEnclosure,
+                        )
+                    },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.bottom_sheet_enclosure_title),
+                    icon = Icons.Outlined.AttachFile,
+                    onClick = onShowEnclosureBottomSheet,
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.add_to_playlist),
+                    icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
+                    onClick = onOpenAddToPlaylistSheet,
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.open_link_in_browser),
+                    icon = Icons.Outlined.OpenInBrowser,
+                    enabled = articleLink != null,
+                    onClick = { articleLink?.let { uriHandler.safeOpenUri(it) } },
+                ),
+            ),
+            listOf(
+                DropdownMenuAction.delete(
+                    onClick = { openDeleteWarningDialog = true },
+                ),
             ),
         )
-        val enables = listOf(
-            List(texts.first().size) { true },
-            listOf(true, true, true, articleLink != null),
-        )
-        val groupCount = texts.size
-        texts.forEachIndexed { groupIndex, subTexts ->
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groupCount + 1)) {
-                subTexts.forEachIndexed { itemIndex, text ->
-                    DropdownMenuItem(
-                        text = { Text(text = text) },
-                        shape = MenuDefaults.itemShape(itemIndex, subTexts.size).shape,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = leadingIcons[groupIndex][itemIndex],
-                                contentDescription = null,
-                            )
-                        },
-                        onClick = onClicks[groupIndex][itemIndex],
-                        enabled = enables[groupIndex][itemIndex],
-                    )
-                }
-            }
-            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-        }
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupCount, groupCount + 1)) {
-            DropdownMenuDeleteItem(
-                shape = MenuDefaults.itemShape(0, 1).shape,
-                onClick = {
-                    openDeleteWarningDialog = true
-                    onDismissRequest()
-                },
-            )
-        }
     }
     if (openDeleteWarningDialog) {
         DeleteArticleWarningDialog(

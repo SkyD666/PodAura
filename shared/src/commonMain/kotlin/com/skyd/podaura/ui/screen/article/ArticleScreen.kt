@@ -40,14 +40,10 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -71,7 +67,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
@@ -95,6 +90,8 @@ import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.DefaultBackClick
 import com.skyd.compone.component.dialog.WaitingDialog
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.onlyHorizontal
 import com.skyd.compone.ext.plus
@@ -130,7 +127,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -641,54 +637,46 @@ internal fun ArticleSelectionActions(
             contentDescription = stringResource(Res.string.more),
             enabled = editable && selection.selectedIds.isNotEmpty(),
         )
-        DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
-            val items = listOf(
-                SelectionMenuItem(
-                    label = Res.string.article_screen_mark_as_read,
+        ActionDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            val actionEnabled = editable && selection.selectedIds.isNotEmpty()
+            listOf(
+                DropdownMenuAction(
+                    text = stringResource(Res.string.article_screen_mark_as_read),
                     icon = Icons.Outlined.MarkEmailRead,
+                    enabled = actionEnabled,
                     onClick = { onRead(true) },
                 ),
-                SelectionMenuItem(
-                    label = Res.string.article_screen_mark_as_unread,
+                DropdownMenuAction(
+                    text = stringResource(Res.string.article_screen_mark_as_unread),
                     icon = Icons.Outlined.MarkEmailUnread,
-                    onClick = { onRead(false) }
+                    enabled = actionEnabled,
+                    onClick = { onRead(false) },
                 ),
-                SelectionMenuItem(
-                    label = Res.string.article_screen_favorite,
+                DropdownMenuAction(
+                    text = stringResource(Res.string.article_screen_favorite),
                     icon = Icons.Outlined.Favorite,
-                    onClick = { onFavorite(true) }
+                    enabled = actionEnabled,
+                    onClick = { onFavorite(true) },
                 ),
-                SelectionMenuItem(
-                    label = Res.string.article_screen_unfavorite,
+                DropdownMenuAction(
+                    text = stringResource(Res.string.article_screen_unfavorite),
                     icon = Icons.Outlined.FavoriteBorder,
-                    onClick = { onFavorite(false) }
+                    enabled = actionEnabled,
+                    onClick = { onFavorite(false) },
                 ),
-                SelectionMenuItem(
-                    label = Res.string.add_to_playlist,
+                DropdownMenuAction(
+                    text = stringResource(Res.string.add_to_playlist),
                     icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
-                    onClick = onAddToPlaylist
+                    enabled = actionEnabled,
+                    onClick = onAddToPlaylist,
                 ),
             )
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-                items.forEachIndexed { index, item ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(item.label)) },
-                        leadingIcon = { Icon(item.icon, contentDescription = null) },
-                        shape = MenuDefaults.itemShape(index, items.size).shape,
-                        enabled = editable && selection.selectedIds.isNotEmpty(),
-                        onClick = { expanded = false; item.onClick() },
-                    )
-                }
-            }
         }
     }
 }
-
-private data class SelectionMenuItem(
-    val label: StringResource,
-    val icon: ImageVector,
-    val onClick: () -> Unit
-)
 
 @Composable
 internal fun ArticleSelectionExitDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {

@@ -24,17 +24,11 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.outlined.RssFeed
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +44,8 @@ import com.skyd.compone.component.BackIcon
 import com.skyd.compone.component.ComponeIconButton
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
+import com.skyd.compone.component.menu.DropdownMenuAction
+import com.skyd.compone.component.menu.GroupedDropdownMenu
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.ui.component.AnimatedDismissModalBottomSheet
 import com.skyd.podaura.ui.component.navigation.rememberMainPageOpener
@@ -314,79 +310,49 @@ private fun Menu(
 ) {
     val mainPageOpener = rememberMainPageOpener()
 
-    DropdownMenuPopup(
+    GroupedDropdownMenu(
         expanded = expanded,
-        onDismissRequest = onDismissRequest
+        onDismissRequest = onDismissRequest,
     ) {
-        val texts = listOf(
-            listOf(
-                stringResource(Res.string.player_audio_track),
-                stringResource(Res.string.player_subtitle_track),
-            ),
-            listOf(
-                stringResource(Res.string.feed_screen_name),
-                stringResource(Res.string.read_screen_name),
-            )
-        )
-        val leadingIcons = listOf(
-            listOf(
-                Icons.Outlined.MusicNote,
-                Icons.Outlined.ClosedCaption,
-            ),
-            listOf(
-                Icons.Outlined.RssFeed,
-                Icons.AutoMirrored.Outlined.Article,
-            )
-        )
         val feedUrl = media?.article?.feed?.url
         val articleId = media?.article?.articleWithEnclosure?.article?.articleId
-        val onClicks = listOf(
+        listOf(
             listOf(
-                {
-                    onDialogVisibilityChanged.onAudioTrackDialog(true)
-                    onDismissRequest()
-                },
-                {
-                    onDialogVisibilityChanged.onSubtitleTrackDialog(true)
-                    onDismissRequest()
-                },
+                DropdownMenuAction(
+                    text = stringResource(Res.string.player_audio_track),
+                    icon = Icons.Outlined.MusicNote,
+                    enabled = playState.mediaLoaded,
+                    onClick = { onDialogVisibilityChanged.onAudioTrackDialog(true) },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.player_subtitle_track),
+                    icon = Icons.Outlined.ClosedCaption,
+                    enabled = playState.mediaLoaded,
+                    onClick = { onDialogVisibilityChanged.onSubtitleTrackDialog(true) },
+                ),
             ),
             listOf(
-                {
-                    mainPageOpener.open(ArticleRoute(feedUrls = listOf(feedUrl!!)).toDeeplink())
-                    onDismissRequest()
-                },
-                {
-                    mainPageOpener.open(ReadRoute(articleId = articleId!!).toDeeplink())
-                    onDismissRequest()
-                },
+                DropdownMenuAction(
+                    text = stringResource(Res.string.feed_screen_name),
+                    icon = Icons.Outlined.RssFeed,
+                    enabled = feedUrl != null,
+                    onClick = {
+                        feedUrl?.let { url ->
+                            mainPageOpener.open(ArticleRoute(feedUrls = listOf(url)).toDeeplink())
+                        }
+                    },
+                ),
+                DropdownMenuAction(
+                    text = stringResource(Res.string.read_screen_name),
+                    icon = Icons.AutoMirrored.Outlined.Article,
+                    enabled = articleId != null,
+                    onClick = {
+                        articleId?.let { id ->
+                            mainPageOpener.open(ReadRoute(articleId = id).toDeeplink())
+                        }
+                    },
+                ),
             ),
         )
-        val enables = listOf(
-            listOf(playState.mediaLoaded, playState.mediaLoaded),
-            listOf(feedUrl != null, articleId != null)
-        )
-        val groupCount = texts.size
-        texts.forEachIndexed { groupIndex, subTexts ->
-            DropdownMenuGroup(shapes = MenuDefaults.groupShape(groupIndex, groupCount)) {
-                subTexts.forEachIndexed { itemIndex, text ->
-                    DropdownMenuItem(
-                        text = { Text(text = text) },
-                        shape = MenuDefaults.itemShape(itemIndex, subTexts.size).shape,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = leadingIcons[groupIndex][itemIndex],
-                                contentDescription = null,
-                            )
-                        },
-                        onClick = onClicks[groupIndex][itemIndex],
-                        enabled = enables[groupIndex][itemIndex],
-                    )
-                }
-            }
-            if (groupIndex != groupCount - 1) {
-                Spacer(Modifier.height(MenuDefaults.GroupSpacing))
-            }
-        }
     }
 }

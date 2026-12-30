@@ -4,10 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
@@ -25,28 +22,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavKey
-import com.skyd.compone.component.BackIcon
-import com.skyd.compone.component.ComponeScaffold
-import com.skyd.compone.component.ComponeTopBar
-import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.DefaultBackClick
 import com.skyd.compone.component.dialog.ComponeDialog
-import com.skyd.compone.component.menu.CheckableListMenu
-import com.skyd.compone.component.pointerOnBack
 import com.skyd.podaura.model.preference.appearance.media.MediaFileFilterPreference
 import com.skyd.podaura.model.preference.behavior.DefaultHomeTabPreference
 import com.skyd.podaura.model.preference.behavior.LoadNetImageOnWifiOnlyPreference
@@ -61,8 +49,9 @@ import com.skyd.podaura.model.preference.behavior.feed.HideEmptyDefaultPreferenc
 import com.skyd.podaura.model.preference.behavior.feed.HideMutedFeedPreference
 import com.skyd.podaura.model.preference.behavior.playlist.ReverseLoadArticlePlaylistPreference
 import com.skyd.podaura.ui.component.ClipboardTextField
+import com.skyd.podaura.ui.screen.settings.DropdownPreferenceSettingsItem
+import com.skyd.podaura.ui.screen.settings.SettingsScreenScaffold
 import com.skyd.settings.BaseSettingsItem
-import com.skyd.settings.SettingsLazyColumn
 import com.skyd.settings.SwitchSettingsItem
 import com.skyd.settings.suspendString
 import kotlinx.serialization.Serializable
@@ -106,209 +95,146 @@ fun BehaviorScreen(
     onBack: (() -> Unit)? = DefaultBackClick,
     windowInsets: WindowInsets = WindowInsets.safeDrawing
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
-    var expandDefaultHomeTabMenu by rememberSaveable { mutableStateOf(false) }
-    var expandArticleTapActionMenu by rememberSaveable { mutableStateOf(false) }
-    var expandArticleSwipeLeftActionMenu by rememberSaveable { mutableStateOf(false) }
-    var expandArticleSwipeRightActionMenu by rememberSaveable { mutableStateOf(false) }
     var openMediaFileFilterDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
-    ComponeScaffold(
-        modifier = Modifier.pointerOnBack(onBack = onBack),
-        topBar = {
-            ComponeTopBar(
-                style = ComponeTopBarStyle.LargeFlexible,
-                scrollBehavior = scrollBehavior,
-                title = { Text(text = stringResource(Res.string.behavior_screen_name)) },
-                navigationIcon = { if (onBack != null) BackIcon(onClick = onBack) },
-                windowInsets = windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-            )
-        },
-        contentWindowInsets = windowInsets
-    ) { innerPadding ->
-        SettingsLazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = innerPadding,
-        ) {
-            group(text = { getString(Res.string.behavior_screen_common_category) }) {
-                item {
-                    BaseSettingsItem(
-                        icon = rememberVectorPainter(Icons.Outlined.Home),
-                        text = stringResource(Res.string.behavior_screen_default_home_tab),
-                        descriptionText = stringResource(
+    SettingsScreenScaffold(
+        title = stringResource(Res.string.behavior_screen_name),
+        windowInsets = windowInsets,
+        onBack = onBack,
+    ) {
+        group(text = { getString(Res.string.behavior_screen_common_category) }) {
+            item {
+                DropdownPreferenceSettingsItem(
+                    icon = rememberVectorPainter(Icons.Outlined.Home),
+                    text = stringResource(Res.string.behavior_screen_default_home_tab),
+                    preference = DefaultHomeTabPreference,
+                    values = DefaultHomeTabPreference.values,
+                    displayName = { DefaultHomeTabPreference.toDisplayName(it) },
+                    descriptionText = { displayName ->
+                        stringResource(
                             Res.string.behavior_screen_default_home_tab_description,
-                            suspendString(DefaultHomeTabPreference.current) {
-                                DefaultHomeTabPreference.toDisplayName(it)
-                            },
-                        ),
-                        extraContent = {
-                            CheckableListMenu(
-                                expanded = expandDefaultHomeTabMenu,
-                                current = DefaultHomeTabPreference.current,
-                                values = remember { DefaultHomeTabPreference.values.toList() },
-                                displayName = { DefaultHomeTabPreference.toDisplayName(it) },
-                                onChecked = { DefaultHomeTabPreference.put(scope, it) },
-                                onDismissRequest = { expandDefaultHomeTabMenu = false },
-                            )
-                        },
-                        onClick = { expandDefaultHomeTabMenu = true },
-                    )
-                }
-                item {
-                    SwitchSettingsItem(
-                        imageVector = Icons.Outlined.Wifi,
-                        text = stringResource(Res.string.behavior_screen_load_net_image_on_wifi_only),
-                        description = null,
-                        checked = LoadNetImageOnWifiOnlyPreference.current,
-                        onCheckedChange = { LoadNetImageOnWifiOnlyPreference.put(scope, it) }
-                    )
-                }
+                            displayName,
+                        )
+                    },
+                )
             }
-            group(
-                text = { getString(Res.string.behavior_screen_feed_screen_category) },
-            ) {
-                item {
-                    SwitchSettingsItem(
-                        imageVector = if (HideEmptyDefaultPreference.current) {
-                            Icons.Outlined.VisibilityOff
-                        } else {
-                            Icons.Outlined.Visibility
-                        },
-                        text = stringResource(Res.string.behavior_screen_feed_screen_hide_empty_default),
-                        description = stringResource(Res.string.behavior_screen_feed_screen_hide_empty_default_description),
-                        checked = HideEmptyDefaultPreference.current,
-                        onCheckedChange = { HideEmptyDefaultPreference.put(scope, it) }
-                    )
-                }
-                item {
-                    SwitchSettingsItem(
-                        imageVector = Icons.AutoMirrored.Outlined.VolumeOff,
-                        text = stringResource(Res.string.behavior_screen_feed_screen_hide_muted_feed),
-                        checked = HideMutedFeedPreference.current,
-                        onCheckedChange = { HideMutedFeedPreference.put(scope, it) }
-                    )
-                }
+            item {
+                SwitchSettingsItem(
+                    imageVector = Icons.Outlined.Wifi,
+                    text = stringResource(Res.string.behavior_screen_load_net_image_on_wifi_only),
+                    description = null,
+                    checked = LoadNetImageOnWifiOnlyPreference.current,
+                    onCheckedChange = { LoadNetImageOnWifiOnlyPreference.put(scope, it) },
+                )
             }
-            group(text = { getString(Res.string.behavior_screen_article_screen_category) }) {
-                item {
-                    SwitchSettingsItem(
-                        painter = painterResource(Res.drawable.ic_ink_eraser_24),
-                        text = stringResource(Res.string.behavior_screen_article_screen_deduplicate_title_in_desc),
-                        description = stringResource(Res.string.behavior_screen_article_screen_deduplicate_title_in_desc_description),
-                        checked = DeduplicateTitleInDescPreference.current,
-                        onCheckedChange = { DeduplicateTitleInDescPreference.put(scope, it) }
-                    )
-                }
-                item {
-                    BaseSettingsItem(
-                        icon = rememberVectorPainter(image = Icons.AutoMirrored.Outlined.Article),
-                        text = stringResource(Res.string.behavior_screen_article_tap_action),
-                        descriptionText = suspendString(ArticleTapActionPreference.current) {
-                            ArticleTapActionPreference.toDisplayName(it)
-                        },
-                        extraContent = {
-                            ArticleTapActionMenu(
-                                expanded = expandArticleTapActionMenu,
-                                onDismissRequest = { expandArticleTapActionMenu = false }
-                            )
-                        },
-                        onClick = { expandArticleTapActionMenu = true },
-                    )
-                }
-                item {
-                    BaseSettingsItem(
-                        icon = rememberVectorPainter(image = Icons.Outlined.SwipeLeft),
-                        text = stringResource(Res.string.behavior_screen_article_swipe_left_action),
-                        descriptionText = suspendString(ArticleSwipeLeftActionPreference.current) {
-                            ArticleSwipeActionPreference.toDisplayName(it)
-                        },
-                        extraContent = {
-                            ArticleSwipeActionMenu(
-                                expanded = expandArticleSwipeLeftActionMenu,
-                                onDismissRequest = { expandArticleSwipeLeftActionMenu = false },
-                                articleSwipeAction = ArticleSwipeLeftActionPreference.current,
-                                values = ArticleSwipeLeftActionPreference.values,
-                                toDisplayName = {
-                                    ArticleSwipeActionPreference.toDisplayName(it)
-                                },
-                                onClick = { ArticleSwipeLeftActionPreference.put(scope, it) },
-                            )
-                        },
-                        onClick = { expandArticleSwipeLeftActionMenu = true },
-                    )
-                }
-                item {
-                    BaseSettingsItem(
-                        icon = rememberVectorPainter(image = Icons.Outlined.SwipeRight),
-                        text = stringResource(Res.string.behavior_screen_article_swipe_right_action),
-                        descriptionText = suspendString(ArticleSwipeRightActionPreference.current) {
-                            ArticleSwipeActionPreference.toDisplayName(it)
-                        },
-                        extraContent = {
-                            ArticleSwipeActionMenu(
-                                expanded = expandArticleSwipeRightActionMenu,
-                                onDismissRequest = { expandArticleSwipeRightActionMenu = false },
-                                articleSwipeAction = ArticleSwipeRightActionPreference.current,
-                                values = ArticleSwipeRightActionPreference.values,
-                                toDisplayName = {
-                                    ArticleSwipeActionPreference.toDisplayName(it)
-                                },
-                                onClick = { ArticleSwipeRightActionPreference.put(scope, it) },
-                            )
-                        },
-                        onClick = { expandArticleSwipeRightActionMenu = true },
-                    )
-                }
-                item {
-                    SwitchSettingsItem(
-                        imageVector = Icons.Outlined.FilterAlt,
-                        text = stringResource(Res.string.behavior_screen_article_screen_always_show_filter),
-                        checked = AlwaysShowArticleFilterPreference.current,
-                        onCheckedChange = { AlwaysShowArticleFilterPreference.put(scope, it) }
-                    )
-                }
+        }
+        group(text = { getString(Res.string.behavior_screen_feed_screen_category) }) {
+            item {
+                SwitchSettingsItem(
+                    imageVector = if (HideEmptyDefaultPreference.current) {
+                        Icons.Outlined.VisibilityOff
+                    } else {
+                        Icons.Outlined.Visibility
+                    },
+                    text = stringResource(Res.string.behavior_screen_feed_screen_hide_empty_default),
+                    description = stringResource(Res.string.behavior_screen_feed_screen_hide_empty_default_description),
+                    checked = HideEmptyDefaultPreference.current,
+                    onCheckedChange = { HideEmptyDefaultPreference.put(scope, it) },
+                )
             }
-            group(text = { getString(Res.string.playlist_screen_name) }) {
-                item {
-                    SwitchSettingsItem(
-                        checked = ReverseLoadArticlePlaylistPreference.current,
-                        text = stringResource(Res.string.behavior_screen_reverse_load_article_playlist),
-                        imageVector = Icons.Outlined.SwapVert,
-                        description = null,
-                        onCheckedChange = { ReverseLoadArticlePlaylistPreference.put(scope, it) },
-                    )
-                }
+            item {
+                SwitchSettingsItem(
+                    imageVector = Icons.AutoMirrored.Outlined.VolumeOff,
+                    text = stringResource(Res.string.behavior_screen_feed_screen_hide_muted_feed),
+                    checked = HideMutedFeedPreference.current,
+                    onCheckedChange = { HideMutedFeedPreference.put(scope, it) },
+                )
             }
-            group(text = { getString(Res.string.calendar_screen_name) }) {
-                item {
-                    SwitchSettingsItem(
-                        checked = CalendarHideMutedArticlePreference.current,
-                        text = stringResource(Res.string.behavior_screen_calendar_hide_muted_article),
-                        imageVector = if (CalendarHideMutedArticlePreference.current) {
-                            Icons.Outlined.VisibilityOff
-                        } else {
-                            Icons.Outlined.Visibility
-                        },
-                        description = null,
-                        onCheckedChange = { CalendarHideMutedArticlePreference.put(scope, it) },
-                    )
-                }
+        }
+        group(text = { getString(Res.string.behavior_screen_article_screen_category) }) {
+            item {
+                SwitchSettingsItem(
+                    painter = painterResource(Res.drawable.ic_ink_eraser_24),
+                    text = stringResource(Res.string.behavior_screen_article_screen_deduplicate_title_in_desc),
+                    description = stringResource(Res.string.behavior_screen_article_screen_deduplicate_title_in_desc_description),
+                    checked = DeduplicateTitleInDescPreference.current,
+                    onCheckedChange = { DeduplicateTitleInDescPreference.put(scope, it) },
+                )
             }
-            group(text = { getString(Res.string.behavior_screen_media_screen_category) }) {
-                item {
-                    val mediaFileFilter = MediaFileFilterPreference.current
-                    BaseSettingsItem(
-                        icon = rememberVectorPainter(image = Icons.Outlined.FilterAlt),
-                        text = stringResource(Res.string.behavior_screen_media_file_filter),
-                        descriptionText = suspendString {
-                            MediaFileFilterPreference.toDisplayName(mediaFileFilter)
-                        },
-                        onClick = { openMediaFileFilterDialog = mediaFileFilter },
-                    )
-                }
+            item {
+                DropdownPreferenceSettingsItem(
+                    icon = rememberVectorPainter(image = Icons.AutoMirrored.Outlined.Article),
+                    text = stringResource(Res.string.behavior_screen_article_tap_action),
+                    preference = ArticleTapActionPreference,
+                    values = ArticleTapActionPreference.values,
+                    displayName = { ArticleTapActionPreference.toDisplayName(it) },
+                )
+            }
+            item {
+                DropdownPreferenceSettingsItem(
+                    icon = rememberVectorPainter(image = Icons.Outlined.SwipeLeft),
+                    text = stringResource(Res.string.behavior_screen_article_swipe_left_action),
+                    preference = ArticleSwipeLeftActionPreference,
+                    values = ArticleSwipeLeftActionPreference.values,
+                    displayName = { ArticleSwipeActionPreference.toDisplayName(it) },
+                )
+            }
+            item {
+                DropdownPreferenceSettingsItem(
+                    icon = rememberVectorPainter(image = Icons.Outlined.SwipeRight),
+                    text = stringResource(Res.string.behavior_screen_article_swipe_right_action),
+                    preference = ArticleSwipeRightActionPreference,
+                    values = ArticleSwipeRightActionPreference.values,
+                    displayName = { ArticleSwipeActionPreference.toDisplayName(it) },
+                )
+            }
+            item {
+                SwitchSettingsItem(
+                    imageVector = Icons.Outlined.FilterAlt,
+                    text = stringResource(Res.string.behavior_screen_article_screen_always_show_filter),
+                    checked = AlwaysShowArticleFilterPreference.current,
+                    onCheckedChange = { AlwaysShowArticleFilterPreference.put(scope, it) },
+                )
+            }
+        }
+        group(text = { getString(Res.string.playlist_screen_name) }) {
+            item {
+                SwitchSettingsItem(
+                    checked = ReverseLoadArticlePlaylistPreference.current,
+                    text = stringResource(Res.string.behavior_screen_reverse_load_article_playlist),
+                    imageVector = Icons.Outlined.SwapVert,
+                    description = null,
+                    onCheckedChange = { ReverseLoadArticlePlaylistPreference.put(scope, it) },
+                )
+            }
+        }
+        group(text = { getString(Res.string.calendar_screen_name) }) {
+            item {
+                SwitchSettingsItem(
+                    checked = CalendarHideMutedArticlePreference.current,
+                    text = stringResource(Res.string.behavior_screen_calendar_hide_muted_article),
+                    imageVector = if (CalendarHideMutedArticlePreference.current) {
+                        Icons.Outlined.VisibilityOff
+                    } else {
+                        Icons.Outlined.Visibility
+                    },
+                    description = null,
+                    onCheckedChange = { CalendarHideMutedArticlePreference.put(scope, it) },
+                )
+            }
+        }
+        group(text = { getString(Res.string.behavior_screen_media_screen_category) }) {
+            item {
+                val mediaFileFilter = MediaFileFilterPreference.current
+                BaseSettingsItem(
+                    icon = rememberVectorPainter(image = Icons.Outlined.FilterAlt),
+                    text = stringResource(Res.string.behavior_screen_media_file_filter),
+                    descriptionText = suspendString(mediaFileFilter) {
+                        MediaFileFilterPreference.toDisplayName(it)
+                    },
+                    onClick = { openMediaFileFilterDialog = mediaFileFilter },
+                )
             }
         }
     }
@@ -317,43 +243,9 @@ fun BehaviorScreen(
         MediaFileFilterDialog(
             onDismissRequest = { openMediaFileFilterDialog = null },
             initValue = openMediaFileFilterDialog!!,
-            onConfirm = { MediaFileFilterPreference.put(scope, it) }
+            onConfirm = { MediaFileFilterPreference.put(scope, it) },
         )
     }
-}
-
-@Composable
-private fun ArticleTapActionMenu(expanded: Boolean, onDismissRequest: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val articleTapAction = ArticleTapActionPreference.current
-
-    CheckableListMenu(
-        expanded = expanded,
-        current = articleTapAction,
-        values = remember { ArticleTapActionPreference.values.toList() },
-        displayName = { ArticleTapActionPreference.toDisplayName(it) },
-        onChecked = { ArticleTapActionPreference.put(scope, it) },
-        onDismissRequest = onDismissRequest,
-    )
-}
-
-@Composable
-private fun ArticleSwipeActionMenu(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    articleSwipeAction: String,
-    values: Array<String>,
-    toDisplayName: suspend (String) -> String,
-    onClick: (String) -> Unit,
-) {
-    CheckableListMenu(
-        expanded = expanded,
-        current = articleSwipeAction,
-        values = remember { values.toList() },
-        displayName = toDisplayName,
-        onChecked = onClick,
-        onDismissRequest = onDismissRequest,
-    )
 }
 
 @Composable

@@ -1,25 +1,19 @@
 package com.skyd.podaura.ui.screen.feed.autodl
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.KeyboardDoubleArrowDown
-import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
@@ -28,17 +22,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
-import com.skyd.compone.component.ComponeIconButton
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
-import com.skyd.compone.component.dialog.SliderDialog
+import com.skyd.compone.component.dialog.SliderWithLabelDialog
 import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.mvi.MviEventListener
 import com.skyd.mvi.getDispatcher
@@ -68,8 +60,6 @@ import podaura.shared.generated.resources.desktop_sync_external_power
 import podaura.shared.generated.resources.desktop_sync_unmetered
 import podaura.shared.generated.resources.enable
 import podaura.shared.generated.resources.none
-import podaura.shared.generated.resources.ok
-import podaura.shared.generated.resources.reset
 import podaura.shared.generated.resources.unlimited
 
 
@@ -284,38 +274,20 @@ private fun MaxDownloadCountDialog(
         trackRange = 0f..5f,
     )
 
-    SliderDialog(
+    SliderWithLabelDialog(
         onDismissRequest = onDismissRequest,
         state = sliderState,
-        onValueChange = { sliderState.value = it },
-        valueLabel = {
-            val count = sliderState.value.roundToInt()
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .animateContentSize(),
-                    text = if (count == 0) {
-                        stringResource(Res.string.unlimited)
-                    } else {
-                        count.toString()
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                ComponeIconButton(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    onClick = { sliderState.value = defaultValue().toFloat() },
-                    imageVector = Icons.Outlined.Restore,
-                    contentDescription = stringResource(Res.string.reset),
-                )
+        defaultValue = { defaultValue().toFloat() },
+        title = stringResource(Res.string.auto_download_rule_screen_require_max_download_count),
+        label = { value ->
+            val count = value.roundToInt()
+            if (count == 0) {
+                stringResource(Res.string.unlimited)
+            } else {
+                count.toString()
             }
         },
-        title = { Text(text = stringResource(Res.string.auto_download_rule_screen_require_max_download_count)) },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(sliderState.value.roundToInt()) }) {
-                Text(text = stringResource(Res.string.ok))
-            }
-        }
+        onConfirm = { onConfirm(it.roundToInt()) },
     )
 }
 

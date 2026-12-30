@@ -25,11 +25,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Workspaces
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,6 +51,8 @@ import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.dialog.WaitingDialog
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.onlyHorizontal
 import com.skyd.compone.ext.plus
@@ -379,42 +377,26 @@ private fun MoreMenu(
     onChangeLibLocation: () -> Unit,
 ) {
     val navBackStack = LocalNavBackStack.current
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
-        val texts = listOf(
-            stringResource(Res.string.data_screen_change_lib_location),
-            stringResource(Res.string.media_screen_refresh_group),
-            stringResource(Res.string.media_screen_style),
+    ActionDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        listOf(
+            DropdownMenuAction(
+                text = stringResource(Res.string.data_screen_change_lib_location),
+                icon = Icons.Outlined.MyLocation,
+                onClick = onChangeLibLocation,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.media_screen_refresh_group),
+                icon = Icons.Outlined.Refresh,
+                onClick = onRefresh,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.media_screen_style),
+                icon = Icons.Outlined.Palette,
+                onClick = { navBackStack.add(MediaStyleRoute) },
+            ),
         )
-        val leadingIcons = listOf(
-            Icons.Outlined.MyLocation,
-            Icons.Outlined.Refresh,
-            Icons.Outlined.Palette,
-        )
-        val onClicks = listOf<() -> Unit>(
-            {
-                onDismissRequest()
-                onChangeLibLocation()
-            },
-            {
-                onDismissRequest()
-                onRefresh()
-            },
-            {
-                onDismissRequest()
-                navBackStack.add(MediaStyleRoute)
-            },
-        )
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            texts.forEachIndexed { index, text ->
-                DropdownMenuItem(
-                    text = { Text(text = text) },
-                    shape = MenuDefaults.itemShape(index, texts.size).shape,
-                    leadingIcon = {
-                        Icon(imageVector = leadingIcons[index], contentDescription = null)
-                    },
-                    onClick = onClicks[index],
-                )
-            }
-        }
     }
 }

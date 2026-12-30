@@ -42,15 +42,12 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SegmentedButton
@@ -89,6 +86,8 @@ import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.dialog.WaitingDialog
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.ext.setText
@@ -698,73 +697,49 @@ private fun MoreMenu(
     onFullContentClick: () -> Unit,
     onOpenArticleScreen: () -> Unit,
 ) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
-        val texts = listOf(
-            stringResource(Res.string.open_link_in_browser),
-            stringResource(
-                if (contentSource == ReadContentSource.FullText) {
-                    Res.string.read_screen_show_feed_content
-                } else {
-                    Res.string.read_screen_get_full_content
-                }
+    ActionDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        listOf(
+            DropdownMenuAction(
+                text = stringResource(Res.string.open_link_in_browser),
+                icon = Icons.Outlined.OpenInBrowser,
+                enabled = onOpenInBrowserClick != null,
+                onClick = { onOpenInBrowserClick?.invoke() },
             ),
-            stringResource(Res.string.read_screen_text_settings),
-            stringResource(Res.string.translate_article),
-            stringResource(Res.string.read_screen_open_article_screen),
+            DropdownMenuAction(
+                text = stringResource(
+                    if (contentSource == ReadContentSource.FullText) {
+                        Res.string.read_screen_show_feed_content
+                    } else {
+                        Res.string.read_screen_get_full_content
+                    }
+                ),
+                icon = if (contentSource == ReadContentSource.FullText) {
+                    Icons.Outlined.RssFeed
+                } else {
+                    Icons.AutoMirrored.Outlined.ChromeReaderMode
+                },
+                enabled = fullContentActionEnabled,
+                onClick = onFullContentClick,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.read_screen_text_settings),
+                icon = Icons.Outlined.FormatSize,
+                onClick = onReadTextSettingsClick,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.translate_article),
+                icon = Icons.Outlined.Translate,
+                onClick = onTranslateClick,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.read_screen_open_article_screen),
+                icon = Icons.Outlined.RssFeed,
+                onClick = onOpenArticleScreen,
+            ),
         )
-        val leadingIcons = listOf(
-            Icons.Outlined.OpenInBrowser,
-            if (contentSource == ReadContentSource.FullText) {
-                Icons.Outlined.RssFeed
-            } else {
-                Icons.AutoMirrored.Outlined.ChromeReaderMode
-            },
-            Icons.Outlined.FormatSize,
-            Icons.Outlined.Translate,
-            Icons.Outlined.RssFeed,
-        )
-        val onClicks = listOf<() -> Unit>(
-            {
-                onDismissRequest()
-                onOpenInBrowserClick?.invoke()
-            },
-            {
-                onDismissRequest()
-                onFullContentClick()
-            },
-            {
-                onDismissRequest()
-                onReadTextSettingsClick()
-            },
-            {
-                onDismissRequest()
-                onTranslateClick()
-            },
-            {
-                onDismissRequest()
-                onOpenArticleScreen()
-            },
-        )
-        val enables = listOf(
-            onOpenInBrowserClick != null,
-            fullContentActionEnabled,
-            true,
-            true,
-            true,
-        )
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            texts.forEachIndexed { index, text ->
-                DropdownMenuItem(
-                    text = { Text(text = text) },
-                    shape = MenuDefaults.itemShape(index, texts.size).shape,
-                    leadingIcon = {
-                        Icon(imageVector = leadingIcons[index], contentDescription = null)
-                    },
-                    onClick = onClicks[index],
-                    enabled = enables[index],
-                )
-            }
-        }
     }
 }
 

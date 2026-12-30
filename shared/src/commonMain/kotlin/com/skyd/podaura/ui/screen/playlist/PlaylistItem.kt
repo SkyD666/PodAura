@@ -24,13 +24,9 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenuGroup
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +41,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.skyd.compone.component.ComponeIconButton
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.ext.thenIf
 import com.skyd.podaura.model.bean.playlist.PlaylistViewBean
 import com.skyd.podaura.ui.component.PodAuraImage
@@ -175,37 +173,22 @@ private fun Menu(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismissRequest) {
-        val texts = listOf(
-            stringResource(Res.string.rename),
-            stringResource(Res.string.delete),
+    ActionDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+    ) {
+        listOf(
+            DropdownMenuAction(
+                text = stringResource(Res.string.rename),
+                icon = Icons.Outlined.DriveFileRenameOutline,
+                onClick = onRename,
+            ),
+            DropdownMenuAction(
+                text = stringResource(Res.string.delete),
+                icon = Icons.Outlined.Delete,
+                onClick = onDelete,
+            ),
         )
-        val leadingIcons = listOf(
-            Icons.Outlined.DriveFileRenameOutline,
-            Icons.Outlined.Delete,
-        )
-        val onClicks = listOf(
-            {
-                onRename()
-                onDismissRequest()
-            },
-            {
-                onDelete()
-                onDismissRequest()
-            },
-        )
-        DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
-            texts.forEachIndexed { itemIndex, text ->
-                DropdownMenuItem(
-                    text = { Text(text = text) },
-                    shape = MenuDefaults.itemShape(itemIndex, texts.size).shape,
-                    leadingIcon = {
-                        Icon(imageVector = leadingIcons[itemIndex], contentDescription = null)
-                    },
-                    onClick = onClicks[itemIndex],
-                )
-            }
-        }
     }
 }
 
