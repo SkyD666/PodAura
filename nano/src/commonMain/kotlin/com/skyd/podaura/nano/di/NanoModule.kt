@@ -8,6 +8,8 @@ import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
 import com.skyd.podaura.nano.settings.AssistantSettingsRepository
 import com.skyd.podaura.nano.settings.AssistantSettingsViewModel
 import com.skyd.podaura.nano.ui.screen.chat.NanoViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.module.Module
@@ -18,7 +20,13 @@ import kotlin.time.Duration.Companion.milliseconds
 
 val nanoModule = module {
     includes(assistantPlatformModule)
-    single { AssistantSettingsRepository(get(), get()) }
+    single {
+        AssistantSettingsRepository(
+            dataStore = get(),
+            credentialStore = get(),
+            readDispatcher = Dispatchers.IO,
+        )
+    }
     single { ConversationModelRequests(runtime = get(), settings = get()) }
     single { ConversationRecordCodec(getAll()) }
     single<ConversationStore> { RoomConversationStore(get()) }

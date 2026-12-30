@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -149,15 +151,18 @@ internal object IosRssSync {
             config?.let { schedule(it) }
         }
         scope.launch {
-            dataStore.data.map { it.rssSyncConfig() }.distinctUntilChanged().catch {
-                Logger.e(throwable = it, tag = "IosRssSync") {
-                    "Cannot read RSS sync settings"
+            dataStore.data.map { it.rssSyncConfig() }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.IO)
+                .catch {
+                    Logger.e(throwable = it, tag = "IosRssSync") {
+                        "Cannot read RSS sync settings"
+                    }
+                }.collect {
+                    config = it
+                    schedule(it)
+                    cancelIfConstrained()
                 }
-            }.collect {
-                config = it
-                schedule(it)
-                cancelIfConstrained()
-            }
         }
     }
 
@@ -206,7 +211,7 @@ internal object IosRssSync {
         val job = scope.launch(context = delivery, start = CoroutineStart.LAZY) {
             var success = false
             try {
-                val current = dataStore.data.first().rssSyncConfig()
+                val current = withContext(Dispatchers.IO) { dataStore.data.first() }.rssSyncConfig()
                 config = current
                 schedule(current, consumed = true)
                 if (!current.enabled) return@launch

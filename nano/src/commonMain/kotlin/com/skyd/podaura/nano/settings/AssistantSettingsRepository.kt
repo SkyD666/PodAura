@@ -14,12 +14,14 @@ import com.skyd.podaura.nano.core.AssistantReasoningEffort
 import com.skyd.podaura.nano.core.normalizeAssistantBaseUrl
 import com.skyd.podaura.nano.core.supportsAssistantReasoningEffort
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +38,7 @@ private const val FORMAT_VERSION = 4
 class AssistantSettingsRepository(
     private val dataStore: DataStore<Preferences>,
     private val credentialStore: CredentialStore,
+    private val readDispatcher: CoroutineDispatcher? = null,
 ) {
     @Serializable
     private data class Stored(
@@ -70,7 +73,9 @@ class AssistantSettingsRepository(
     }
 
     val profiles: Flow<AssistantProfiles> = reloads.flatMapLatest {
-        dataStore.data.map { it[key] }.distinctUntilChanged().map { raw ->
+        val rawFlow = dataStore.data.map { it[key] }.distinctUntilChanged()
+        val upstream = if (readDispatcher != null) rawFlow.flowOn(readDispatcher) else rawFlow
+        upstream.map { raw ->
             try {
                 val catalog = decode(raw)
                 AssistantProfiles(
