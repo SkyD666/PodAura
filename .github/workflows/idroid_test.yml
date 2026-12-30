@@ -13,13 +13,21 @@ on:
           - ios-arm64
           - all
       gradle_xmx:
-        description: Gradle JVM max heap inside iDroid (e.g. 6G, 8G)
+        description: Gradle JVM max heap inside iDroid (e.g. 4G, 6G)
         type: string
-        default: '6G'
+        default: '4G'
       kotlin_daemon_xmx:
         description: Kotlin daemon max heap inside iDroid (e.g. 2G, 3G)
         type: string
         default: '2G'
+      kotlin_native_xmx:
+        description: Kotlin/Native compiler JVM max heap inside iDroid (e.g. 6G, 8G)
+        type: string
+        default: '6G'
+      swap_gb:
+        description: Extra Linux swapfile size in GiB on ubuntu-24.04-arm (0 to skip)
+        type: string
+        default: '16'
       guest_timeout_seconds:
         description: Timeout in seconds for the guest build command
         type: string
@@ -92,6 +100,20 @@ jobs:
           nproc
           free -h
           df -h
+
+      - name: Configure Linux swapfile for LLVM release linking
+        if: matrix.target != 'jvm-smoke' && inputs.swap_gb != '0'
+        shell: bash
+        env:
+          SWAP_GB: ${{ inputs.swap_gb }}
+        run: |
+          set -euo pipefail
+          sudo fallocate -l "${SWAP_GB}G" /swapfile-idroid
+          sudo chmod 600 /swapfile-idroid
+          sudo mkswap /swapfile-idroid
+          sudo swapon /swapfile-idroid
+          free -h
+          df -h /
 
       - name: Provision Apple Xcode 27.3 on ARM64 Linux (iDroid)
         id: xcode
@@ -255,6 +277,7 @@ jobs:
         env:
           GRADLE_XMX: ${{ inputs.gradle_xmx }}
           KOTLIN_DAEMON_XMX: ${{ inputs.kotlin_daemon_xmx }}
+          KOTLIN_NATIVE_XMX: ${{ inputs.kotlin_native_xmx }}
         run: |
           set -euo pipefail
           mkdir -p "$IDROID_ROOT/var/root/.gradle" "$IDROID_ROOT/opt/android-sdk/licenses"
@@ -276,6 +299,8 @@ jobs:
           org.gradle.java.installations.fromEnv=JAVA_HOME
           org.gradle.java.installations.paths=/opt/jdk/current
           kotlin.daemon.jvmargs=-Xmx${KOTLIN_DAEMON_XMX}
+          kotlin.native.disableCompilerDaemon=true
+          kotlin.native.jvmArgs=-Xmx${KOTLIN_NATIVE_XMX}
           EOF
           cat "$IDROID_ROOT/var/root/.gradle/gradle.properties"
 
@@ -501,6 +526,34 @@ jobs:
           path: PodAura_*_iOS_arm64_Unsigned_iDroid.ipa
           archive: false
 
+      - name: Collect OOM and crash diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p /tmp/idroid-diag
+          echo "=== Memory and swap ==="
+          free -h | tee /tmp/idroid-diag/memory.txt || true
+          echo "=== Linux kernel dmesg (OOM / kill / segfault / ikernel) ==="
+          (sudo dmesg -T || dmesg || true) | grep -iE 'oom|killed process|out of memory|segfault|ikernel' | tail -n 50 | tee /tmp/idroid-diag/dmesg-oom.txt || true
+          echo "=== JVM hs_err logs ==="
+          while IFS= read -r f; do
+            echo "--- $f ---"
+            head -n 80 "$f" || true
+            cp -f "$f" /tmp/idroid-diag/ || true
+          done < <(find "$GITHUB_WORKSPACE" "$IDROID_ROOT/private/tmp" "$IDROID_ROOT/var/root" -maxdepth 4 -name 'hs_err_pid*.log' 2>/dev/null || true)
+          echo "=== macOS DiagnosticReports ==="
+          for dir in "$IDROID_ROOT/Library/Logs/DiagnosticReports" "$IDROID_ROOT/var/root/Library/Logs/DiagnosticReports"; do
+            [ -d "$dir" ] || continue
+            ls -la "$dir" || true
+            while IFS= read -r report; do
+              echo "--- $report ---"
+              head -n 60 "$report" || true
+              cp -f "$report" /tmp/idroid-diag/ || true
+            done < <(find "$dir" -maxdepth 2 \( -name '*.ips' -o -name '*.crash' \) 2>/dev/null | head -n 10)
+          done
+          echo "=== Tail of ikernel-launchd.log ==="
+          tail -n 80 /tmp/ikernel-launchd.log 2>/dev/null || true
+
       - name: Upload iDroid diagnostic logs on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -509,6 +562,7 @@ jobs:
           path: |
             /tmp/ikernel-launchd.log
             /tmp/idroid-work/root/work/run.log
+            /tmp/idroid-diag
           if-no-files-found: ignore
 
       - name: Unmount guest workspace and report final disk usage
