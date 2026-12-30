@@ -8,8 +8,6 @@ import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 
 /**
  * One capability instance per turn. It owns its tools, evidence and output schema.
@@ -44,15 +42,7 @@ internal interface KoogCapability {
 }
 
 /** Retain this tool's receipt when the provider repeats a call ID in the same turn. */
-internal interface AppActionTool {
-    /** A tool with its own receipts must also see repeated provider calls. */
-    fun handlesReplay(arguments: String): Boolean = false
-}
-
-internal class AppToolCall(val id: String?, val repairGeneration: Int = 0) :
-    AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<AppToolCall>
-}
+internal interface AppActionTool
 
 internal data class CapabilityResult(
     val content: AssistantContent? = null,

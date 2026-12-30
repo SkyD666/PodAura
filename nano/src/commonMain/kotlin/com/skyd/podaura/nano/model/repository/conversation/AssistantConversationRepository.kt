@@ -12,12 +12,11 @@ import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantRuntime
 import com.skyd.podaura.nano.core.UnreadableContext
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
-import com.skyd.podaura.nano.model.bean.compactForStorage
+import com.skyd.podaura.nano.model.bean.fitStoredSize
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationsState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageException
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
@@ -261,12 +260,6 @@ class AssistantConversationRepository internal constructor(
         signalFlush()
     }
 
-    suspend fun recordCardView(id: Uuid, view: ConversationCardView) = stateMutex.withLock {
-        val current = editableMetadataLocked(id) ?: return@withLock
-        projectPendingLocked(pending.stageCardView(metadata = current, view = view))
-        signalFlush()
-    }
-
     suspend fun flushPending() = writes.withLock {
         val ids = stateMutex.withLock { pending.keys.toList() }
         for (id in ids) {
@@ -413,7 +406,6 @@ class AssistantConversationRepository internal constructor(
             return@withLock reject(id, AssistantError.STALE_INPUT)
         }
         val question = retry?.question ?: current.draft.trim()
-        val submittedViews = (retry?.cardViews ?: current.position.cardViews).toList()
         if (question.isBlank() || question.length > AssistantLimits.INPUT_CHARS) return@withLock false
         val context = (retry?.context ?: current.context).snapshot()
         if (context is UnreadableContext) {
@@ -434,7 +426,6 @@ class AssistantConversationRepository internal constructor(
                     val turn = AssistantSessionTurn(
                         id = retry?.id ?: (latest.lastTurnId + 1),
                         question = question,
-                        cardViews = submittedViews,
                         context = context,
                         source = profile.replySource(connection),
                     )
@@ -453,12 +444,7 @@ class AssistantConversationRepository internal constructor(
                         lastStatus = turn.status,
                         activityAt = now(),
                     )
-                    if (!commit(
-                            metadata = next,
-                            turn = turn,
-                            consumedCardViews = if (retry == null) submittedViews.toSet() else emptySet(),
-                        )
-                    ) {
+                    if (!commit(metadata = next, turn = turn)) {
                         return@withLock null
                     }
                     stateMutex.withLock { run.turn = turn }
@@ -594,7 +580,7 @@ class AssistantConversationRepository internal constructor(
                 kind = AssistantAnswerKind.RESULTS,
                 text = "",
                 savedResults = updatedCheckpoints.values.toList(),
-            ).compactForStorage()
+            ).fitStoredSize() as AssistantReplyContent
             nextContent.requireStoredSize()
             run.checkpoints.clear()
             updatedCheckpoints.keys.zip(nextContent.savedResults).forEach { (key, value) ->
@@ -693,8 +679,6 @@ class AssistantConversationRepository internal constructor(
         }
 
         override val scope get() = capabilityScope
-        override suspend fun attachment(attachmentId: String) =
-            attachment(conversationId = id, id = attachmentId)
 
         override suspend fun turn(turnId: Long, allowCached: Boolean): AssistantSessionTurn? {
             if (!allowCached) return readStorage(id) { store.turn(id = id, turnId = turnId) }
@@ -710,16 +694,6 @@ class AssistantConversationRepository internal constructor(
         override suspend fun recentTurns(limit: Int, throughTurnId: Long) = readStorage(id) {
             store.tail(id = id, limit = limit, throughTurnId = throughTurnId)
         }
-
-        override suspend fun cardViewsByTurn(throughTurnId: Long, limit: Int, afterTurnId: Long) =
-            readStorage(id) {
-                store.cardViewsByTurn(
-                    id = id,
-                    throughTurnId = throughTurnId,
-                    limit = limit,
-                    afterTurnId = afterTurnId,
-                )
-            }
 
         override suspend fun recentCapabilityTurns(
             capabilityId: String,
@@ -835,13 +809,11 @@ class AssistantConversationRepository internal constructor(
         workspaceUpdate: ConversationWorkspace? = null,
         updatedTurns: List<AssistantSessionTurn> = emptyList(),
         capturedChange: PendingConversationChange? = null,
-        consumedCardViews: Set<ConversationCardView> = emptySet(),
     ): Boolean {
         val captured = capturedChange ?: stateMutex.withLock { pending[metadata.id] }
         val writing = pending.prepare(
             metadata = metadata,
             captured = captured,
-            consumedCardViews = consumedCardViews,
         )
         val writingTurn = turn ?: captured?.turn
         val saved = writer.commit(
@@ -859,7 +831,6 @@ class AssistantConversationRepository internal constructor(
                 writing = writing,
                 turn = writingTurn,
                 captured = captured,
-                consumedCardViews = consumedCardViews,
             )
             if (metadata.id in runs) runMetadata[metadata.id] = merged.copy(turns = emptyList())
             val remaining = pending[metadata.id]
@@ -957,9 +928,6 @@ class AssistantConversationRepository internal constructor(
     suspend fun loadSummaries(offset: Int) = writes.withLock {
         if (ready()) refreshSummaries(offset.coerceAtLeast(0))
     }
-
-    internal suspend fun attachment(conversationId: Uuid, id: String) =
-        store.attachment(conversationId, id)
 
     private suspend fun loadSelected(id: Uuid, anchor: Long? = null) {
         val metadata = metadata(id) ?: return

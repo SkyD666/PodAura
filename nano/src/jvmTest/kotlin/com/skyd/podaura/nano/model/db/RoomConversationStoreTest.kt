@@ -15,20 +15,16 @@ import com.skyd.podaura.nano.capabilities.playlists.PlaylistHistoryCodec
 import com.skyd.podaura.nano.core.*
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.*
-import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_REFERENCE_TABLE_NAME
-import com.skyd.podaura.nano.model.db.entity.CONVERSATION_ATTACHMENT_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.CONVERSATION_TURN_TABLE_NAME
+import com.skyd.podaura.nano.model.db.entity.CONVERSATION_WORKSPACE_TABLE_NAME
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import com.skyd.podaura.nano.model.repository.conversation.InMemoryConversationStore
 import com.skyd.podaura.nano.model.repository.conversation.RoomConversationStore
 import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import okio.FileMetadata
 import okio.FileSystem
@@ -45,101 +41,6 @@ class RoomConversationStoreTest {
     private val codec = ConversationRecordCodec(
         listOf(ArticleHistoryCodec, FeedHistoryCodec, FeedManagementHistoryCodec, PlaylistHistoryCodec)
     )
-
-    @Test
-    fun capturedDisplayFactsSurviveReopeningWithoutCapabilityDecoding() = runBlocking {
-        val directory = Files.createTempDirectory("nano-card-views").toFile()
-        val path = directory.resolve("history.db").path
-        val id = Uuid.random()
-        val views = (1..10).map { index ->
-            ConversationCardView(
-                key = "$index-card",
-                record = CapabilityRecord(capabilityId = "uninstalled-capability", version = 17, payload = "opaque", fallback = ""),
-            )
-        }
-        val turn = AssistantSessionTurn(id = 2, question = "The last displayed item", cardViews = views)
-        val first = RoomConversationStore(codec = codec, path = { path })
-        val reopened = RoomConversationStore(codec = codec, path = { path })
-        try {
-            first.open()
-            first.commit(metadata = AssistantSessionState(id = id), turn = turn)
-            first.close()
-            reopened.open()
-            assertEquals(views, reopened.turn(id = id, turnId = turn.id)!!.cardViews)
-            assertEquals(mapOf(turn.id to views), reopened.cardViewsByTurn(id = id, throughTurnId = 2, limit = 1))
-            val newer = views.first().copy(record = views.first().record.copy(payload = "new display"))
-            reopened.commit(
-                metadata = AssistantSessionState(id = id),
-                turn = AssistantSessionTurn(id = 3, question = "New question", cardViews = listOf(newer)),
-            )
-            assertEquals(mapOf(turn.id to views), reopened.cardViewsByTurn(id = id, throughTurnId = 2, limit = 1))
-            assertEquals(mapOf(3L to listOf(newer)), reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 1))
-            assertEquals(
-                mapOf(3L to listOf(newer)),
-                reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 50, afterTurnId = 2),
-            )
-            assertTrue(reopened.cardViewsByTurn(id = id, throughTurnId = 3, limit = 50, afterTurnId = 3).isEmpty())
-        } finally {
-            first.close()
-            reopened.close()
-            directory.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun damagedDisplayRecordsDoNotHideTheConversationWindow() = runBlocking {
-        val directory = Files.createTempDirectory("nano-damaged-card-views").toFile()
-        val path = directory.resolve("history.db").path
-        val metadata = AssistantSessionState(lastTurnId = 2)
-        val view = ConversationCardView(
-            key = "1-card",
-            record = CapabilityRecord(capabilityId = "unknown", version = 9, payload = "opaque", fallback = ""),
-        )
-        val first = RoomConversationStore(codec = codec, path = { path })
-        val reopened = RoomConversationStore(codec = codec, path = { path })
-        try {
-            first.open()
-            for (id in 1L..2L) {
-                first.commit(
-                    metadata = metadata,
-                    turn = AssistantSessionTurn(id = id, question = "Question $id", reply = "Reply $id", cardViews = listOf(view)),
-                )
-            }
-            first.close()
-            val partlyDamaged = JsonArray(listOf(JsonObject(emptyMap()), Json.encodeToJsonElement(view)))
-            BundledSQLiteDriver().open(path).use { connection ->
-                connection.prepare(
-                    "UPDATE $CONVERSATION_TURN_TABLE_NAME SET ${ConversationTurnRecord.CARD_VIEWS_COLUMN} = ? " +
-                            "WHERE ${ConversationTurnRecord.TURN_ID_COLUMN} = ?"
-                ).use { statement ->
-                    for ((id, value) in listOf(1L to "not json", 2L to partlyDamaged.toString())) {
-                        statement.bindText(1, value)
-                        statement.bindLong(2, id)
-                        statement.step()
-                        statement.reset()
-                    }
-                }
-            }
-            reopened.open()
-            val turns = reopened.window(id = metadata.id, anchor = null, limit = 10).turns
-            assertEquals(listOf("Question 1", "Question 2"), turns.map { it.question })
-            assertEquals(listOf("Reply 1", "Reply 2"), turns.map { it.reply })
-            assertTrue(turns.first().cardViews.isEmpty())
-            assertEquals(listOf(view), turns.last().cardViews)
-
-            val rawPosition = JsonObject(mapOf(
-                "offset" to JsonPrimitive(42),
-                "cardViews" to partlyDamaged,
-            ))
-            val decoded = codec.decode(codec.encode(metadata).copy(position = rawPosition.toString()))
-            assertEquals(42, decoded.position.offset)
-            assertEquals(listOf(view), decoded.position.cardViews)
-        } finally {
-            first.close()
-            reopened.close()
-            directory.deleteRecursively()
-        }
-    }
 
     @Test
     fun realDiskRoundTripRecoversWorkspaceCardsNavigationDraftAndInterruptedReply() = runBlocking {
@@ -201,14 +102,6 @@ class RoomConversationStoreTest {
             first.commit(metadata = meta, turn = turn, workspace = ConversationWorkspace(selectedId = id, lastModelId = "model-config"))
             assertEquals(AssistantTurnStatus.RUNNING, first.summaries(offset = 0, limit = 10).single().status)
             first.close()
-            // v1 used the same three conversation tables, before attachments were added.
-            BundledSQLiteDriver().open(path).use { connection ->
-                connection.execSQL("DROP TABLE $CONVERSATION_ATTACHMENT_REFERENCE_TABLE_NAME")
-                connection.execSQL("DROP TABLE $CONVERSATION_ATTACHMENT_TABLE_NAME")
-                connection.execSQL("ALTER TABLE $CONVERSATION_TURN_TABLE_NAME DROP COLUMN ${ConversationTurnRecord.CARD_VIEWS_COLUMN}")
-                connection.execSQL("UPDATE room_master_table SET identity_hash = '0d1c172fbd68c18333abd5733082b4ac' WHERE id = 42")
-                connection.execSQL("PRAGMA user_version = 1")
-            }
             val reopened = RoomConversationStore(codec = codec, path = { path })
             try {
                 reopened.open()
@@ -226,27 +119,7 @@ class RoomConversationStoreTest {
                 val recoveredFeeds = aggregate.parts[1] as FeedSearchContent
                 assertEquals(feeds, recoveredFeeds)
                 assertFalse(recoveredFeeds.historySnapshot().payload.contains("private.example"))
-                val attachmentId = Uuid.random().toString()
-                val snapshot = PlaylistCard(text = "saved")
-                val card = PlaylistCard(snapshotId = attachmentId, snapshot = snapshot)
-                val updated = recovered.copy(content = aggregate.copy(savedResults = listOf(card)))
-                reopened.commitTurns(id = id, turns = listOf(updated))
-                assertEquals(snapshot, PlaylistHistoryCodec.decodeSnapshot(assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))))
-                assertNull(reopened.attachment(conversationId = Uuid.random(), id = attachmentId))
-                val redisplayed = recovered.copy(id = 2, content = card.copy(snapshot = null))
-                reopened.commitTurns(id = id, turns = listOf(redisplayed))
-                reopened.close()
-                reopened.open()
-                reopened.commitTurns(id = id, turns = listOf(recovered))
-                assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))
-                val moved = redisplayed.copy(id = 3)
-                reopened.commitTurns(id = id, turns = listOf(redisplayed.copy(content = null), moved))
-                assertNotNull(reopened.attachment(conversationId = id, id = attachmentId))
-                reopened.commitTurns(id = id, turns = listOf(moved.copy(content = null)))
-                assertNull(reopened.attachment(conversationId = id, id = attachmentId))
-                reopened.commitTurns(id = id, turns = listOf(updated))
                 reopened.delete(id = id, workspace = ConversationWorkspace())
-                assertNull(reopened.attachment(conversationId = id, id = attachmentId))
                 assertTrue(reopened.tail(id = id, limit = 10).isEmpty())
             } finally {
                 reopened.close()
@@ -530,6 +403,246 @@ class RoomConversationStoreTest {
             broken.close()
         } finally {
             store.close()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun migratesVersion1AndVersion2DatabasesToVersion3PreservingBetaHistory() = runBlocking {
+        val directory = Files.createTempDirectory("nano-room-migrate").toFile()
+        val driver = BundledSQLiteDriver()
+        try {
+            // Case 1: v1 -> v3 (identical schema, direct no-op migration).
+            val v1Path = directory.resolve("v1.db").path
+            val v1Id = Uuid.random()
+            driver.open(v1Path).use { connection ->
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_TABLE_NAME` (
+                        `conversationId` TEXT NOT NULL, `title` TEXT NOT NULL, `manuallyNamed` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `activityAt` INTEGER NOT NULL, `draft` TEXT NOT NULL,
+                        `editorId` TEXT NOT NULL, `draftRevision` INTEGER NOT NULL, `selectionStart` INTEGER NOT NULL,
+                        `selectionEnd` INTEGER NOT NULL, `context` TEXT NOT NULL, `modelConfigId` TEXT,
+                        `destinations` TEXT NOT NULL, `position` TEXT NOT NULL, `lastTurnId` INTEGER NOT NULL,
+                        `lastStatus` TEXT, `retained` INTEGER NOT NULL, PRIMARY KEY(`conversationId`)
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX `index_Conversation_activityAt_createdAt_conversationId` ON `$CONVERSATION_TABLE_NAME` (`activityAt`, `createdAt`, `conversationId`)"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_TURN_TABLE_NAME` (
+                        `conversationId` TEXT NOT NULL, `turnId` INTEGER NOT NULL, `question` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `source` TEXT, `reply` TEXT NOT NULL, `content` TEXT,
+                        `context` TEXT NOT NULL, `status` TEXT NOT NULL, `error` TEXT,
+                        PRIMARY KEY(`conversationId`, `turnId`),
+                        FOREIGN KEY(`conversationId`) REFERENCES `$CONVERSATION_TABLE_NAME`(`conversationId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX `index_ConversationTurn_conversationId_turnId` ON `$CONVERSATION_TURN_TABLE_NAME` (`conversationId`, `turnId`)"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_WORKSPACE_TABLE_NAME` (
+                        `workspaceId` INTEGER NOT NULL, `selectedConversationId` TEXT, `lastModelConfigId` TEXT,
+                        PRIMARY KEY(`workspaceId`)
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    INSERT INTO `$CONVERSATION_TABLE_NAME` VALUES (
+                        '$v1Id', 'V1 Chat', 0, 10, 20, '', '', 0, 0, 0, '', NULL, '[]', '{}', 1, 'COMPLETED', 1
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    INSERT INTO `$CONVERSATION_TURN_TABLE_NAME` VALUES (
+                        '$v1Id', 1, 'Hello v1', 10, NULL, 'World v1', NULL, '', 'COMPLETED', NULL
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "INSERT INTO `$CONVERSATION_WORKSPACE_TABLE_NAME` VALUES (0, '$v1Id', NULL)"
+                )
+                connection.execSQL("PRAGMA user_version = 1")
+            }
+            val v1Store = RoomConversationStore(codec = codec, path = { v1Path })
+            try {
+                v1Store.open()
+                assertEquals(v1Id, v1Store.workspace().selectedId)
+                assertEquals("V1 Chat", v1Store.metadata(v1Id)?.title)
+                assertEquals("World v1", v1Store.turn(v1Id, 1L)?.reply)
+            } finally {
+                v1Store.close()
+            }
+            driver.open(v1Path).use { connection ->
+                connection.prepare("PRAGMA user_version").use {
+                    assertTrue(it.step())
+                    assertEquals(3L, it.getLong(0))
+                }
+            }
+
+            // Case 2: v2 -> v3 (beta database with cardViews column, attachment tables, and legacy JSON fields).
+            val v2Path = directory.resolve("v2.db").path
+            val v2Id = Uuid.random()
+            val legacyPlaylistContent = Json.encodeToString(
+                CapabilityRecord(
+                    capabilityId = PlaylistHistoryCodec.capabilityId,
+                    version = 3,
+                    payload = """{"text":"Legacy card","actions":[{"key":"a"}],"pendingActionKey":"a","snapshotId":"att-1","isConversationPreview":false,"confirmation":{"plan":{"operation":"DELETE","id":"p1","targetName":"Old"},"token":"tok-1"}}""",
+                    fallback = "Legacy card",
+                )
+            )
+            val legacyFeedReceipt = Json.encodeToString(
+                CapabilityRecord(
+                    capabilityId = FeedManagementHistoryCodec.capabilityId,
+                    version = 1,
+                    payload = """{"turn":2,"operation":"refresh_feeds","toolSlot":"slot-2","subscriptionId":"sub-1","attachmentId":"att-2","result":{"data":{"outcome":"PARTIAL","failed":1},"failedUrls":["https://feed.test/a"]}}""",
+                    fallback = "refresh_feeds",
+                )
+            )
+            driver.open(v2Path).use { connection ->
+                connection.execSQL("PRAGMA foreign_keys = ON")
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_TABLE_NAME` (
+                        `conversationId` TEXT NOT NULL, `title` TEXT NOT NULL, `manuallyNamed` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `activityAt` INTEGER NOT NULL, `draft` TEXT NOT NULL,
+                        `editorId` TEXT NOT NULL, `draftRevision` INTEGER NOT NULL, `selectionStart` INTEGER NOT NULL,
+                        `selectionEnd` INTEGER NOT NULL, `context` TEXT NOT NULL, `modelConfigId` TEXT,
+                        `destinations` TEXT NOT NULL, `position` TEXT NOT NULL, `lastTurnId` INTEGER NOT NULL,
+                        `lastStatus` TEXT, `retained` INTEGER NOT NULL, PRIMARY KEY(`conversationId`)
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX `index_Conversation_activityAt_createdAt_conversationId` ON `$CONVERSATION_TABLE_NAME` (`activityAt`, `createdAt`, `conversationId`)"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_TURN_TABLE_NAME` (
+                        `conversationId` TEXT NOT NULL, `turnId` INTEGER NOT NULL, `question` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL, `source` TEXT, `reply` TEXT NOT NULL, `content` TEXT,
+                        `context` TEXT NOT NULL, `status` TEXT NOT NULL, `error` TEXT,
+                        `cardViews` TEXT NOT NULL DEFAULT '[]',
+                        PRIMARY KEY(`conversationId`, `turnId`),
+                        FOREIGN KEY(`conversationId`) REFERENCES `$CONVERSATION_TABLE_NAME`(`conversationId`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    "CREATE INDEX `index_ConversationTurn_conversationId_turnId` ON `$CONVERSATION_TURN_TABLE_NAME` (`conversationId`, `turnId`)"
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `$CONVERSATION_WORKSPACE_TABLE_NAME` (
+                        `workspaceId` INTEGER NOT NULL, `selectedConversationId` TEXT, `lastModelConfigId` TEXT,
+                        PRIMARY KEY(`workspaceId`)
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `ConversationAttachment` (
+                        `attachmentId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `turnId` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL, PRIMARY KEY(`attachmentId`),
+                        FOREIGN KEY(`conversationId`, `turnId`) REFERENCES `$CONVERSATION_TURN_TABLE_NAME`(`conversationId`, `turnId`) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.execSQL(
+                    """
+                    CREATE TABLE `ConversationAttachmentReference` (
+                        `conversationId` TEXT NOT NULL, `turnId` INTEGER NOT NULL, `attachmentId` TEXT NOT NULL,
+                        PRIMARY KEY(`conversationId`, `turnId`, `attachmentId`),
+                        FOREIGN KEY(`conversationId`, `turnId`) REFERENCES `$CONVERSATION_TURN_TABLE_NAME`(`conversationId`, `turnId`) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                connection.prepare(
+                    "INSERT INTO `$CONVERSATION_TABLE_NAME` VALUES (?, 'Beta Chat', 0, 10, 30, 'draft', '', 1, 0, 5, '', NULL, '[]', ?, 2, 'COMPLETED', 1)"
+                ).use { stmt ->
+                    stmt.bindText(1, v2Id.toString())
+                    stmt.bindText(2, """{"turnId":1,"itemKey":"1-playlist","offset":12,"followLatest":false,"cardPages":{"1-playlist":2}}""")
+                    stmt.step()
+                }
+                connection.prepare(
+                    "INSERT INTO `$CONVERSATION_TURN_TABLE_NAME` VALUES (?, 1, 'Delete Old', 10, NULL, 'Confirm?', ?, '', 'COMPLETED', NULL, ?)"
+                ).use { stmt ->
+                    stmt.bindText(1, v2Id.toString())
+                    stmt.bindText(2, legacyPlaylistContent)
+                    stmt.bindText(3, """[{"key":"1-playlist","record":{"capabilityId":"playlists","version":1,"payload":"{}","fallback":""}}]""")
+                    stmt.step()
+                }
+                connection.prepare(
+                    "INSERT INTO `$CONVERSATION_TURN_TABLE_NAME` VALUES (?, 2, 'Refresh', 20, NULL, 'Done', ?, '', 'COMPLETED', NULL, '[]')"
+                ).use { stmt ->
+                    stmt.bindText(1, v2Id.toString())
+                    stmt.bindText(2, legacyFeedReceipt)
+                    stmt.step()
+                }
+                connection.execSQL(
+                    "INSERT INTO `ConversationAttachment` VALUES ('att-1', '$v2Id', 1, '{}')"
+                )
+                connection.execSQL(
+                    "INSERT INTO `ConversationAttachmentReference` VALUES ('$v2Id', 1, 'att-1')"
+                )
+                connection.execSQL(
+                    "INSERT INTO `$CONVERSATION_WORKSPACE_TABLE_NAME` VALUES (0, '$v2Id', 'cfg-1')"
+                )
+                connection.execSQL("PRAGMA user_version = 2")
+            }
+
+            val v2Store = RoomConversationStore(codec = codec, path = { v2Path })
+            try {
+                v2Store.open()
+                assertEquals(v2Id, v2Store.workspace().selectedId)
+                assertEquals("cfg-1", v2Store.workspace().lastModelId)
+                val meta = assertNotNull(v2Store.metadata(v2Id))
+                assertEquals("Beta Chat", meta.title)
+                assertEquals(1L, meta.position.turnId)
+                assertEquals(12, meta.position.offset)
+
+                val turn1 = assertNotNull(v2Store.turn(v2Id, 1L))
+                val card = assertIs<PlaylistCard>(turn1.content)
+                assertEquals("Legacy card", card.text)
+                assertEquals("tok-1", card.confirmation?.token)
+                assertNull(card.confirmation?.plan?.confirmedMembership)
+
+                val turn2 = assertNotNull(v2Store.turn(v2Id, 2L))
+                val receipt = assertIs<FeedManagementReceipt>(turn2.content)
+                assertEquals(listOf("https://feed.test/a"), receipt.result.failedUrls)
+
+                // Foreign key ON DELETE CASCADE still works on the rebuilt ConversationTurn table.
+                v2Store.delete(id = v2Id, workspace = ConversationWorkspace(), replacement = null)
+                assertNull(v2Store.turn(v2Id, 1L))
+            } finally {
+                v2Store.close()
+            }
+            driver.open(v2Path).use { connection ->
+                connection.prepare("PRAGMA user_version").use {
+                    assertTrue(it.step())
+                    assertEquals(3L, it.getLong(0))
+                }
+                val tables = mutableSetOf<String>()
+                connection.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").use { stmt ->
+                    while (stmt.step()) tables += stmt.getText(0)
+                }
+                assertFalse("ConversationAttachment" in tables)
+                assertFalse("ConversationAttachmentReference" in tables)
+                val columns = mutableSetOf<String>()
+                connection.prepare("PRAGMA table_info(`$CONVERSATION_TURN_TABLE_NAME`)").use { stmt ->
+                    while (stmt.step()) columns += stmt.getText(1)
+                }
+                assertFalse("cardViews" in columns)
+            }
+        } finally {
             directory.deleteRecursively()
         }
     }

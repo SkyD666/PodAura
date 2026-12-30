@@ -2,7 +2,6 @@ package com.skyd.podaura.nano.model.repository.conversation
 
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import kotlin.uuid.Uuid
 
@@ -57,21 +56,7 @@ internal class ConversationPendingChanges(private val clock: () -> Long) {
         )
     }
 
-    fun stagePosition(metadata: AssistantSessionState, position: ConversationPosition) =
-        stageEditorPosition(metadata, position.copy(cardViews = metadata.position.cardViews))
-
-    fun stageCardView(
-        metadata: AssistantSessionState,
-        view: ConversationCardView
-    ): PendingConversationChange {
-        val views = metadata.position.cardViews.filterNot { it.key == view.key } + view
-        return stageEditorPosition(metadata, metadata.position.copy(cardViews = views))
-    }
-
-    private fun stageEditorPosition(
-        metadata: AssistantSessionState,
-        position: ConversationPosition
-    ) = stage(
+    fun stagePosition(metadata: AssistantSessionState, position: ConversationPosition) = stage(
         metadata = metadata.copy(position = position, rawPosition = null),
         turn = null,
         delayMillis = EDITOR_SAVE_DELAY_MILLIS,
@@ -96,19 +81,14 @@ internal class ConversationPendingChanges(private val clock: () -> Long) {
     fun prepare(
         metadata: AssistantSessionState,
         captured: PendingConversationChange?,
-        consumedCardViews: Set<ConversationCardView> = emptySet(),
-    ): AssistantSessionState {
-        val writing = captured?.let { mergeEditor(metadata = metadata, editor = it.metadata) }
-            ?: metadata
-        return writing.withoutCardViews(consumedCardViews)
-    }
+    ): AssistantSessionState =
+        captured?.let { mergeEditor(metadata = metadata, editor = it.metadata) } ?: metadata
 
     /** Clear only the committed version; edits and deltas arriving during I/O remain pending. */
     fun committed(
         writing: AssistantSessionState,
         turn: AssistantSessionTurn?,
         captured: PendingConversationChange?,
-        consumedCardViews: Set<ConversationCardView> = emptySet(),
     ): AssistantSessionState {
         val latest = changes[writing.id]
         val merged = if (latest != null && latest.version != captured?.version) {
@@ -121,27 +101,16 @@ internal class ConversationPendingChanges(private val clock: () -> Long) {
                 } else merged
             }
         } else writing
-        val remaining = merged.withoutCardViews(consumedCardViews)
         if (latest != null && latest.version != captured?.version) {
             changes[writing.id] = latest.copy(
-                metadata = remaining,
+                metadata = merged,
                 turn = latest.turn?.takeUnless { it == turn || it == captured?.turn },
             )
         } else {
             changes.remove(writing.id)
         }
-        return remaining
+        return merged
     }
-
-    private fun AssistantSessionState.withoutCardViews(views: Set<ConversationCardView>) =
-        if (views.isEmpty()) {
-            this
-        } else {
-            copy(
-                position = position.copy(cardViews = position.cardViews.filterNot { it in views }),
-                rawPosition = null,
-            )
-        }
 
     private fun mergeEditor(
         metadata: AssistantSessionState,

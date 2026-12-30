@@ -39,56 +39,56 @@ internal class PlaylistCapability(
     scope: ArticleSearchScope,
     evidence: PlaylistEvidence?,
 ) : KoogCapability {
-    private val editTool: EditPlaylistTool? = evidence?.execute?.let { execute ->
-        val plans = PlaylistPlanBuilder(
+    private val actionTools: List<Tool<*, *>> = evidence?.execute?.let { execute ->
+        val resolver = PlaylistToolResolver(
             repository = repository,
-            tool = tool,
+            read = tool,
             articles = articles,
             scope = scope,
         )
-        EditPlaylistTool(
+        playlistActionTools(
             read = tool,
-            trackedEdit = checkNotNull(evidence.trackedEdit),
-            planFor = plans::build,
+            resolver = resolver,
+            apply = execute,
             choose = checkNotNull(evidence.choose),
-            apply = execute
         )
-    }
+    }.orEmpty()
+
     override val id = PlaylistHistoryCodec.capabilityId
-    override val tools: List<Tool<*, *>> = listOfNotNull(tool, editTool)
+    override val tools: List<Tool<*, *>> = listOf(tool) + actionTools
     override val guide = CapabilityGuide(
-        summary = if (editTool == null) {
+        summary = if (actionTools.isEmpty()) {
             "Read saved playlists, the queue and earlier cards."
         } else {
             "Create a playlist from recommendations, read, edit or play saved lists, and manage the queue."
         },
-        details = if (editTool == null) {
-            "Use history=true for earlier cards, then turnId and cardId for the original rows. lastShown records the range visible before this message."
+        details = if (actionTools.isEmpty()) {
+            "Use turnId (and optional cardId) to read rows saved on an earlier card, or playlistId/queue for live contents."
         } else {
             """
+            Positions are 1-based. With a reference, positions address that card/page; without a reference, positions address the full current list.
             For exact files use sourceRows (reference, position) or urls with sourcePlaylistId or sourceQueue. articleFormats overrides format (default ALL) per episode.
-            Use reference or per-position pages for card numbering. Without a reference, positions address the full current list.
-            MOVE and ADD accept placement. BEFORE/AFTER need anchorPosition or anchorUrl. NEXT follows the current queue item. REMOVE filter accepts a feed URL or sourceRef in feedUrl and epoch milliseconds for dates.
-            SORT_LISTS takes listSort. MOVE_LIST takes toId and optional manualFrom (sortBy, ascending). sortResolution handles conflicts (KEEP_SORT or USE_MANUAL).
-            Guard media edits with expectedSortOrder or queue expectedShuffleEnabled. Omit order to retain direction. Queue sorting needs shuffle off and updates its saved source.
+            MOVE and ADD accept placement (BEFORE/AFTER need anchorPosition or anchorUrl; NEXT follows current queue item). REMOVE filter accepts feedUrl/sourceRef and epoch ms dates.
+            SORT_LISTS takes listSort; MOVE_LIST takes toId and optional manualFrom. sortResolution handles conflicts (KEEP_SORT/USE_MANUAL).
+            Guard media edits with expectedSortOrder or queue expectedShuffleEnabled. Queue sorting requires shuffle off and updates its saved source.
             """.trimIndent()
         },
         initiallyLoaded = evidence != null && evidence.currentTurnId in evidence.recent,
     )
     override val selectionSchema = JsonStructure.create<PlaylistOutput>().schema.schema
-    override val instructions = if (editTool != null) {
+    override val instructions = if (actionTools.isNotEmpty()) {
         """
-        Use edit_playlist to create and fill a playlist in one call. If unnamed, you may infer a short title in the user's language. This example saves the first two recommendations.
-        {"operation":"CREATE","newName":"Weekend listening","recommendationPositions":[1,2]}
+        Use edit_playlist_items with action=CREATE to create and fill a playlist in one call. If unnamed, you may infer a short title in the user's language.
         Include all requested episodes. Match recommendationPositions to playlists.recommendations. For titles alone, use search_articles if available to recover articleIds. Clarify uncertain matches.
-        DELETE and CLEAR require confirmation. Use CHOOSE with the reference and option 1 only after explicit consent in a later message, or 2 to cancel.
-        CREATE and PLAY accept an optional actionId. Reuse it for retries, change it for distinct actions. ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may have succeeded. Retry only on a new user request.
+        Use manage_playlist for RENAME, PLAY, SORT_LISTS and MOVE_LIST.
+        Use preview_playlist_removal for DELETE and CLEAR. Call respond_to_playlist_removal with confirm=true only after explicit user consent in a later message, or confirm=false to cancel.
+        ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may have succeeded. Retry only on a new user request.
         """.trimIndent()
     } else {
         "Use read_playlists to inspect saved lists, the queue or earlier cards."
     }
     override val selectionInstructions = """
-        Distinguish added, existing and skipped episodes. A replayed receipt reports an earlier action.
+        Distinguish added, existing and skipped episodes.
         Only ${PlaylistPlayResult.STARTED.name} confirms playback. ${PlaylistPlayResult.UNAVAILABLE.name} and ${PlaylistPlayResult.ENDED_BEFORE_START.name} indicate failure. Playback may still start after ${PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name}. ${PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name} means the track was missing.
         After creation, use the receipt's reference for an openable card. Reads and confirmations also use reference. Omit cards with displayError. For NO_MATCH use {}.
         {"kind":"RESULTS","text":"","outputs":{"$id":{"reference":"<reference>"}}}
@@ -108,7 +108,7 @@ internal class PlaylistCapability(
             else -> AssistantLimits.RESULT_ITEMS
         }
         put("displays", buildJsonArray {
-            tool.dataByRef.forEach { (ref, playlistData) ->
+            tool.dataByRef.forEach { [ref, playlistData] ->
                 val isEdit = tool.isEditReference(ref)
                 val data = when {
                     !isEdit && ref != latestReadRef -> playlistData.copy(

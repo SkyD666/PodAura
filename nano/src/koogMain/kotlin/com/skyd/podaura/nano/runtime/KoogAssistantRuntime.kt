@@ -19,9 +19,7 @@ import com.skyd.podaura.nano.core.AssistantTurnRequest
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlin.coroutines.EmptyCoroutineContext
 
 internal class KoogAssistantRuntime(
     private val capabilities: (AssistantTurnRequest) -> List<KoogCapability>,
@@ -113,7 +111,7 @@ internal class KoogAssistantRuntime(
                         val streamed = try {
                             // Koog commits a write session only on success. A truncated response must
                             // leave the prepared question, tools and receipts available for repair.
-                            val (currentPrompt, currentTools) = llm.writeSession {
+                            val [currentPrompt, currentTools] = llm.writeSession {
                                 tools = catalog.descriptors
                                 if (rebuild ||
                                     promptBytes(prompt, tools) > AssistantPrompts.TOOL_BUDGET
@@ -200,15 +198,10 @@ internal class KoogAssistantRuntime(
                             val actionId = call.id?.takeIf { it.isNotBlank() && actionTool != null }
                             val previous = actionId?.let(callsById::get)
                             val overBudget = attempts > AssistantLimits.MODEL_CALLS
-                            val toolHandlesReplay = !overBudget && previous != null &&
-                                    previous.result.tool == call.tool &&
-                                    actionTool != null && actionTool.handlesReplay(previous.arguments) &&
-                                    (previous.arguments == call.args ||
-                                            actionTool.handlesReplay(call.args))
                             val error = when {
                                 overBudget -> "TOOL_BUDGET_EXHAUSTED"
                                 tool == null -> "UNKNOWN_TOOL"
-                                previous != null && !toolHandlesReplay && (previous.arguments != call.args || previous.result.tool != call.tool) ->
+                                previous != null && (previous.arguments != call.args || previous.result.tool != call.tool) ->
                                     "CONFLICTING_CALL_ID"
 
                                 else -> null
@@ -221,22 +214,11 @@ internal class KoogAssistantRuntime(
                                     isError = true,
                                 )
 
-                                previous != null && !toolHandlesReplay -> previous.result
+                                previous != null -> previous.result
                                 else -> {
                                     val executed = catalog.admit(call)
-                                        ?: withContext(
-                                            if (actionTool == null) {
-                                                EmptyCoroutineContext
-                                            } else {
-                                                AppToolCall(
-                                                    id = actionId,
-                                                    repairGeneration = repairGeneration
-                                                )
-                                            }
-                                        ) {
-                                            environment.executeTool(call).toMessagePart()
-                                        }
-                                    if (actionId != null && previous == null) {
+                                        ?: environment.executeTool(call).toMessagePart()
+                                    if (actionId != null) {
                                         callsById[actionId] = ActionReceipt(
                                             arguments = call.args,
                                             result = executed,

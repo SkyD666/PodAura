@@ -29,13 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,11 +62,8 @@ import com.skyd.nano.resources.nano_stopped
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.ui.LocalCapabilityUis
-import com.skyd.podaura.nano.ui.LocalNanoCardViewport
-import com.skyd.podaura.nano.ui.NanoCardViewport
 import com.skyd.podaura.nano.ui.NanoMarkdown
 import com.skyd.podaura.nano.ui.NanoWelcome
 import com.skyd.podaura.nano.ui.nanoContent
@@ -79,7 +73,6 @@ import com.skyd.podaura.nano.ui.nanoFailureText
 import com.skyd.podaura.nano.ui.nanoProgressText
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
-import kotlin.uuid.Uuid
 
 @Composable
 internal fun NanoMessageList(
@@ -142,30 +135,6 @@ internal fun NanoMessageList(
     val currentState by rememberUpdatedState(state)
     val currentFollow by rememberUpdatedState(followLatest)
     val currentOnFollowLatest by rememberUpdatedState(onFollowLatest)
-    val currentKeys by rememberUpdatedState(keys)
-    val viewport = remember(state.id, listState) {
-        val pages = mutableStateMapOf<String, Int>()
-        pages.putAll(state.position.cardPages)
-        NanoCardViewport(
-            pages = pages,
-            isVisible = { key -> listState.layoutInfo.visibleItemsInfo.any { it.key == key } },
-            recordView = { key, record ->
-                dispatch(
-                    NanoIntent.RecordCardView(
-                        conversationId = state.id,
-                        view = ConversationCardView(key = key, record = record),
-                    )
-                )
-            },
-            showPage = { key, page ->
-                jumpToEnd = false
-                currentOnFollowLatest(false)
-                pages[key] = page
-                val index = currentKeys.indexOf(key)
-                if (index >= 0) listState.requestScrollToItem(index)
-            },
-        )
-    }
     val userScroll = remember(state.id) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -213,10 +182,9 @@ internal fun NanoMessageList(
                 itemKey = key,
                 offset = listState.firstVisibleItemScrollOffset,
                 followLatest = currentFollow,
-                cardPages = viewport.pages.toMap(),
             )
             position to listState.isScrollInProgress
-        }.collect { (position, scrolling) ->
+        }.collect { [position, scrolling] ->
             if (position.itemKey == null) return@collect
             val turnId = position.turnId
             val end = !listState.canScrollForward && !currentState.hasAfter
@@ -255,7 +223,7 @@ internal fun NanoMessageList(
             // Markdown can grow after its text changes, so follow the measured reply.
             snapshotFlow {
                 Triple(listState.layoutInfo, listState.isScrollInProgress, latestButtonHeight)
-            }.collect { (layout, scrolling, buttonHeight) ->
+            }.collect { [layout, scrolling, buttonHeight] ->
                 if (!currentFollow || layout.totalItemsCount != keys.size || scrolling) return@collect
                 if (jumpToEnd || replyEndIndex == null) {
                     if (listState.canScrollForward) listState.scrollToItem(keys.lastIndex)
@@ -292,105 +260,103 @@ internal fun NanoMessageList(
                 }
             },
     ) {
-        WithCardViewport(id = state.id, viewport = viewport) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxSize()
-                    .nestedScroll(userScroll)
-                    .align(Alignment.TopCenter)
-                    .testTag("nano_messages"),
-                contentPadding = PaddingValues(
-                    horizontal = 20.dp,
-                    vertical = 20.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (!uiState.available) {
-                    item {
-                        Text(nanoErrorText(error = AssistantError.UNAVAILABLE))
-                        TextButton(onClick = { dispatch(NanoIntent.OpenSearch) }) {
-                            Text(stringResource(Res.string.nano_open_search))
-                        }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .widthIn(max = 840.dp)
+                .fillMaxSize()
+                .nestedScroll(userScroll)
+                .align(Alignment.TopCenter)
+                .testTag("nano_messages"),
+            contentPadding = PaddingValues(
+                horizontal = 20.dp,
+                vertical = 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!uiState.available) {
+                item {
+                    Text(nanoErrorText(error = AssistantError.UNAVAILABLE))
+                    TextButton(onClick = { dispatch(NanoIntent.OpenSearch) }) {
+                        Text(stringResource(Res.string.nano_open_search))
                     }
-                } else {
-                    if (state.turns.isEmpty()) {
-                        item { NanoWelcome() }
-                    }
-                    state.turns.forEach { turn ->
-                        item(key = "${turn.id}-question") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 12.dp, bottom = 8.dp),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    shape = MaterialTheme.shapes.large,
-                                    modifier = Modifier
-                                        .widthIn(max = 620.dp)
-                                        .testTag("nano_user_message_${turn.id}"),
-                                ) {
-                                    NanoMarkdown(
-                                        text = turn.question,
-                                        modifier = Modifier.padding(
-                                            horizontal = 18.dp,
-                                            vertical = 12.dp,
-                                        ),
-                                        fillWidth = false,
-                                    )
-                                }
-                            }
-                        }
-                        item(key = "${turn.id}-reply") { AssistantReply(turn) }
-                        turn.content?.let { turnContent ->
-                            nanoContent(
-                                uis = uis,
-                                turnId = turn.id,
-                                content = turnContent,
-                                showFallbackText = turn.reply.isEmpty() && turn.status != AssistantTurnStatus.RUNNING,
-                                formatDate = formatDate,
-                                onAction = {
-                                    dispatch(NanoIntent.PerformAction(state.id, it))
-                                }
-                            )
-                        }
-                        if (turn.error != null || turn.status in setOf(
-                                AssistantTurnStatus.STOPPED,
-                                AssistantTurnStatus.INTERRUPTED
-                            )
+                }
+            } else {
+                if (state.turns.isEmpty()) {
+                    item { NanoWelcome() }
+                }
+                state.turns.forEach { turn ->
+                    item(key = "${turn.id}-question") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.CenterEnd
                         ) {
-                            item(key = "${turn.id}-status") {
-                                AssistantTurnNotice(
-                                    turn = turn,
-                                    canRetry = turn.id == state.lastTurnId && !uiState.running,
-                                    ready = ready,
-                                    onRetry = {
-                                        dispatch(
-                                            NanoIntent.Retry(
-                                                conversationId = state.id,
-                                                turnId = turn.id,
-                                                editorId = state.editorId,
-                                                revision = state.draftRevision,
-                                            )
-                                        )
-                                    },
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                shape = MaterialTheme.shapes.large,
+                                modifier = Modifier
+                                    .widthIn(max = 620.dp)
+                                    .testTag("nano_user_message_${turn.id}"),
+                            ) {
+                                NanoMarkdown(
+                                    text = turn.question,
+                                    modifier = Modifier.padding(
+                                        horizontal = 18.dp,
+                                        vertical = 12.dp,
+                                    ),
+                                    fillWidth = false,
                                 )
                             }
                         }
                     }
-                    // A separate tail keeps oversized streaming replies scrollable to their end.
-                    if (state.turns.isNotEmpty()) {
-                        item(key = "conversation-end") {
-                            Spacer(
-                                modifier = Modifier
-                                    .size(1.dp)
-                                    .testTag("nano_conversation_end")
+                    item(key = "${turn.id}-reply") { AssistantReply(turn) }
+                    turn.content?.let { turnContent ->
+                        nanoContent(
+                            uis = uis,
+                            turnId = turn.id,
+                            content = turnContent,
+                            showFallbackText = turn.reply.isEmpty() && turn.status != AssistantTurnStatus.RUNNING,
+                            formatDate = formatDate,
+                            onAction = {
+                                dispatch(NanoIntent.PerformAction(state.id, it))
+                            }
+                        )
+                    }
+                    if (turn.error != null || turn.status in setOf(
+                            AssistantTurnStatus.STOPPED,
+                            AssistantTurnStatus.INTERRUPTED
+                        )
+                    ) {
+                        item(key = "${turn.id}-status") {
+                            AssistantTurnNotice(
+                                turn = turn,
+                                canRetry = turn.id == state.lastTurnId && !uiState.running,
+                                ready = ready,
+                                onRetry = {
+                                    dispatch(
+                                        NanoIntent.Retry(
+                                            conversationId = state.id,
+                                            turnId = turn.id,
+                                            editorId = state.editorId,
+                                            revision = state.draftRevision,
+                                        )
+                                    )
+                                },
                             )
                         }
+                    }
+                }
+                // A separate tail keeps oversized streaming replies scrollable to their end.
+                if (state.turns.isNotEmpty()) {
+                    item(key = "conversation-end") {
+                        Spacer(
+                            modifier = Modifier
+                                .size(1.dp)
+                                .testTag("nano_conversation_end")
+                        )
                     }
                 }
             }
@@ -430,15 +396,6 @@ internal fun NanoMessageList(
             }
         }
     }
-}
-
-@Composable
-private fun WithCardViewport(
-    id: Uuid,
-    viewport: NanoCardViewport,
-    content: @Composable () -> Unit
-) {
-    key(id) { CompositionLocalProvider(LocalNanoCardViewport provides viewport, content = content) }
 }
 
 @Composable

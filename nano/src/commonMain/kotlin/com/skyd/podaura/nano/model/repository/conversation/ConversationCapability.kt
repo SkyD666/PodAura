@@ -8,7 +8,6 @@ import com.skyd.podaura.nano.model.bean.SavedToolContent
 import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -49,18 +48,11 @@ internal class ConversationToolTurn(
 }
 
 internal interface ConversationHistory {
-    suspend fun attachment(attachmentId: String): String?
     suspend fun turn(turnId: Long, allowCached: Boolean = false): AssistantSessionTurn?
     suspend fun recentTurns(
         limit: Int,
         throughTurnId: Long = Long.MAX_VALUE
     ): List<AssistantSessionTurn>
-
-    suspend fun cardViewsByTurn(
-        throughTurnId: Long,
-        limit: Int,
-        afterTurnId: Long = 0,
-    ): Map<Long, List<ConversationCardView>>
 
     suspend fun recentCapabilityTurns(
         capabilityId: String,

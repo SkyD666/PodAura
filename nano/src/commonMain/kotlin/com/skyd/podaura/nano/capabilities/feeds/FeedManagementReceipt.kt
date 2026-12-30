@@ -11,18 +11,18 @@ import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantHistoryCodec
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.CapabilityRecord
-import com.skyd.podaura.nano.model.bean.AttachedContent
 import com.skyd.podaura.nano.model.bean.SavedToolContent
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
-import kotlin.uuid.Uuid
+
+private const val MAX_STORED_FAILED_URLS = 100
 
 /** Only [data] is public. The subscription address stays in local conversation history. */
 @Serializable
@@ -41,9 +41,7 @@ internal data class FeedManagementReceipt(
     val subscriptionId: String,
     val result: FeedActionResult,
     val pending: FeedRemovalPreview? = null,
-    override val attachmentId: String? = null,
-    @Transient val allFailedUrls: List<String>? = null,
-) : SavedToolContent, SubscriptionHistory, AttachedContent {
+) : SavedToolContent, SubscriptionHistory {
     override val capabilityId: String get() = FeedManagementHistoryCodec.capabilityId
     override val keepsPreviousLocalSnapshot: Boolean get() = true
     override val retainedBytes by lazy {
@@ -54,37 +52,31 @@ internal data class FeedManagementReceipt(
 
     fun feedId(): String = subscriptionId
 
-    // Keep the first page locally addressable even after restart. A large failure list
-    // belongs in a conversation attachment, outside the turn's serialized size budget.
+    // Keep bounded failed URLs directly in the receipt within the turn's serialized size budget.
     fun completed(result: FeedActionResult): FeedManagementReceipt {
-        var remaining = AssistantLimits.CONTENT_BYTES / AssistantLimits.MODEL_CALLS / 4
-        val first = result.failedUrls.take(AssistantLimits.RESULT_ITEMS).takeWhile {
-            remaining -= it.encodeToByteArray().size
-            remaining >= 0
+        var remaining = AssistantLimits.CONTENT_BYTES / AssistantLimits.MODEL_CALLS / 2
+        val bounded = buildList {
+            for (url in result.failedUrls.take(MAX_STORED_FAILED_URLS)) {
+                val bytes = Json.encodeToString(url).encodeToByteArray().size + 1
+                if (bytes <= remaining) {
+                    add(url)
+                    remaining -= bytes
+                }
+            }
         }
-        if (first.size == result.failedUrls.size) return copy(result = result)
-        return copy(
-            result = result.copy(failedUrls = first),
-            attachmentId = "feed-failures-${Uuid.random()}",
-            allFailedUrls = result.failedUrls,
-        )
+        return copy(result = result.copy(failedUrls = bounded))
     }
-
-    override fun compactForStorage(): FeedManagementReceipt =
-        if (attachmentId != null && result.failedUrls.isNotEmpty()) {
-            copy(result = result.copy(failedUrls = emptyList()))
-        } else {
-            this
-        }
-
-    override val encodeAttachment: (() -> String)?
-        get() = allFailedUrls?.let { urls -> { Json.encodeToString(urls) } }
 
     fun failedFeedId(index: Int) = "failed-$toolSlot-${index + 1}"
 
     fun failurePage(offset: Int, size: Int, hasMore: Boolean) = buildJsonObject {
         put("reference", toolSlot)
+        val failed = (result.data["failed"] as? JsonPrimitive)?.intOrNull
         result.data["failed"]?.let { put("failed", it) }
+        if (failed != null && failed > result.failedUrls.size) {
+            put("retainedFailedCount", result.failedUrls.size)
+            put("truncated", true)
+        }
         put("failedFeeds", buildJsonArray {
             repeat(size) { index ->
                 add(buildJsonObject { put("feedId", failedFeedId(offset + index)) })
@@ -110,9 +102,13 @@ internal data class FeedManagementReceipt(
         put("reference", toolSlot)
         put("turnId", turn)
         if (result.subscription != null) put("feedId", feedId())
-        if (!compact && (result.failedUrls.isNotEmpty() || attachmentId != null)) {
-            failurePage(offset = 0, size = result.failedUrls.size, hasMore = attachmentId != null)
-                .forEach { (key, value) -> put(key, value) }
+        if (!compact && result.failedUrls.isNotEmpty()) {
+            val pageSize = minOf(result.failedUrls.size, AssistantLimits.RESULT_ITEMS)
+            failurePage(
+                offset = 0,
+                size = pageSize,
+                hasMore = result.failedUrls.size > pageSize,
+            ).forEach { (key, value) -> put(key, value) }
         }
     }
 

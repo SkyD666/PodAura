@@ -1,13 +1,15 @@
 package com.skyd.podaura.nano.capabilities.playlists
 
-import com.skyd.podaura.nano.model.bean.parts
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.playlist.EpisodeMediaSelection
+import com.skyd.podaura.api.model.bean.playlist.MediaFormat
 import com.skyd.podaura.api.model.bean.playlist.Playlist
+import com.skyd.podaura.api.model.bean.playlist.PlaylistChanges
+import com.skyd.podaura.api.model.bean.playlist.PlaylistContents
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEdit
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEditOptions
+import com.skyd.podaura.api.model.bean.playlist.PlaylistEditResult
 import com.skyd.podaura.api.model.bean.playlist.PlaylistEntry
-import com.skyd.podaura.api.model.bean.playlist.MediaFormat
 import com.skyd.podaura.api.model.bean.playlist.PlaylistMediaSort
 import com.skyd.podaura.api.model.bean.playlist.PlaylistSort
 import com.skyd.podaura.api.model.bean.playlist.PlaylistSortSettings
@@ -16,16 +18,23 @@ import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
 import com.skyd.podaura.nano.capabilities.ArticleTargets
 import com.skyd.podaura.nano.core.AssistantAnswerKind
+import com.skyd.podaura.nano.core.AssistantContent
+import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantLimits
-import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
+import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.fitStoredSize
+import com.skyd.podaura.nano.model.bean.parts
+import com.skyd.podaura.nano.model.repository.conversation.ConversationAccess
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
 import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
@@ -37,8 +46,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
@@ -61,47 +70,59 @@ class PlaylistDataForAssistantTest {
                 return matches
             }
         }
-        val plans = PlaylistPlanBuilder(
+        val resolver = PlaylistToolResolver(
             repository = repository,
-            tool = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = null),
+            read = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = null),
             articles = ArticleTargets(emptyList()),
             scope = ArticleSearchScope.All,
         )
-        val remove = PlaylistSelection(
-            operation = PlaylistOperation.REMOVE,
+        val remove = EditPlaylistItemsArgs(
+            action = PlaylistItemAction.REMOVE,
             id = first.id,
             urls = listOf("https://example.org/episode.mp3"),
         )
         assertEquals(
-            PlaylistPlan(operation = remove.operation, id = first.id, urls = remove.urls),
-            plans.build(remove),
+            PlaylistCommand.Remove(
+                target = PlaylistTarget(id = first.id),
+                urls = remove.urls,
+            ),
+            resolver.resolveItemEdit(remove),
         )
         val invalidRename = assertFailsWith<AssistantException> {
-            plans.build(
-                PlaylistSelection(operation = PlaylistOperation.RENAME, name = first.name, newName = " ")
+            resolver.resolveManage(
+                ManagePlaylistArgs(
+                    action = PlaylistManageAction.RENAME,
+                    name = first.name,
+                    newName = " ",
+                )
             )
         }
         assertEquals(PlaylistQueryError.INVALID_NEW_NAME, invalidRename.error)
         assertEquals(0, nameLookups)
 
-        val add = PlaylistSelection(
-            operation = PlaylistOperation.ADD,
+        val add = EditPlaylistItemsArgs(
+            action = PlaylistItemAction.ADD,
             name = first.name,
             articleIds = listOf("episode"),
         )
         assertEquals(
-            PlaylistPlan(operation = add.operation, targetName = first.name, candidates = matches),
-            plans.build(add),
+            PlaylistCommand.Add(
+                target = PlaylistTarget(name = first.name, candidates = matches),
+            ),
+            resolver.resolveItemEdit(add),
         )
         assertEquals(1, nameLookups)
     }
 
     @Test
-    fun replayingAnInterruptedCreateReportsWhatTheTargetLookupVerified() = runTest {
+    fun restoringAnInterruptedCreateReportsWhatTheTargetLookupVerified() = runTest {
         val playlist = Playlist(
-            id = "commute-id", name = "Commute", count = 0, createdAt = 0, mediaSort = PlaylistMediaSort.MANUAL,
+            id = "commute-id",
+            name = "Commute",
+            count = 0,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
         )
-        val selection = PlaylistSelection(operation = PlaylistOperation.CREATE, newName = playlist.name)
         suspend fun verify(
             outcome: PlaylistOutcome,
             lookup: String? = null,
@@ -114,39 +135,30 @@ class PlaylistDataForAssistantTest {
                     return read()
                 }
             }
-            val action = PlaylistRecordedAction(
-                key = playlist.id, operation = selection.operation, targetId = targetId,
-                inputHash = "original input", planHash = "original plan", newName = selection.newName,
-            )
             val pending = PlaylistCard(
-                resultId = "receipt", actions = listOf(action), pendingActionKey = action.key,
-                phase = PlaylistPhase.APPLYING, usesTurnReply = true,
+                resultId = "receipt",
+                phase = PlaylistPhase.APPLYING,
+                pendingCreateId = targetId,
+                usesTurnReply = true,
             )
-            var saved: PlaylistCard? = null
-            val operations = PlaylistOperations(repository = repository, player = UnusedPlayer)
-            val evidence = PlaylistConversation(operations).evidence(
-                conversation = History(turns = emptyList()),
-                history = emptyList(),
-                currentTurnId = 1,
-                tools = ConversationToolTurn(
-                    conversationId = Uuid.random(), resumed = pending,
-                    save = { _, content, _, _ -> saved = content as PlaylistCard },
-                ),
+            val turn = AssistantSessionTurn(
+                id = 1,
+                question = "Create Commute",
+                content = pending,
+                status = AssistantTurnStatus.FAILED,
             )
-            val tool = EditPlaylistTool(
-                read = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = evidence),
-                trackedEdit = checkNotNull(evidence.trackedEdit),
-                planFor = { PlaylistPlan(operation = it.operation, newName = it.newName) },
-                choose = checkNotNull(evidence.choose),
-                apply = checkNotNull(evidence.execute),
+            val conversation = PlaylistConversation(
+                PlaylistOperations(repository = repository, player = UnusedPlayer)
             )
-            val result = PlaylistHistoryCodec.json.parseToJsonElement(tool.execute(selection)).jsonObject
-            val fact = result.getValue("facts").jsonArray.single().jsonObject
-            assertEquals(JsonPrimitive(true), result["replayed"])
-            assertEquals(JsonPrimitive(targetId), fact["targetId"])
+            val restored = conversation.restore(UnusedAccess, turn)
+            val card = restored.content as PlaylistCard
+            val fact = card.facts.single()
+            assertEquals(PlaylistPhase.FINISHED, card.phase)
+            assertNull(card.pendingCreateId)
+            assertEquals(AssistantError.STREAM_INTERRUPTED, card.replyError)
+            assertEquals(targetId?.let(::JsonPrimitive), fact["targetId"])
             assertEquals(outcome, fact.playlistOutcome)
             assertEquals(lookup, fact[PlaylistFactKey.TARGET_LOOKUP]?.jsonPrimitive?.content)
-            assertEquals(fact, saved?.facts?.single())
         }
 
         val unknown = PlaylistOutcome.EDIT_OUTCOME_UNKNOWN
@@ -154,60 +166,6 @@ class PlaylistDataForAssistantTest {
         verify(outcome = unknown, lookup = PlaylistOutcome.PLAYLIST_MISSING.name, read = { null })
         verify(outcome = unknown, lookup = PlaylistQueryError.READ_FAILED.name, read = { error("Read failed") })
         verify(outcome = unknown, targetId = null, read = { error("Unexpected read without a target ID") })
-    }
-
-    @Test
-    fun anUnknownPlaybackDoesNotBlockASeparatelyRequestedCreate() = runTest {
-        val create = PlaylistOperation.CREATE
-        for (created in listOf(true, false)) {
-            val facts = listOf(buildJsonObject {
-                put(PlaylistFactKey.OPERATION, PlaylistOperation.CREATE.name)
-                put(PlaylistFactKey.OUTCOME, if (created) PlaylistOutcome.APPLIED.name else PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name)
-            }, buildJsonObject {
-                put(PlaylistFactKey.OPERATION, PlaylistOperation.PLAY.name)
-                put(PlaylistFactKey.OUTCOME, PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name)
-            })
-            val action = PlaylistRecordedAction(
-                key = "first", operation = create, targetId = "first", inputHash = "first input",
-                providerInputs = mapOf("p" to setOf("first input")),
-                planHash = "first plan", newName = "Twins", play = true, facts = facts, recovery = PlaylistRecovery.UNKNOWN,
-            )
-            val card = PlaylistCard(resultId = "saved", facts = facts, actions = listOf(action))
-            val history = PlaylistActionHistory(
-                tools = ConversationToolTurn(conversationId = Uuid.random(), resumed = card, save = { _, _, _, _ -> }),
-                recover = { it },
-            )
-            var wrote = false
-            val second = PlaylistToolCall(
-                operation = create,
-                inputHash = "new input",
-                providerId = "q",
-                usesReferences = false,
-                newName = "Twins",
-                actionId = "action:second",
-            )
-            val result = history.execute(
-                call = second,
-                resolve = { PlaylistPlan(operation = create, newName = "Twins") },
-                apply = { plan ->
-                    wrote = true
-                    PlaylistStep(display = card, receipt = card, targetId = plan.id)
-                },
-            )
-            assertEquals(created, wrote)
-            assertEquals(!created, result.replayed)
-            assertEquals(!created, result.targetId == "first")
-            assertEquals(action.providerInputs, history.current(card).actions.single().providerInputs)
-            if (!created) {
-                val first = history.execute(
-                    call = second.copy(inputHash = "first input", providerId = "p", actionId = "action:first"),
-                    resolve = { error("The original input is already recorded") },
-                    apply = { error("Unverified creation must not run again") },
-                )
-                assertTrue(first.replayed)
-                assertEquals(setOf("p", "action:first"), history.current(card).actions.single().providerInputs.keys)
-            }
-        }
     }
 
     @Test
@@ -220,7 +178,12 @@ class PlaylistDataForAssistantTest {
                 put("skippedTitles", JsonArray(List(20) { JsonPrimitive("集".repeat(160)) }))
             }
         }
-        val confirmation = PlaylistConfirmation(plan = PlaylistPlan(operation = PlaylistOperation.CLEAR))
+        val confirmation = PlaylistConfirmation(
+            plan = PlaylistRemovalPlan(
+                operation = PlaylistOperation.CLEAR,
+                confirmedMembership = "hash",
+            )
+        )
         val card = PlaylistCard(
             facts = batch + buildJsonObject { put("matchingCount", 7) },
             confirmation = confirmation,
@@ -238,27 +201,36 @@ class PlaylistDataForAssistantTest {
     @Test
     fun aQueueReceiptDoesNotInferOccupancyFromItsNavigationTarget() {
         val queue = QueueIdentity(id = "queue")
-        val receipt = PlaylistPlan(operation = PlaylistOperation.CLEAR, queueTarget = true).result(PlaylistOutcome.APPLIED).copy(queue = queue)
-        val shown = receipt.toAssistantData(turn = 2, offset = 0).describe(ref = "turn-2", limit = 100, includeFacts = true)
+        val receipt = playlistResult(
+            operation = PlaylistOperation.CLEAR,
+            outcome = PlaylistOutcome.APPLIED,
+            queueTarget = true,
+        ).copy(queue = queue)
+        val shown = receipt.toAssistantData(turn = 2, offset = 0)
+            .describe(ref = "turn-2", limit = 100, includeFacts = true)
         assertFalse("empty" in shown)
         assertFalse("shuffle" in shown)
-        val empty = PlaylistDataForAssistant(queueLookup = true, emptyQueue = true).describe(ref = "read-1", limit = 100)
+        val empty = PlaylistDataForAssistant(queueLookup = true, emptyQueue = true)
+            .describe(ref = "read-1", limit = 100)
         assertEquals("true", empty["empty"]?.jsonPrimitive?.content)
     }
 
     @Test
-    fun offsetLookupsShareTheOneFullSnapshotForEachTurn() = runTest {
-        val saved = PlaylistCard(text = "Full snapshot")
-        val preview = PlaylistCard(text = "Full snapshot", total = 55, isConversationPreview = true)
-        val turns = listOf(
-            AssistantSessionTurn(id = 3, question = "", content = saved),
-            AssistantSessionTurn(id = 4, question = "", content = saved),
-        )
-        val history = History(turns = turns, recent = listOf(turns.first().copy(content = preview), turns.last()))
-        val evidence = history.playlistEvidence(history = emptyList(), currentTurnId = 5)
-        val recent = evidence.snapshot(4)
+    fun offsetLookupsShareTheCachedTurnSnapshot() = runTest {
+        val saved = PlaylistCard(text = "Saved snapshot")
+        val turns = listOf(AssistantSessionTurn(id = 3, question = "", content = saved)) +
+            (4L..50L).map { id ->
+                AssistantSessionTurn(
+                    id = id,
+                    question = "",
+                    content = if (id == 50L) saved else null,
+                )
+            }
+        val history = History(turns = turns)
+        val evidence = history.playlistEvidence(history = emptyList(), currentTurnId = 51)
+        val recent = evidence.snapshot(50)
         assertEquals(saved, recent)
-        assertSame(recent, evidence.snapshot(4))
+        assertSame(recent, evidence.snapshot(50))
         assertSame(saved, evidence.snapshot(3))
         assertSame(saved, evidence.snapshot(3))
         assertEquals(mapOf(3L to 1), history.turnReads)
@@ -282,167 +254,12 @@ class PlaylistDataForAssistantTest {
     }
 
     @Test
-    fun displayedRangesIdentifyTheVisibleCardInsideAnOlderMixedReply() = runTest {
-        val card = PlaylistCard(total = 123)
-        val hidden = PlaylistCard(resultId = "receipt", usesTurnReply = true)
-        val unrelated = AssistantReplyContent(parts = emptyList(), kind = AssistantAnswerKind.RESULTS, text = "Other capability")
-        val old = AssistantSessionTurn(
-            id = 1,
-            question = "Show the list",
-            content = AssistantReplyContent(
-                parts = listOf(unrelated, card),
-                kind = AssistantAnswerKind.RESULTS,
-                text = "",
-                savedResults = listOf(hidden),
-            ),
-        )
-        val shown = PlaylistDisplay(turn = 1, first = 51, last = 100, shownAt = 1234)
-        val current = AssistantSessionTurn(
-            id = 20,
-            question = "Remove the last displayed item",
-            cardViews = listOf(ConversationCardView(key = "1-part-1-playlist", record = shown.record())),
-        )
-        val history = History(turns = listOf(old, current))
-        val evidence = history.playlistEvidence(history = emptyList(), currentTurnId = current.id)
-        assertEquals(shown, evidence.displayed.getValue(old.id).getValue("1"))
-        assertFalse("receipt" in evidence.displayed.getValue(old.id))
-        assertEquals(listOf(old.id), evidence.recent.keys.toList())
-        assertSame(card, evidence.snapshot(turn = old.id, cardId = "1-part-1-playlist"))
-        assertNull(evidence.snapshot(turn = old.id, cardId = "missing-card-key"))
-    }
-
-    @Test
-    fun olderDisplayFactsRemainReadablePastTheDefaultContextAndKeepTheQuestionsCutoff() = runTest {
-        val original = PlaylistDisplay(turn = 1, first = 51, last = 100, shownAt = 1)
-        val changedLater = original.copy(first = 101, last = 123, shownAt = 1000)
+    fun pastTheEndAndOutOfPreviewLookupsReturnStructuredErrors() = runTest {
         val full = PlaylistCard(media = (1..123).map {
             PlaylistEntry(url = "$it.mp3", title = "Track $it", articleId = null, addedAt = 0, finished = null)
         })
-        val turns = (1L..102L).map { id ->
-            AssistantSessionTurn(
-                id = id,
-                question = "Question $id",
-                content = if (id == 1L) full else PlaylistCard(),
-                cardViews = when (id) {
-                    1L -> emptyList()
-                    102L -> listOf(ConversationCardView(key = "1-playlist", record = changedLater.record()))
-                    else -> listOf(ConversationCardView(
-                        key = "${id - 1}-playlist",
-                        record = if (id == 2L) original.record() else PlaylistDisplay(
-                            turn = id - 1, first = 1, last = 50, shownAt = id,
-                        ).record(),
-                    ))
-                },
-            )
-        }
-        val history = History(turns = turns)
-        val preview = turns.first().copy(content = full.copy(media = full.media.take(20), total = 123, isConversationPreview = true))
-        val evidence = history.playlistEvidence(history = listOf(preview), currentTurnId = 101)
-        assertEquals(AssistantLimits.HISTORY_TURNS, evidence.displayed.values.sumOf { it.size })
-        assertTrue(evidence.displayed[1L].orEmpty().isEmpty())
-        val readsBeforeEnumeration = history.turnReads.values.sum()
-        val oldPage = evidence.displayPage(offset = 94, count = 6)
-        assertEquals(6, oldPage.size)
-        assertEquals("1-playlist" to original, oldPage.last())
-        assertEquals(readsBeforeEnumeration, history.turnReads.values.sum())
-        val cardId = oldPage.last().first
-        assertEquals(full.media, evidence.snapshot(turn = 1, cardId = cardId)?.media)
-        assertEquals(original, evidence.lastShown(turn = 1, cardId = cardId))
-        assertEquals(1, history.turnReads[1L])
-        val afterLookup = history.displayReads
-        assertEquals(original, evidence.lastShown(turn = 1, cardId = "1"))
-        assertEquals(afterLookup, history.displayReads)
-        assertEquals(1, history.turnReads[1L])
-        assertEquals(oldPage, evidence.displayPage(offset = 94, count = 6))
-        assertEquals(afterLookup, history.displayReads)
-        val later = history.playlistEvidence(history = emptyList(), currentTurnId = 103)
-        assertEquals(changedLater, later.lastShown(turn = 1, cardId = null))
-
-        val repeated = History(turns = (2L..201L).map {
-            AssistantSessionTurn(
-                id = it,
-                question = "",
-                cardViews = listOf(ConversationCardView(key = "1-playlist", record = original.record())),
-            )
-        })
-        val repeatedDisplays = PlaylistDisplayHistory(history = repeated, questionTurnId = 201)
-        assertEquals(1, repeatedDisplays.recent(count = AssistantLimits.HISTORY_TURNS).size)
-        assertEquals(1, repeated.displayReads)
-    }
-
-    @Test
-    fun anUnshownNewCardDoesNotScanBeforeItsCreationAndOlderCardsRemainQueryable() = runTest {
-        val turns = (1L..1001L).map { id ->
-            AssistantSessionTurn(
-                id = id,
-                question = "Question $id",
-                content = PlaylistCard(),
-                cardViews = if (id == 1L) {
-                    emptyList()
-                } else {
-                    listOf(ConversationCardView(
-                        key = "${id - 1}-playlist",
-                        record = PlaylistDisplay(turn = id - 1, first = 1, last = 50, shownAt = id).record(),
-                    ))
-                },
-            )
-        }
-        val history = History(turns = turns)
-        val evidence = history.playlistEvidence(history = listOf(turns.last()), currentTurnId = 1002)
-        val initialReads = history.displayReads
-        assertNull(evidence.lastShown(turn = 1001, cardId = null))
-        assertEquals(initialReads, history.displayReads)
-        assertEquals(1L, evidence.lastShown(turn = 1, cardId = null)?.turn)
-        assertTrue(history.displayReads > initialReads)
-    }
-
-    @Test
-    fun aSparseHistoryLookupStopsInStorageAndCanStillFindAnOlderCardLater() = runTest {
-        val old = AssistantSessionTurn(
-            id = 1,
-            question = "Old card",
-            content = PlaylistCard(media = listOf(
-                PlaylistEntry(url = "old.mp3", title = "Old", articleId = null, addedAt = 0, finished = null)
-            )),
-        )
-        val unshown = old.copy(id = 49_949, question = "New card")
-        val oldestView = PlaylistDisplay(turn = old.id, first = 1, last = 1, shownAt = 5)
-        val recent = (49_950L..50_000L).map { id ->
-            AssistantSessionTurn(
-                id = id,
-                question = "Question $id",
-                cardViews = listOf(ConversationCardView(
-                    key = "$id-other",
-                    record = CapabilityRecord(capabilityId = "other", version = 1, payload = "{}", fallback = ""),
-                )),
-            )
-        }
-        val history = History(turns = listOf(
-            old,
-            AssistantSessionTurn(
-                id = 5,
-                question = "Viewed old card",
-                cardViews = listOf(ConversationCardView(key = "1-playlist", record = oldestView.record())),
-            ),
-            unshown,
-        ) + recent)
-        val evidence = history.playlistEvidence(history = listOf(unshown), currentTurnId = 50_001)
-        assertNull(evidence.lastShown(turn = unshown.id, cardId = null))
-        assertFalse(5L in history.displayTurnsRead)
-        assertEquals(oldestView, evidence.lastShown(turn = old.id, cardId = null))
-        assertTrue(5L in history.displayTurnsRead)
-    }
-
-    @Test
-    fun pastTheEndLookupsDoNotCreateAnInvalidCardOrDamageTheSnapshot() = runTest {
-        val full = PlaylistCard(media = (1..123).map {
-            PlaylistEntry(url = "$it.mp3", title = "Track $it", articleId = null, addedAt = 0, finished = null)
-        })
-        val saved = full.copy(
-            media = full.media.drop(20).take(20), pageOffset = 20, total = 123,
-            snapshotId = "snapshot", snapshot = full,
-        )
-        val turn = AssistantSessionTurn(id = 1, question = "Show", content = saved)
+        val preview = full.boundedPreview(offset = 20)
+        val turn = AssistantSessionTurn(id = 1, question = "Show", content = preview)
         val history = History(turns = listOf(turn))
         val tool = ReadPlaylistsTool(
             repository = UnusedLibrary,
@@ -457,107 +274,112 @@ class PlaylistDataForAssistantTest {
             assertEquals(JsonPrimitive(123), result["total"])
             assertFalse("reference" in result)
         }
+        val beforePreview = PlaylistHistoryCodec.json.parseToJsonElement(
+            tool.execute(PlaylistLookup(turnId = 1, offset = 0))
+        ).jsonObject
+        assertEquals(JsonPrimitive("UNAVAILABLE"), beforePreview["error"])
+
         val result = PlaylistHistoryCodec.json.parseToJsonElement(
             tool.execute(PlaylistLookup(turnId = 1, offset = 20))
         ).jsonObject
         val shown = assertNotNull(tool.display(result.getValue("reference").jsonPrimitive.content))
-        assertEquals(full.media, shown.withRowsFrom(full)?.media)
+        assertEquals(20, shown.media.size)
+        assertEquals(20, shown.pageOffset)
+        assertEquals(123, shown.total)
+        assertEquals("21.mp3", shown.media.first().url)
     }
 
     @Test
-    fun selectingManyRowsReusesTheValidatedSnapshot() = runTest {
+    fun selectingManyRowsReusesTheInMemoryLiveListing() = runTest {
         val rows = CountedRows(size = 2000)
-        val full = PlaylistCard(media = rows)
-        val saved = full.copy(media = rows.take(20), total = rows.size, snapshotId = "snapshot", snapshot = full)
-        val turn = AssistantSessionTurn(id = 1, question = "Show", content = saved)
-        val history = History(turns = listOf(turn))
-        val tool = ReadPlaylistsTool(
-            repository = UnusedLibrary,
-            player = UnusedPlayer,
-            evidence = history.playlistEvidence(history = listOf(turn), currentTurnId = 2),
+        val playlist = Playlist(
+            id = "big",
+            name = "Big",
+            count = rows.size,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
         )
-        val resolved = assertNotNull(tool.resolve("turn-1"))
+        var contentReads = 0
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun contents(id: String): PlaylistContents {
+                contentReads++
+                return PlaylistContents(playlist = playlist, media = rows)
+            }
+        }
+        val tool = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = null)
+        val result = PlaylistHistoryCodec.json.parseToJsonElement(
+            tool.execute(PlaylistLookup(playlistId = "big"))
+        ).jsonObject
+        val ref = result.getValue("reference").jsonPrimitive.content
+        val display = assertNotNull(tool.display(ref))
+        assertEquals(AssistantLimits.RESULT_ITEMS, display.media.size)
+        assertEquals(rows.size, display.total)
+
+        val resolved = assertNotNull(tool.resolve(ref))
         val initialReads = rows.reads
         for (position in 1..100) {
-            assertEquals("$position.mp3", tool.resolve("turn-1")?.row(position)?.url)
+            assertEquals("$position.mp3", resolved.row(position)?.url)
         }
         assertEquals(initialReads + 100, rows.reads)
-        assertSame(resolved, tool.resolve("turn-1"))
+        assertEquals(1, contentReads)
     }
 
     @Test
     fun readingTenPagesDoesNotRescanTheWholeListing() = runTest {
-        for (attached in listOf(false, true)) {
-            val rows = CountedRows(size = 2000)
-            val full = PlaylistCard(media = rows)
-            val saved = if (attached) {
-                full.copy(
-                    media = rows.subList(20, 40), pageOffset = 20, total = rows.size,
-                    snapshotId = "snapshot", snapshot = full,
-                )
-            } else {
-                full
+        val rows = CountedRows(size = 2000)
+        val playlist = Playlist(
+            id = "big",
+            name = "Big",
+            count = rows.size,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        var contentReads = 0
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun contents(id: String): PlaylistContents {
+                contentReads++
+                return PlaylistContents(playlist = playlist, media = rows)
             }
-            val turn = AssistantSessionTurn(id = 1, question = "Show", content = saved)
-            val history = History(turns = listOf(turn))
-            val tool = ReadPlaylistsTool(
-                repository = UnusedLibrary,
-                player = UnusedPlayer,
-                evidence = history.playlistEvidence(history = listOf(turn), currentTurnId = 2),
-            )
-            tool.execute(PlaylistLookup(turnId = 1, offset = 0))
-            val initialReads = rows.reads
-            for (page in 1 until 10) {
-                val offset = page * AssistantLimits.RESULT_ITEMS
-                val result = PlaylistHistoryCodec.json.parseToJsonElement(
-                    tool.execute(PlaylistLookup(turnId = 1, offset = offset))
-                ).jsonObject
-                val first = result.getValue("media").jsonArray.first().jsonObject
-                assertEquals(offset + 1, first.getValue("position").jsonPrimitive.int)
-                val cardFirst = if (attached) offset / PLAYLIST_PAGE_SIZE * PLAYLIST_PAGE_SIZE + 1 else 1
-                assertEquals(
-                    listOf(cardFirst, cardFirst + PLAYLIST_PAGE_SIZE - 1),
-                    result.getValue("initialCardRange").jsonArray.map { it.jsonPrimitive.int },
-                )
-            }
-            assertTrue(rows.reads - initialReads < rows.size, "Paging scanned the full listing again (attached=$attached)")
         }
+        val tool = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = null)
+        val first = PlaylistHistoryCodec.json.parseToJsonElement(
+            tool.execute(PlaylistLookup(playlistId = "big", offset = 0))
+        ).jsonObject
+        val ref = first.getValue("reference").jsonPrimitive.content
+        val initialReads = rows.reads
+        for (page in 1 until 10) {
+            val offset = page * AssistantLimits.RESULT_ITEMS
+            val result = PlaylistHistoryCodec.json.parseToJsonElement(
+                tool.execute(PlaylistLookup(reference = ref, offset = offset))
+            ).jsonObject
+            val row = result.getValue("media").jsonArray.first().jsonObject
+            assertEquals(offset + 1, row.getValue("position").jsonPrimitive.int)
+            assertEquals(offset + AssistantLimits.RESULT_ITEMS, result.getValue("nextOffset").jsonPrimitive.int)
+        }
+        assertEquals(1, contentReads)
+        assertTrue(rows.reads - initialReads < rows.size, "Paging scanned the full listing again")
     }
 
     @Test
-    fun snapshotRecoveryRequiresAllOriginalRowsAndOnlyThenPredictsTheDisplayRange() {
-        val full = PlaylistCard(media = (1..123).map {
+    fun boundedPreviewLimitsStoredRowsAndPreservesTotal() {
+        val owner = Playlist(
+            id = "jazz",
+            name = "Jazz",
+            count = 55,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val rows = (1..55).map {
             PlaylistEntry(url = "$it.mp3", title = "Track $it", articleId = null, addedAt = 0, finished = null)
-        })
-        val saved = full.copy(media = full.media.drop(20).take(20), pageOffset = 20, total = 123, snapshotId = "snapshot")
-        assertNull(saved.toAssistantData().initialCardRange)
-        assertFalse("initialCardRange" in saved.toAssistantData().describe(limit = 80, count = 0))
-        assertEquals(1..50, saved.copy(snapshot = full).initialDisplayRange)
-        assertEquals(full.media, saved.withRowsFrom(full)?.media)
-        assertNull(saved.withRowsFrom(PlaylistCard()))
-        assertNull(saved.withRowsFrom(full.copy(media = full.media.dropLast(1))))
-        assertNull(saved.withRowsFrom(full.copy(pageOffset = 20)))
-        assertNull(saved.withRowsFrom(full.copy(media = full.media.reversed())))
-        assertNull(saved.copy(snapshot = PlaylistCard()).initialDisplayRange)
-        assertEquals(emptyList(), PlaylistCard().withRowsFrom(PlaylistCard())?.media)
-    }
-
-    @Test
-    fun attachmentOnlyListingStartsAtZeroAndRejectsAnotherSnapshotOfTheSameSize() {
-        val owner = Playlist(id = "jazz", name = "Jazz", count = 12, createdAt = 0, mediaSort = PlaylistMediaSort.MANUAL)
-        val rows = (1..12).map { PlaylistEntry(url = "$it.mp3", title = "Track $it", articleId = null, addedAt = 0, finished = null) }
-        val list = PlaylistCard(playlist = owner, media = rows)
-        val header = list.compactForStorage()
-        val payload = checkNotNull(header.encodeAttachment).invoke()
-        val stored = checkNotNull(PlaylistHistoryCodec.decodeSnapshot(payload = payload, id = header.snapshotId))
-        assertEquals(rows, header.withRowsFrom(stored)?.media)
-        assertNull(header.withRowsFrom(stored.copy(playlist = owner.copy(id = "other"))))
-        val other = list.copy(media = rows.reversed()).compactForStorage()
-        assertNull(header.withRowsFrom(checkNotNull(other.snapshot)))
-        assertNull(PlaylistHistoryCodec.decodeSnapshot(payload = payload, id = other.snapshotId))
-        val preview = assertNotNull(header.modelHistoryPreview).toAssistantData(turn = 5).describe(limit = 80, count = 8)
-        assertEquals(JsonPrimitive(5), preview["readTurnId"])
-        assertEquals(JsonPrimitive(0), preview["nextOffset"])
+        }
+        val preview = PlaylistCard(playlist = owner, media = rows).boundedPreview(offset = 10)
+        assertEquals(AssistantLimits.RESULT_ITEMS, preview.media.size)
+        assertEquals(10, preview.pageOffset)
+        assertEquals(55, preview.total)
+        assertEquals(11..30, preview.listingRange)
+        assertEquals("11.mp3", preview.media.first().url)
+        assertEquals("30.mp3", preview.media.last().url)
+        assertFalse("nextOffset" in preview.toAssistantData(turn = 5).describe(limit = 80))
     }
 
     @Test
@@ -588,12 +410,16 @@ class PlaylistDataForAssistantTest {
     fun readingMediaKeepsOriginalPositionsAndAttachmentDetails() {
         val media = listOf("first.mp3", "speech.m4a", "film.mp4").map { file ->
             PlaylistEntry(
-                url = "https://media.example/$file?secret=yes", title = "Episode", articleId = null,
-                addedAt = 0, finished = null,
+                url = "https://media.example/$file?secret=yes",
+                title = "Episode",
+                articleId = null,
+                addedAt = 0,
+                finished = null,
                 format = if (file.endsWith("mp4")) MediaFormat.VIDEO else MediaFormat.AUDIO,
             )
         }
-        val shown = PlaylistCard(media = media).toAssistantData(turn = 3, offset = 1).describe(limit = 24, count = 2)
+        val shown = PlaylistCard(media = media).toAssistantData(turn = 3, offset = 1)
+            .describe(limit = 24, count = 2)
         val rows = shown.getValue("media").jsonArray.map { it.jsonObject }
         assertEquals(listOf(2, 3), rows.map { it.getValue("position").jsonPrimitive.int })
         assertEquals(listOf("AUDIO", "VIDEO"), rows.map { it.getValue("format").jsonPrimitive.content })
@@ -601,15 +427,242 @@ class PlaylistDataForAssistantTest {
         assertFalse("secret" in shown.toString())
     }
 
+    @Test
+    fun manageOperationsRejectConcurrentRenameWithTargetChanged() = runTest {
+        val renamed = Playlist(
+            id = "one",
+            name = "Work",
+            count = 1,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val entry = PlaylistEntry(
+            url = "track.mp3",
+            title = "Track",
+            articleId = null,
+            addedAt = 0,
+            finished = null,
+        )
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun playlist(id: String): Playlist? = renamed.takeIf { it.id == id }
+            override suspend fun contents(id: String): PlaylistContents? =
+                PlaylistContents(playlist = renamed, media = listOf(entry)).takeIf { renamed.id == id }
+            override suspend fun rename(id: String, expectedName: String, newName: String): Boolean =
+                error("Should not rename after concurrent name change")
+            override suspend fun movePlaylist(id: String, toId: String, manualFrom: PlaylistSortSettings?) =
+                error("Should not move after concurrent name change")
+        }
+        val operations = PlaylistOperations(repository = repository, player = UnusedPlayer)
+        val staleTarget = PlaylistTarget(id = "one", name = "Morning")
+        val commands = listOf(
+            PlaylistCommand.Rename(target = staleTarget, newName = "Commute"),
+            PlaylistCommand.Play(target = staleTarget),
+            PlaylistCommand.MoveList(target = staleTarget, toList = "two"),
+        )
+        for (command in commands) {
+            val result = operations.execute(command) {}
+            assertEquals(PlaylistOutcome.TARGET_CHANGED, result.facts.single().playlistOutcome)
+        }
+        val legacyRemoval = operations.executeRemoval(
+            PlaylistRemovalPlan(
+                operation = PlaylistOperation.DELETE,
+                id = renamed.id,
+                targetName = renamed.name,
+                confirmedMembership = null,
+            )
+        )
+        assertEquals(PlaylistOutcome.TARGET_CHANGED, legacyRemoval.facts.single().playlistOutcome)
+    }
+
+    @Test
+    fun createWithoutPlayDoesNotForgePlaybackNotRequestedWhenReadbackFails() = runTest {
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun create(
+                id: String,
+                name: String,
+                episodes: List<EpisodeMediaSelection>,
+                ifNameAbsent: Boolean,
+                entries: List<PlaylistEntry>,
+            ): PlaylistEditResult = PlaylistEditResult.Applied(PlaylistChanges(playlistId = id))
+
+            override suspend fun playlist(id: String): Playlist? = error("Readback failed")
+        }
+        val conversation = PlaylistConversation(
+            PlaylistOperations(repository = repository, player = UnusedPlayer)
+        )
+        val checkpoints = mutableListOf<PlaylistCard>()
+        val evidence = conversation.evidence(
+            conversation = History(turns = emptyList()),
+            history = emptyList(),
+            currentTurnId = 1,
+            tools = ConversationToolTurn(
+                conversationId = Uuid.random(),
+                save = { _, content, _, _ -> checkpoints += content as PlaylistCard },
+            ),
+        )
+        val step = checkNotNull(evidence.execute).invoke(
+            PlaylistCommand.Create(id = "new-id", newName = "Morning", play = false)
+        )
+        assertEquals(PlaylistPhase.FINISHED, step.display.phase)
+        assertTrue(step.display.openLibrary)
+        assertEquals(1, step.display.facts.size)
+        assertEquals(PlaylistOperation.CREATE, step.display.facts.single().playlistOperation)
+        assertEquals(PlaylistOutcome.APPLIED, step.display.facts.single().playlistOutcome)
+        assertFalse(checkpoints.any { it.phase == PlaylistPhase.SAVED })
+    }
+
+    @Test
+    fun confirmingRemovalWithPriorFactsInterruptsAsEditOutcomeUnknown() = runTest {
+        val playlist = Playlist(
+            id = "one",
+            name = "Morning",
+            count = 0,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun contents(id: String): PlaylistContents? =
+                PlaylistContents(playlist = playlist, media = emptyList()).takeIf { id == playlist.id }
+            override suspend fun delete(id: String, expectedName: String, expectedUrls: Set<String>): Boolean =
+                error("Delete interrupted")
+        }
+        val operations = PlaylistOperations(repository = repository, player = UnusedPlayer)
+        val preview = operations.execute(
+            PlaylistCommand.PreviewRemoval(
+                operation = PlaylistOperation.DELETE,
+                target = PlaylistTarget(id = playlist.id, name = playlist.name),
+            )
+        ) {}
+        val confirmation = checkNotNull(preview.confirmation).copy(originTurnId = 1)
+        val priorAdd = playlistResult(operation = PlaylistOperation.ADD, outcome = PlaylistOutcome.APPLIED).facts
+        val originCard = preview.copy(
+            facts = priorAdd + preview.facts,
+            confirmation = confirmation,
+            usesTurnReply = true,
+        )
+        val originTurn = AssistantSessionTurn(
+            id = 1,
+            question = "Add then delete Morning",
+            reply = "Confirm delete?",
+            content = originCard,
+            status = AssistantTurnStatus.COMPLETED,
+        )
+        val conversation = PlaylistConversation(operations)
+        val checkpoints = mutableListOf<PlaylistCard>()
+        val evidence = conversation.evidence(
+            conversation = History(turns = listOf(originTurn)),
+            history = listOf(originTurn),
+            currentTurnId = 2,
+            tools = ConversationToolTurn(
+                conversationId = Uuid.random(),
+                save = { _, content, _, _ -> checkpoints += content as PlaylistCard },
+            ),
+        )
+        val step = checkNotNull(evidence.choose).invoke(
+            confirmation.choice(turn = 1, option = PlaylistDecision.CONFIRM)
+        )
+        assertEquals(PlaylistPhase.APPLYING, checkpoints.first().phase)
+        assertEquals(PlaylistPhase.FINISHED, step.display.phase)
+        assertEquals(PlaylistOutcome.EDIT_OUTCOME_UNKNOWN, step.display.facts.last().playlistOutcome)
+    }
+
+    @Test
+    fun nameWithNonPlaylistReferenceRejectsRowPositionEdits() = runTest {
+        val list = Playlist(
+            id = "one",
+            name = "Commute",
+            count = 1,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val repository = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun playlists(): List<Playlist> = listOf(list)
+        }
+        val read = ReadPlaylistsTool(repository = repository, player = UnusedPlayer, evidence = null)
+        val listResult = PlaylistHistoryCodec.json.parseToJsonElement(
+            read.execute(PlaylistLookup())
+        ).jsonObject
+        val listRef = listResult.getValue("reference").jsonPrimitive.content
+        val resolver = PlaylistToolResolver(
+            repository = repository,
+            read = read,
+            articles = ArticleTargets(emptyList()),
+            scope = ArticleSearchScope.All,
+        )
+        assertFailsWith<IllegalArgumentException> {
+            resolver.resolveItemEdit(
+                EditPlaylistItemsArgs(
+                    action = PlaylistItemAction.REMOVE,
+                    name = list.name,
+                    reference = listRef,
+                    mediaPositions = listOf(1),
+                )
+            )
+        }
+    }
+
+    @Test
+    fun emptyPreviewHistoricalCardRejectsNonMatchingOffsets() = runTest {
+        val dropped = PlaylistCard(total = 25, pageOffset = 0, media = emptyList())
+        val turn = AssistantSessionTurn(id = 1, question = "Show", content = dropped)
+        val history = History(turns = listOf(turn))
+        val tool = ReadPlaylistsTool(
+            repository = UnusedLibrary,
+            player = UnusedPlayer,
+            evidence = history.playlistEvidence(history = listOf(turn), currentTurnId = 2),
+        )
+        val result = PlaylistHistoryCodec.json.parseToJsonElement(
+            tool.execute(PlaylistLookup(turnId = 1, offset = 10))
+        ).jsonObject
+        assertEquals(JsonPrimitive("UNAVAILABLE"), result["error"])
+    }
+
+    @Test
+    fun oversizedCombinedReplyCompactsPlaylistPreviewRowsToFitStoredSize() {
+        val playlist = Playlist(
+            id = "big",
+            name = "Big",
+            count = 20,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val token = "x".repeat(16 * 1024)
+        val card = PlaylistCard(
+            playlist = playlist,
+            media = (1..20).map {
+                PlaylistEntry(
+                    url = "/local/$it.mp3?token=$token",
+                    title = "Track $it",
+                    articleId = null,
+                    addedAt = 0,
+                    finished = null,
+                )
+            },
+            total = 20,
+        )
+        val heavySibling = object : AssistantContent {
+            override val retainedBytes = AssistantLimits.CONTENT_BYTES - 16 * 1024
+            override fun historySnapshot() = null
+        }
+        val combined = AssistantReplyContent(
+            parts = listOf(card, heavySibling),
+            kind = AssistantAnswerKind.RESULTS,
+            text = "",
+        )
+        assertTrue(combined.retainedBytes > AssistantLimits.CONTENT_BYTES)
+        val fitted = combined.fitStoredSize() as AssistantReplyContent
+        assertTrue(fitted.retainedBytes <= AssistantLimits.CONTENT_BYTES)
+        val compactedCard = fitted.parts.first() as PlaylistCard
+        assertEquals(playlist, compactedCard.playlist)
+        assertEquals(20, compactedCard.total)
+        assertTrue(compactedCard.media.isEmpty())
+    }
+
     private class History(
         private val turns: List<AssistantSessionTurn>,
         private val recent: List<AssistantSessionTurn> = emptyList(),
     ) : ConversationHistory {
         val turnReads = mutableMapOf<Long, Int>()
-        var displayReads = 0
-        val displayTurnsRead = mutableListOf<Long>()
-
-        override suspend fun attachment(attachmentId: String): String? = null
 
         override suspend fun turn(turnId: Long, allowCached: Boolean): AssistantSessionTurn? {
             turnReads[turnId] = turnReads.getOrElse(turnId) { 0 } + 1
@@ -617,18 +670,31 @@ class PlaylistDataForAssistantTest {
         }
 
         override suspend fun recentTurns(limit: Int, throughTurnId: Long) =
-            turns.filter { it.id <= throughTurnId }.takeLast(limit).map { turn -> recent.firstOrNull { it.id == turn.id } ?: turn }
-
-        override suspend fun cardViewsByTurn(throughTurnId: Long, limit: Int, afterTurnId: Long): Map<Long, List<ConversationCardView>> {
-            displayReads++
-            return turns.asReversed().filter { it.id > afterTurnId && it.id <= throughTurnId && it.cardViews.isNotEmpty() }
-                .take(limit).associate { it.id to it.cardViews }
-                .also { displayTurnsRead.addAll(it.keys) }
-        }
+            turns.filter { it.id <= throughTurnId }.takeLast(limit)
+                .map { turn -> recent.firstOrNull { it.id == turn.id } ?: turn }
 
         override suspend fun recentCapabilityTurns(capabilityId: String, beforeTurnId: Long, limit: Int) =
-            recent.filter { it.id < beforeTurnId && it.content.parts().any { part -> part.historySnapshot()?.capabilityId == capabilityId } }
-                .takeLast(limit)
+            recent.filter {
+                it.id < beforeTurnId &&
+                        it.content.parts().any { part -> part.historySnapshot()?.capabilityId == capabilityId }
+            }.takeLast(limit)
+    }
+
+    private object UnusedAccess : ConversationAccess {
+        override val id = Uuid.random()
+        override val scope: CoroutineScope get() = error("Unused")
+        override suspend fun turn(turnId: Long, allowCached: Boolean) = error("Unused")
+        override suspend fun recentTurns(limit: Int, throughTurnId: Long) = error("Unused")
+        override suspend fun recentCapabilityTurns(capabilityId: String, beforeTurnId: Long, limit: Int) = error("Unused")
+        override suspend fun <T> write(block: suspend () -> T) = error("Unused")
+        override suspend fun updateTurns(turns: List<AssistantSessionTurn>, showOnSaveFailure: Boolean) = error("Unused")
+        override suspend fun refresh(turn: AssistantSessionTurn) = error("Unused")
+        override fun continueFromReceipts(
+            turn: AssistantSessionTurn,
+            data: JsonObject,
+            compactData: JsonObject,
+        ) = error("Unused")
+        override fun reject(error: AssistantFailure) = error("Unused")
     }
 
     private class CountedRows(override val size: Int) : AbstractList<PlaylistEntry>() {
@@ -637,7 +703,13 @@ class PlaylistDataForAssistantTest {
 
         override fun get(index: Int): PlaylistEntry {
             reads++
-            return PlaylistEntry(url = "${index + 1}.mp3", title = "Track $index", articleId = null, addedAt = 0, finished = null)
+            return PlaylistEntry(
+                url = "${index + 1}.mp3",
+                title = "Track $index",
+                articleId = null,
+                addedAt = 0,
+                finished = null,
+            )
         }
     }
 

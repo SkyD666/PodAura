@@ -11,9 +11,9 @@ import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.SavedToolContent
 import com.skyd.podaura.nano.model.bean.allParts
-import com.skyd.podaura.nano.model.bean.compactForStorage
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.fitStoredSize
 import com.skyd.podaura.nano.model.bean.parts
 import com.skyd.podaura.nano.model.bean.withSavedResults
 import kotlinx.coroutines.CancellationException
@@ -90,9 +90,9 @@ internal class ConversationTurnExecution(
                     AssistantError.INVALID_OUTPUT
                 )
                 val answered = current.copy(
-                    content = content?.withSavedResults(
+                    content = (content?.withSavedResults(
                         current.content.allParts().filterIsInstance<SavedToolContent>()
-                    ) ?: current.content,
+                    ) ?: current.content)?.fitStoredSize(),
                     reply = answer,
                     source = profile.replySource(connection),
                     status = AssistantTurnStatus.COMPLETED,
@@ -168,15 +168,19 @@ internal class ConversationTurnExecution(
                         text = "",
                         savedResults = listOf(content),
                     )
-                }
+                }.fitStoredSize() as AssistantReplyContent
+                reply.requireStoredSize()
                 val changed = listOfNotNull(
                     earlier?.takeIf { it.id != turn.id },
-                    current.copy(content = reply.compactForStorage())
+                    current.copy(content = reply)
                 )
                 if (!access.updateTurns(changed)) {
                     throw AssistantException(AssistantError.CONVERSATION_STORAGE)
                 }
-                saved[slot] = content
+                for (part in reply.allParts().filterIsInstance<SavedToolContent>()) {
+                    part.toolSlot?.let { saved[it] = part }
+                }
+                saved[slot] = reply.savedResults.last()
             }
         }
     }

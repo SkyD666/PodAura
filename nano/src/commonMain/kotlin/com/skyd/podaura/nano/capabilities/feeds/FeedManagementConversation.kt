@@ -20,7 +20,6 @@ import com.skyd.podaura.nano.model.repository.conversation.ConversationCapabilit
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
 import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -94,7 +93,11 @@ internal class FeedManagementEvidence(
         receipt.result.subscription?.let { sub ->
             targets[receipt.feedId()] = sub
         }
-        registerFailures(receipt = receipt, offset = 0, urls = receipt.result.failedUrls)
+        registerFailures(
+            receipt = receipt,
+            offset = 0,
+            urls = receipt.result.failedUrls.take(AssistantLimits.RESULT_ITEMS),
+        )
     }
 
     private fun registerFailures(receipt: FeedManagementReceipt, offset: Int, urls: List<String>) {
@@ -139,31 +142,16 @@ internal class FeedManagementEvidence(
         return body.substring(0, split) to (number - 1)
     }
 
-    private suspend fun loadFailedUrls(receipt: FeedManagementReceipt): List<String>? = try {
-        when {
-            receipt.attachmentId == null -> receipt.result.failedUrls
-            receipt.allFailedUrls != null -> receipt.allFailedUrls
-            else -> {
-                val payload = conversation.attachment(receipt.attachmentId) ?: return null
-                Json.decodeFromString<List<String>>(payload)
-            }
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    }
-
     suspend fun resolveSubscription(feedId: String): SubscriptionReference? {
         targets[feedId]?.let { return it }
         if (feedId.startsWith("managed-")) {
             scanOlderHistory { feedId in targets }
             return targets[feedId]
         }
-        val (reference, index) = parseFailedFeedId(feedId) ?: return null
+        val [reference, index] = parseFailedFeedId(feedId) ?: return null
         val receipt = findReceipt(reference) ?: return null
         targets[feedId]?.let { return it }
-        val url = loadFailedUrls(receipt)?.getOrNull(index) ?: return null
+        val url = receipt.result.failedUrls.getOrNull(index) ?: return null
         return SubscriptionReference(title = "", feedUrl = url).also { targets[feedId] = it }
     }
 
@@ -172,8 +160,10 @@ internal class FeedManagementEvidence(
         val receipt = findReceipt(reference)
             ?.takeIf { it.operation == "refresh_feeds" && "failed" in it.result.data }
             ?: return outcome("FAILURES_UNAVAILABLE")
-        val urls = loadFailedUrls(receipt) ?: return outcome("FAILURES_UNAVAILABLE")
-        if (offset > urls.size) return outcome("INVALID_OFFSET")
+        val urls = receipt.result.failedUrls
+        if (offset > urls.size || (offset == urls.size && urls.isNotEmpty())) {
+            return outcome("INVALID_OFFSET")
+        }
         val size = minOf(urls.size - offset, AssistantLimits.RESULT_ITEMS)
         registerFailures(
             receipt = receipt,

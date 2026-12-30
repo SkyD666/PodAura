@@ -19,7 +19,6 @@ import com.skyd.podaura.nano.capabilities.feeds.model.repository.LocalFeedSearch
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
 import com.skyd.podaura.nano.model.repository.conversation.ConversationToolTurn
 import com.skyd.podaura.nano.runtime.AppActionTool
@@ -216,14 +215,8 @@ class FeedManagementRuntimeTest {
     }
 
     private object EmptyHistory : ConversationHistory {
-        override suspend fun attachment(attachmentId: String): String? = null
         override suspend fun turn(turnId: Long, allowCached: Boolean): AssistantSessionTurn? = null
         override suspend fun recentTurns(limit: Int, throughTurnId: Long): List<AssistantSessionTurn> = emptyList()
-        override suspend fun cardViewsByTurn(
-            throughTurnId: Long,
-            limit: Int,
-            afterTurnId: Long,
-        ): Map<Long, List<ConversationCardView>> = emptyMap()
 
         override suspend fun recentCapabilityTurns(
             capabilityId: String,

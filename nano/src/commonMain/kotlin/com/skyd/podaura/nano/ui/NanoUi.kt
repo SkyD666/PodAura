@@ -27,21 +27,12 @@ import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantPhase
 import com.skyd.podaura.nano.core.AssistantProgress
-import com.skyd.podaura.nano.core.CapabilityRecord
 import com.skyd.podaura.nano.core.UnreadableContent
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.contentPartKey
 import kotlinx.coroutines.flow.drop
 import org.jetbrains.compose.resources.stringResource
 
-internal class NanoCardViewport(
-    val pages: Map<String, Int>,
-    val showPage: (String, Int) -> Unit,
-    val isVisible: (String) -> Boolean = { false },
-    val recordView: (String, CapabilityRecord) -> Unit = { _, _ -> },
-)
-
-internal val LocalNanoCardViewport = staticCompositionLocalOf<NanoCardViewport?> { null }
 internal val LocalCapabilityUis = staticCompositionLocalOf { emptyList<AssistantCapabilityUi>() }
 
 @Composable

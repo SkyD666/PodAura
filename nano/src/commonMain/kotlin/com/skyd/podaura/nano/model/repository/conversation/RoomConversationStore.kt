@@ -1,8 +1,6 @@
 package com.skyd.podaura.nano.model.repository.conversation
 
 import androidx.room3.useWriterConnection
-import androidx.room3.withWriteTransaction
-import com.skyd.podaura.nano.model.bean.TurnAttachments
 import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.capabilityIdOrNull
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
@@ -20,7 +18,6 @@ import com.skyd.podaura.nano.model.db.ConversationDatabaseLock
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
 import com.skyd.podaura.nano.model.db.builder
 import com.skyd.podaura.nano.model.db.conversationDatabasePath
-import com.skyd.podaura.nano.model.db.dao.update
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
 import com.skyd.podaura.nano.model.db.entity.ConversationWorkspaceRecord
 import io.github.vinceglb.filekit.PlatformFile
@@ -45,10 +42,6 @@ class RoomConversationStore(
     private var database: ConversationDatabase? = null
     private var lock: ConversationDatabaseLock? = null
     private val dao get() = checkNotNull(database).conversationDao()
-
-    override suspend fun attachment(conversationId: Uuid, id: String): String? =
-        checkNotNull(database).conversationAttachmentDao()
-            .content(conversationId = conversationId.toString(), attachmentId = id)
 
     override suspend fun open() = openDatabase()
 
@@ -151,18 +144,6 @@ class RoomConversationStore(
         dao.turn(id = id.toString(), turnId = turnId)?.let(codec::decode)
     }
 
-    override suspend fun cardViewsByTurn(
-        id: Uuid,
-        throughTurnId: Long,
-        limit: Int,
-        afterTurnId: Long
-    ) = dao.cardViewsByTurn(
-        id = id.toString(),
-        throughTurnId = throughTurnId,
-        limit = limit,
-        afterTurnId = afterTurnId,
-    ).associate { it.turnId to codec.cardViews(it.cardViews) }
-
     override suspend fun recentCapabilityTurns(
         id: Uuid,
         capabilityId: String,
@@ -188,7 +169,7 @@ class RoomConversationStore(
                 if (turn.content.allParts()
                         .any { it.capabilityIdOrNull() == capabilityId }
                 ) {
-                    matches.add(turn.forModelHistory())
+                    matches.add(turn)
                 }
                 if (matches.size == limit) break
             }
@@ -221,7 +202,7 @@ class RoomConversationStore(
 
     private suspend fun List<ConversationTurnRecord>.historyTurns() =
         withContext(Dispatchers.Default) {
-            map { codec.decode(it).forModelHistory() }
+            map(codec::decode)
         }
 
     override suspend fun commit(
@@ -245,19 +226,11 @@ class RoomConversationStore(
         workspace: ConversationWorkspace?,
     ) = withContext(Dispatchers.IO) {
         val records = turns.map { codec.encode(id = checkNotNull(id), value = it) }
-        val attachments = turns.associate { it.id to TurnAttachments(it.content) }
-        val db = checkNotNull(database)
-        db.withWriteTransaction {
-            dao.commit(
-                metadata = metadata?.let(codec::encode),
-                turns = records,
-                workspace = workspace?.record(),
-            )
-            if (attachments.isNotEmpty()) {
-                db.conversationAttachmentDao()
-                    .update(conversationId = checkNotNull(id).toString(), turns = attachments)
-            }
-        }
+        dao.commit(
+            metadata = metadata?.let(codec::encode),
+            turns = records,
+            workspace = workspace?.record(),
+        )
     }
 
     override suspend fun delete(

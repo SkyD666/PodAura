@@ -11,6 +11,7 @@ import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
+import com.skyd.podaura.nano.model.bean.fitStoredSize
 import com.skyd.podaura.nano.model.bean.withSavedResults
 import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
@@ -28,7 +29,7 @@ internal class ConversationGeneration {
         val next = when (event) {
             is AssistantRunEvent.Progress -> turn.copy(progress = event.progress)
             is AssistantRunEvent.ContentReady -> {
-                val content = event.content.withSavedResults(checkpoints.values)
+                val content = event.content.withSavedResults(checkpoints.values).fitStoredSize()
                 content.requireStoredSize()
                 selectedContent = content
                 turn.copy(content = content)
@@ -52,7 +53,7 @@ internal class ConversationGeneration {
             )
 
             AssistantRunEvent.Completed -> {
-                val content = selectedContent?.withSavedResults(checkpoints.values) ?: turn.content
+                val content = (selectedContent?.withSavedResults(checkpoints.values) ?: turn.content)?.fitStoredSize()
                 content?.requireStoredSize()
                 turn.copy(
                     status = AssistantTurnStatus.COMPLETED,

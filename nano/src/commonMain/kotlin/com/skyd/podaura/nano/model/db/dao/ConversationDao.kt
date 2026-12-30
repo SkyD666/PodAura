@@ -15,7 +15,6 @@ import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.LAST_S
 import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.RETAINED_COLUMN
 import com.skyd.podaura.nano.model.db.entity.ConversationRecord.Companion.TITLE_COLUMN
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord
-import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.CARD_VIEWS_COLUMN
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.CONTENT_COLUMN
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.ERROR_COLUMN
 import com.skyd.podaura.nano.model.db.entity.ConversationTurnRecord.Companion.STATUS_COLUMN
@@ -31,8 +30,6 @@ data class ConversationSummaryRecord(
     val lastStatus: String?,
     val retained: Boolean,
 )
-
-data class ConversationCardViewsRecord(val turnId: Long, val cardViews: String)
 
 @Dao
 abstract class ConversationDao {
@@ -65,9 +62,6 @@ abstract class ConversationDao {
 
     @Query("SELECT * FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN = :turnId")
     abstract suspend fun turn(id: String, turnId: Long): ConversationTurnRecord?
-
-    @Query("SELECT $TURN_ID_COLUMN, $CARD_VIEWS_COLUMN FROM $CONVERSATION_TURN_TABLE_NAME WHERE $CONVERSATION_ID_COLUMN = :id AND $TURN_ID_COLUMN > :afterTurnId AND $TURN_ID_COLUMN <= :throughTurnId AND $CARD_VIEWS_COLUMN != '[]' ORDER BY $TURN_ID_COLUMN DESC LIMIT :limit")
-    abstract suspend fun cardViewsByTurn(id: String, throughTurnId: Long, limit: Int, afterTurnId: Long): List<ConversationCardViewsRecord>
 
     @Upsert
     abstract suspend fun putMetadata(record: ConversationRecord)

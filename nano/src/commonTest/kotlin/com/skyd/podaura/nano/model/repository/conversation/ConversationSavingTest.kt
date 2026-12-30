@@ -81,19 +81,12 @@ class ConversationSavingTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.notices.toList(notices) }
         repo.editDraft("original")
         val id = repo.state.value.selected.id
-        val view = ConversationCardView(
-            key = "old-card",
-            record = CapabilityRecord(capabilityId = "test", version = 1, payload = "old page", fallback = ""),
-        )
-        repo.recordCardView(id = id, view = view)
         repo.sendDraft()
         runCurrent()
         assertTrue(writing.isCompleted)
         assertEquals(0, runtime.calls)
         assertFalse(notices.any { it is AssistantConversationRepository.Notice.Accepted })
         repo.editDraft("new input")
-        val newer = view.copy(record = view.record.copy(payload = "new page"))
-        repo.recordCardView(id = id, view = newer)
         repo.updatePosition(id = id, position = ConversationPosition(offset = 42))
         release.complete(Unit)
         pauseAdmission = false
@@ -105,13 +98,11 @@ class ConversationSavingTest {
         repo.flushPending()
         assertEquals("new input", memory.metadata(repo.state.value.selected.id)!!.draft)
         assertEquals("original", memory.tail(id = repo.state.value.selected.id, limit = 1).single().question)
-        assertEquals(listOf(view), memory.turn(id = id, turnId = 1)!!.cardViews)
-        assertEquals(listOf(newer), memory.metadata(id)!!.position.cardViews)
         assertEquals(42, memory.metadata(id)!!.position.offset)
     }
 
     @Test
-    fun pagingDuringAdmissionKeepsTheSentDraftClearedInMemoryAndStorage() = runTest {
+    fun positionUpdateDuringAdmissionKeepsTheSentDraftClearedInMemoryAndStorage() = runTest {
         val memory = InMemoryConversationStore()
         val writing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -135,20 +126,13 @@ class ConversationSavingTest {
         assertTrue(repo.sendDraft())
         runCurrent()
         assertTrue(writing.isCompleted)
-        val view = ConversationCardView(
-            key = "old-card",
-            record = CapabilityRecord(capabilityId = "test", version = 1, payload = "next page", fallback = ""),
-        )
-        repo.recordCardView(id = id, view = view)
         repo.updatePosition(id = id, position = ConversationPosition(offset = 42))
         release.complete(Unit)
         runCurrent()
         assertEquals("", repo.state.value.selected.draft)
-        assertEquals(listOf(view), repo.state.value.selected.position.cardViews)
         assertEquals(42, repo.state.value.selected.position.offset)
         repo.flushPending()
         assertEquals("", memory.metadata(id)!!.draft)
-        assertEquals(listOf(view), memory.metadata(id)!!.position.cardViews)
         assertEquals("original", memory.turn(id = id, turnId = 1)!!.question)
     }
 

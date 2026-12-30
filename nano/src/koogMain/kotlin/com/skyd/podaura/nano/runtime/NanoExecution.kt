@@ -1,6 +1,8 @@
 package com.skyd.podaura.nano.runtime
 
 import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.agents.core.tools.ToolParameterDescriptor
+import ai.koog.agents.core.tools.ToolParameterType
 import ai.koog.http.client.KoogHttpClientException
 import ai.koog.prompt.Prompt
 import ai.koog.prompt.dsl.ModerationResult
@@ -33,10 +35,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.milliseconds
 
 internal val nanoJson = Json { encodeDefaults = true }
@@ -56,8 +63,62 @@ internal fun JsonObject.boolField(name: String): Boolean? =
 
 internal fun promptBytes(prompt: Prompt, tools: List<ToolDescriptor> = emptyList()): Int =
     nanoJson.encodeToString(prompt).encodeToByteArray().size +
-            // ToolDescriptor is not @Serializable in Koog 1.3.0. The wire body has a second exact guard.
-            nanoJson.encodeToString(tools.map { it.toString() }).encodeToByteArray().size
+            // ToolDescriptor is not @Serializable in Koog 1.3.0; encode its wire JSON schema shape.
+            nanoJson.encodeToString(JsonArray(tools.map { it.toSchemaJson() })).encodeToByteArray().size
+
+private fun ToolDescriptor.toSchemaJson(): JsonObject = buildJsonObject {
+    put("type", "function")
+    put("function", buildJsonObject {
+        put("name", name)
+        put("description", description)
+        put("parameters", buildJsonObject {
+            put("type", "object")
+            put("properties", buildJsonObject {
+                (requiredParameters + optionalParameters).forEach { param ->
+                    put(param.name, param.toSchemaJson())
+                }
+            })
+            if (requiredParameters.isNotEmpty()) {
+                put("required", buildJsonArray { requiredParameters.forEach { add(it.name) } })
+            }
+        })
+    })
+}
+
+private fun ToolParameterDescriptor.toSchemaJson(): JsonObject = buildJsonObject {
+    if (description.isNotEmpty()) put("description", description)
+    type.toSchemaJson().forEach { (key, value) -> put(key, value) }
+}
+
+private fun ToolParameterType.toSchemaJson(): JsonObject = when (this) {
+    is ToolParameterType.Enum -> buildJsonObject {
+        put("type", "string")
+        put("enum", buildJsonArray { entries.forEach { add(it) } })
+    }
+
+    is ToolParameterType.List -> buildJsonObject {
+        put("type", "array")
+        put("items", itemsType.toSchemaJson())
+    }
+
+    is ToolParameterType.Object -> buildJsonObject {
+        put("type", "object")
+        put("properties", buildJsonObject {
+            properties.forEach { put(it.name, it.toSchemaJson()) }
+        })
+        if (requiredProperties.isNotEmpty()) {
+            put("required", buildJsonArray { requiredProperties.forEach { add(it) } })
+        }
+        additionalProperties?.let { put("additionalProperties", it) }
+        additionalPropertiesType?.let { put("additionalProperties", it.toSchemaJson()) }
+    }
+
+    is ToolParameterType.AnyOf -> buildJsonObject {
+        put("anyOf", buildJsonArray { types.forEach { add(it.toSchemaJson()) } })
+    }
+
+    else -> buildJsonObject { put("type", name.lowercase()) }
+}
 
 /** Count the actual executor boundary for every model request. */
 internal class BudgetedExecutor(

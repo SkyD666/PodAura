@@ -22,6 +22,4 @@ data class AssistantSessionTurn(
     val rawSource: String? = null,
     val rawError: String? = null,
     val error: AssistantFailure? = null,
-    /** Display changes captured with this question; earlier facts remain on earlier turns. */
-    val cardViews: List<ConversationCardView> = emptyList(),
 )

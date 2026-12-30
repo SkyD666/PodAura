@@ -15,6 +15,22 @@ internal interface SavedToolContent : AssistantContent {
     val toolSlot: String? get() = null
     val capabilityId: String? get() = null
     fun savedToolReceipt(turnId: Long, compact: Boolean): JsonObject?
+
+    /** Drop optional preview rows if a combined turn exceeds the stored byte budget. */
+    fun compactForStorage(): AssistantContent = this
+}
+
+internal fun AssistantContent.fitStoredSize(): AssistantContent {
+    if (retainedBytes <= AssistantLimits.CONTENT_BYTES) return this
+    return when (this) {
+        is AssistantReplyContent -> copy(
+            parts = parts.map { (it as? SavedToolContent)?.compactForStorage() ?: it },
+            savedResults = savedResults.map { (it as? SavedToolContent)?.compactForStorage() ?: it },
+        )
+
+        is SavedToolContent -> compactForStorage()
+        else -> this
+    }
 }
 
 internal fun AssistantContent.capabilityIdOrNull(): String? =
@@ -75,7 +91,7 @@ internal fun AssistantContent?.allParts(): List<AssistantContent> = when (this) 
 
 internal fun AssistantContent.withSavedResults(results: Collection<AssistantContent>): AssistantContent {
     val missing = results.filterNot { it in parts() }
-    val combined = when {
+    return when {
         missing.isEmpty() -> this
         this is AssistantReplyContent -> copy(savedResults = (savedResults + missing).distinct())
         else -> AssistantReplyContent(
@@ -85,20 +101,6 @@ internal fun AssistantContent.withSavedResults(results: Collection<AssistantCont
             savedResults = missing,
         )
     }
-    return if (combined is AssistantReplyContent) combined.compactForStorage() else combined
-}
-
-internal fun AssistantReplyContent.compactForStorage(): AssistantReplyContent {
-    if (retainedBytes <= AssistantLimits.CONTENT_BYTES) return this
-
-    fun compact(content: AssistantContent) =
-        (content as? AttachedContent)?.compactForStorage() ?: content
-
-    // A continuation can move a previously displayed listing into savedResults.
-    return copy(
-        parts = parts.map(::compact),
-        savedResults = savedResults.map(::compact),
-    )
 }
 
 internal fun AssistantSessionTurn.replacePart(
@@ -116,13 +118,6 @@ internal fun AssistantSessionTurn.replacePart(
         )
     )
 }
-
-internal fun List<AssistantContent>.asReply(): AssistantContent =
-    singleOrNull() ?: AssistantReplyContent(
-        parts = this,
-        kind = AssistantAnswerKind.RESULTS,
-        text = ""
-    )
 
 internal fun AssistantHistorySnapshot?.snapshotsFor(id: String): List<AssistantHistorySnapshot> =
     when {

@@ -2,21 +2,16 @@ package com.skyd.podaura.nano.ui.screen.chat
 
 import androidx.lifecycle.viewModelScope
 import com.skyd.mvi.AbstractMviViewModel
-import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.model.repository.conversation.AssistantConversationRepository
 import com.skyd.podaura.nano.settings.AssistantSettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flatMapConcat
 import kotlinx.coroutines.flow.flowOf
@@ -25,17 +20,11 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.uuid.Uuid
 
 class NanoViewModel(
     private val repository: AssistantConversationRepository,
     private val settingsRepository: AssistantSettingsRepository,
 ) : AbstractMviViewModel<NanoIntent, NanoState, NanoEvent>() {
-    private val attachments =
-        MutableStateFlow<Map<Pair<Uuid, String>, AssistantContent?>>(emptyMap())
-    private val attachmentReads = mutableMapOf<Pair<Uuid, String>, Job>()
-    private val attachmentObservers = mutableMapOf<Pair<Uuid, String>, Int>()
     override val viewState: StateFlow<NanoState>
 
     init {
@@ -55,8 +44,7 @@ class NanoViewModel(
             },
         ).scan(initialState) { state, change ->
             change.reduce(state)
-        }.combine(attachments) { state, entries -> state.copy(attachments = entries) }
-            .toState(initialState)
+        }.toState(initialState)
         // A command can publish a notice synchronously, including the first command after recreation.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             repository.notices.collect { notice ->
@@ -86,7 +74,6 @@ class NanoViewModel(
                     is NanoIntent.Rename -> intent.conversationId
                     is NanoIntent.Delete -> intent.conversationId
                     is NanoIntent.PerformAction -> intent.conversationId
-                    is NanoIntent.RecordCardView -> intent.conversationId
                     else -> repository.state.value.selected.id
                 }
                 flowOf(intent).toNanoPartialStateChangeFlow().catch { failure ->
@@ -105,44 +92,6 @@ class NanoViewModel(
                 }
             }.sendSingleEvent().collect()
         }
-    }
-
-    internal fun observeAttachment(key: Pair<Uuid, String>): () -> Unit {
-        attachmentObservers[key] = attachmentObservers.getOrElse(key) { 0 } + 1
-        return {
-            val remaining = attachmentObservers.getValue(key) - 1
-            if (remaining == 0) {
-                attachmentObservers.remove(key)
-                attachmentReads.remove(key)?.cancel()
-                attachments.value -= key
-            } else {
-                attachmentObservers[key] = remaining
-            }
-        }
-    }
-
-    private fun loadAttachment(intent: LoadAttachment) {
-        val key = intent.conversationId to intent.id
-        if (key !in attachmentObservers || key in attachmentReads) return
-        val cached = attachments.value
-        if (key in cached && !intent.retry) return
-        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            val result = try {
-                withContext(Dispatchers.Default) {
-                    repository.attachment(conversationId = intent.conversationId, id = intent.id)
-                        ?.let(intent.decode)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            } finally {
-                if (attachmentReads[key] === coroutineContext[Job]) attachmentReads.remove(key)
-            }
-            attachments.value += (key to result)
-        }
-        attachmentReads[key] = job
-        job.start()
     }
 
     private fun Flow<NanoPartialStateChange>.sendSingleEvent(): Flow<NanoPartialStateChange> =
@@ -176,16 +125,8 @@ class NanoViewModel(
                 repository.loadWindow(id = it.conversationId, anchor = it.anchor)
                 NanoPartialStateChange.CommandCompleted
             },
-            filterIsInstance<LoadAttachment>().map {
-                loadAttachment(it)
-                NanoPartialStateChange.CommandCompleted
-            },
             filterIsInstance<NanoIntent.UpdatePosition>().map {
                 repository.updatePosition(id = it.conversationId, position = it.position)
-                NanoPartialStateChange.CommandCompleted
-            },
-            filterIsInstance<NanoIntent.RecordCardView>().map {
-                repository.recordCardView(id = it.conversationId, view = it.view)
                 NanoPartialStateChange.CommandCompleted
             },
             filterIsInstance<NanoIntent.UpdateDraft>().map { intent ->

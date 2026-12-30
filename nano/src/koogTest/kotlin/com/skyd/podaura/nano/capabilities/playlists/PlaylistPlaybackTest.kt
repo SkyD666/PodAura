@@ -34,7 +34,10 @@ class PlaylistPlaybackTest {
             createdAt = 0,
             mediaSort = PlaylistMediaSort.MANUAL,
         )
-        val prior = PlaylistPlan(PlaylistOperation.ADD).result(PlaylistOutcome.APPLIED).facts
+        val prior = playlistResult(
+            operation = PlaylistOperation.ADD,
+            outcome = PlaylistOutcome.APPLIED,
+        ).facts
         val opening = PlaylistCard(
             facts = prior,
             phase = PlaylistPhase.OPENING,
@@ -73,7 +76,6 @@ class PlaylistPlaybackTest {
             createdAt = 0,
             mediaSort = PlaylistMediaSort.MANUAL,
         )
-        val plan = PlaylistPlan(operation = PlaylistOperation.PLAY, id = target.id, startArticle = "missing")
         val alternative = PlaylistEntry(
             url = "other.mp3",
             title = "Other",
@@ -82,7 +84,7 @@ class PlaylistPlaybackTest {
             finished = null,
         )
         val contents = PlaylistContents(playlist = target, media = listOf(alternative))
-        val receipt = plan.preparePlayback(contents)
+        val receipt = preparePlayback(contents = contents, startArticle = "missing")
 
         assertTrue(receipt.media.isEmpty())
         assertNull(receipt.playback)

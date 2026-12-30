@@ -24,11 +24,6 @@ interface AssistantContent {
     fun promptHistorySnapshot(): AssistantHistorySnapshot? = historySnapshot()
 }
 
-/** Cards with large local results can supply a smaller card when the model reads a batch of turns. */
-internal interface CompactHistoryContent : AssistantContent {
-    val modelHistoryPreview: AssistantContent?
-}
-
 /** In-memory capability history. Disk records must preserve full capability
  * cards/navigation/context with versioned payloads and readable fallback text. Unknown search
  * contexts must require explicit replacement; interrupted runs restore as stopped, never resend.

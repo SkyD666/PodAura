@@ -4,29 +4,13 @@ import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantLimits
-import com.skyd.podaura.nano.core.CompactHistoryContent
-import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.conversation.AssistantConversationSummary
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWindow
 import com.skyd.podaura.nano.model.bean.conversation.ConversationWorkspace
 import io.github.vinceglb.filekit.PlatformFile
 import kotlin.uuid.Uuid
-
-internal fun AssistantContent.forModelHistory(): AssistantContent = when (this) {
-    is CompactHistoryContent -> modelHistoryPreview ?: this
-    is AssistantReplyContent -> copy(
-        parts = parts.map { it.forModelHistory() },
-        reference = reference?.forModelHistory(),
-        savedResults = savedResults.map { it.forModelHistory() },
-    )
-
-    else -> this
-}
-
-internal fun AssistantSessionTurn.forModelHistory() = copy(content = content?.forModelHistory())
 
 internal fun AssistantContent.requireStoredSize() {
     if (retainedBytes !in 0..AssistantLimits.CONTENT_BYTES) {
@@ -54,15 +38,6 @@ interface ConversationStore {
     ): List<AssistantSessionTurn>
 
     suspend fun turn(id: Uuid, turnId: Long): AssistantSessionTurn?
-    suspend fun attachment(conversationId: Uuid, id: String): String?
-
-    /** Display changes in (afterTurnId, throughTurnId], newest first, without reply or card payloads. */
-    suspend fun cardViewsByTurn(
-        id: Uuid,
-        throughTurnId: Long,
-        limit: Int,
-        afterTurnId: Long = 0,
-    ): Map<Long, List<ConversationCardView>>
 
     /** Returns a page of recent turns for a capability, including its cards in combined replies, in conversation order. */
     suspend fun recentCapabilityTurns(

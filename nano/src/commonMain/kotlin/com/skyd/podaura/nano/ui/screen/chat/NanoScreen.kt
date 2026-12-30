@@ -170,23 +170,17 @@ fun NanoScreen(
                     ConversationStorageState.SAVE_FAILED,
                 )
             ) {
-                NanoCardHost(
-                    conversationId = state.id,
-                    turns = state.turns,
-                    viewModel = viewModel
-                ) {
-                    NanoMessageList(
-                        uiState = uiState,
-                        listState = editor.list,
-                        followLatest = followLatest,
-                        onFollowLatest = { followLatest = it },
-                        keyboardVisible = keyboardVisible,
-                        onHideKeyboard = ::hideKeyboard,
-                        formatDate = formatDate,
-                        dispatch = dispatch,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                NanoMessageList(
+                    uiState = uiState,
+                    listState = editor.list,
+                    followLatest = followLatest,
+                    onFollowLatest = { followLatest = it },
+                    keyboardVisible = keyboardVisible,
+                    onHideKeyboard = ::hideKeyboard,
+                    formatDate = formatDate,
+                    dispatch = dispatch,
+                    modifier = Modifier.weight(1f),
+                )
                 NanoInputArea(
                     uiState = uiState,
                     input = input,

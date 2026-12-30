@@ -13,12 +13,10 @@ import com.skyd.podaura.nano.capabilities.feeds.model.bean.RecommendedFeed
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
-import com.skyd.podaura.nano.model.bean.TurnAttachments
 import com.skyd.podaura.nano.model.bean.allParts
 import com.skyd.podaura.nano.model.bean.capabilityIdOrNull
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import com.skyd.podaura.nano.model.bean.conversation.AssistantTurnStatus
-import com.skyd.podaura.nano.model.bean.conversation.ConversationCardView
 import com.skyd.podaura.nano.model.bean.parts
 import com.skyd.podaura.nano.model.db.ConversationRecordCodec
 import com.skyd.podaura.nano.model.repository.conversation.ConversationHistory
@@ -217,40 +215,51 @@ class FeedManagementConversationTest {
         val offset = reply.string("nextOffset").toInt()
         assertEquals(AssistantLimits.RESULT_ITEMS, offset)
 
-        val savedReceipt = chat.turns.getValue(1).content.allParts().single() as FeedManagementReceipt
-        val compacted = savedReceipt.compactForStorage()
-        assertTrue(compacted.result.failedUrls.isEmpty())
-        assertEquals(savedReceipt.attachmentId, compacted.attachmentId)
-
         val next = chat.evidence(2)
         assertEquals(urls.first(), next.subscriptions[firstId]?.feedUrl)
         val page = next.refreshFailures(reference = reference, offset = offset)
         val lastId = page.getValue("failedFeeds").jsonArray.single().jsonObject.string("feedId")
         assertEquals(urls.last(), next.currentSubscriptions()[lastId]?.feedUrl)
+        assertEquals(urls.last(), next.resolveSubscription(lastId)?.feedUrl)
         assertFalse("nextOffset" in page)
         assertFalse("secret" in page.toString())
         assertFalse("secret" in next.snapshot(textLimit = 400).toString())
         assertEquals("INVALID_OFFSET", next.refreshFailures(reference, Int.MAX_VALUE).string("outcome"))
         assertEquals("FAILURES_UNAVAILABLE", next.refreshFailures("missing").string("outcome"))
-
-        // Persist the compacted receipt and verify direct ID resolution + page-0 recovery from attachment.
-        chat.replaceReceipt(turnId = 1, receipt = compacted)
-        val afterCompact = chat.evidence(3)
-        val operation = afterCompact.snapshot(textLimit = 400)
-            .getValue("operations")
-            .jsonArray
-            .single()
-            .jsonObject
-        assertTrue(operation.getValue("failedFeeds").jsonArray.isEmpty())
-        assertEquals("0", operation.string("nextOffset"))
-        assertEquals(urls.first(), afterCompact.resolveSubscription(firstId)?.feedUrl)
-        assertEquals(urls.last(), afterCompact.resolveSubscription(lastId)?.feedUrl)
-        val restored = afterCompact.refreshFailures(reference = reference, offset = 0)
+        val pageZero = next.refreshFailures(reference = reference, offset = 0)
         assertEquals(
             firstId,
-            restored.getValue("failedFeeds").jsonArray.first().jsonObject.string("feedId"),
+            pageZero.getValue("failedFeeds").jsonArray.first().jsonObject.string("feedId"),
         )
-        assertEquals(offset, restored.string("nextOffset").toInt())
+        assertEquals(offset, pageZero.string("nextOffset").toInt())
+    }
+
+    @Test
+    fun refreshFailuresReportTruncationWhenExceedingInlineRetentionLimit() = runTest {
+        val chat = Chat()
+        val urls = List(120) { "$privateUrl&n=$it" }
+        val first = chat.evidence(1)
+        val reply = first.record("refresh_feeds") {
+            FeedActionResult(
+                data = buildJsonObject {
+                    put("outcome", "PARTIAL")
+                    put("failed", urls.size)
+                },
+                failedUrls = urls,
+            )
+        }
+        val reference = reply.string("reference")
+        assertEquals(120, reply.getValue("failed").jsonPrimitive.content.toInt())
+        assertEquals(100, reply.getValue("retainedFailedCount").jsonPrimitive.content.toInt())
+        assertEquals("true", reply.getValue("truncated").jsonPrimitive.content)
+
+        val next = chat.evidence(2)
+        val lastPage = next.refreshFailures(reference = reference, offset = 80)
+        assertEquals(20, lastPage.getValue("failedFeeds").jsonArray.size)
+        assertEquals(100, lastPage.getValue("retainedFailedCount").jsonPrimitive.content.toInt())
+        assertEquals("true", lastPage.getValue("truncated").jsonPrimitive.content)
+        assertFalse("nextOffset" in lastPage)
+        assertEquals("INVALID_OFFSET", next.refreshFailures(reference = reference, offset = 100).string("outcome"))
     }
 
     @Test
@@ -287,23 +296,14 @@ class FeedManagementConversationTest {
     private inner class Chat : StubFeedRepository(), ConversationHistory {
         private val codec = ConversationRecordCodec(listOf(FeedManagementHistoryCodec, FeedHistoryCodec))
         private val id = Uuid.random()
-        private val attachments = mutableMapOf<String, String>()
         val turns = mutableMapOf<Long, AssistantSessionTurn>()
         val executed = mutableListOf<FeedRemovalPreview>()
         var changed = false
-
-        override suspend fun attachment(attachmentId: String): String? = attachments[attachmentId]
 
         override suspend fun turn(turnId: Long, allowCached: Boolean): AssistantSessionTurn? = turns[turnId]
 
         override suspend fun recentTurns(limit: Int, throughTurnId: Long): List<AssistantSessionTurn> =
             turns.values.filter { it.id <= throughTurnId }.sortedBy { it.id }.takeLast(limit)
-
-        override suspend fun cardViewsByTurn(
-            throughTurnId: Long,
-            limit: Int,
-            afterTurnId: Long,
-        ): Map<Long, List<ConversationCardView>> = emptyMap()
 
         override suspend fun recentCapabilityTurns(
             capabilityId: String,
@@ -316,17 +316,6 @@ class FeedManagementConversationTest {
             }
             .sortedBy { it.id }
             .takeLast(limit)
-
-        fun replaceReceipt(turnId: Long, receipt: FeedManagementReceipt) {
-            val turn = turns.getValue(turnId)
-            val reply = AssistantReplyContent(
-                parts = turn.content.parts(),
-                kind = AssistantAnswerKind.RESULTS,
-                text = "",
-                savedResults = listOf(receipt),
-            )
-            turns[turnId] = turn.copy(content = codec.content(codec.content(reply)))
-        }
 
         fun evidence(turn: Long, recentWindow: Int = Int.MAX_VALUE) = FeedManagementEvidence(
             feeds = { this },
@@ -344,9 +333,6 @@ class FeedManagementConversationTest {
                     text = "",
                     savedResults = saved + content,
                 )
-                TurnAttachments(reply).entries.forEach { (key, encode) ->
-                    if (encode != null) attachments[key] = encode()
-                }
                 turns[turn] = AssistantSessionTurn(
                     id = turn,
                     question = "Request",
