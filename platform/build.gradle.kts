@@ -5,6 +5,7 @@ import com.skyd.podaura.buildlogic.configureWindowsMsiOpenWith
 import com.skyd.podaura.buildlogic.macOSAppLocalizations
 import com.skyd.podaura.buildlogic.macOSMediaDocumentTypes
 import com.skyd.podaura.buildlogic.macOSNotificationUrlTypes
+import com.skyd.podaura.buildlogic.resolveDesktopTarget
 import com.skyd.podaura.buildlogic.windowsMediaFileAssociations
 import de.stefan_oltmann.msix.CreateAppxManifestTask
 import de.stefan_oltmann.msix.CreateMsixIconsTask
@@ -101,12 +102,67 @@ kotlin {
     }
 }
 
+val desktopTarget = resolveDesktopTarget(project)
+
 tasks.matching { it.name == "prepareAppResources" }.configureEach {
+    if (desktopTarget.isMacOs) {
+        dependsOn(":shared:prepareMacMediaPlayerAppResources")
+    }
     val os = System.getProperty("os.name")
-    if (os.startsWith("Mac", true)) dependsOn(":shared:prepareMacMediaPlayerAppResources")
-    val arch = System.getProperty("os.arch").lowercase()
-    if (os.startsWith("Windows", true) && arch in setOf("amd64", "x86_64")) {
+    if (os.startsWith("Windows", true) && desktopTarget.isWindows && desktopTarget.isX64) {
         dependsOn(":shared:prepareWindowsMediaPlayerAppResources")
+    }
+}
+
+val macOSJvmInfoPlist = layout.buildDirectory.file("compose/tmp/macos-jvm/Info.plist")
+tasks.register("writeMacOSJvmInfoPlist") {
+    group = "compose desktop"
+    description = "Generates Info.plist for cross-packaged macOS JVM application bundles."
+    val appVersion = findProperty("versionForDesktop")!!.toString()
+    val extraKeysXml =
+        macOSMediaDocumentTypes() + macOSNotificationUrlTypes() + macOSAppLocalizations()
+    val outputPlist = macOSJvmInfoPlist
+    inputs.property("appVersion", appVersion)
+    inputs.property("extraKeysXml", extraKeysXml)
+    outputs.file(outputPlist)
+    doLast {
+        val file = outputPlist.get().asFile
+        file.parentFile.mkdirs()
+        val header = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+              <dict>
+                <key>LSMinimumSystemVersion</key>
+                <string>11.0</string>
+                <key>CFBundleDevelopmentRegion</key>
+                <string>English</string>
+                <key>CFBundleAllowMixedLocalizations</key>
+                <true/>
+                <key>CFBundleExecutable</key>
+                <string>PodAura</string>
+                <key>CFBundleIconFile</key>
+                <string>PodAura.icns</string>
+                <key>CFBundleIdentifier</key>
+                <string>com.skyd.podaura</string>
+                <key>CFBundleInfoDictionaryVersion</key>
+                <string>6.0</string>
+                <key>CFBundleName</key>
+                <string>PodAura</string>
+                <key>CFBundlePackageType</key>
+                <string>APPL</string>
+                <key>CFBundleShortVersionString</key>
+                <string>$appVersion</string>
+                <key>LSApplicationCategoryType</key>
+                <string>Unknown</string>
+                <key>CFBundleVersion</key>
+                <string>$appVersion</string>
+                <key>NSSupportsAutomaticGraphicsSwitching</key>
+                <true/>
+                <key>NSHighResolutionCapable</key>
+                <true/>
+        """.trimIndent()
+        file.writeText("$header\n$extraKeysXml\n  </dict>\n</plist>\n")
     }
 }
 

@@ -1,5 +1,5 @@
 import com.codingfeline.buildkonfig.compiler.FieldSpec
-import org.gradle.nativeplatform.platform.internal.Architectures
+import com.skyd.podaura.buildlogic.resolveDesktopTarget
 import org.gradle.nativeplatform.platform.internal.DefaultNativePlatform
 
 plugins {
@@ -162,28 +162,25 @@ kotlin {
 
             implementation(libs.mediamp)
 
-            // DefaultNativePlatform reports the physical CPU under Rosetta. Packaging must follow
-            // the JVM that runs Gradle so a x64 JDK produces an entirely x64 distribution.
-            val currentArch = Architectures.forInput(System.getProperty("os.arch"))
-            val currentOs = DefaultNativePlatform.getCurrentOperatingSystem()
+            val desktopTarget = resolveDesktopTarget(project)
             when {
-                currentOs.isWindows && currentArch.isAmd64 -> {
+                desktopTarget.isWindows && desktopTarget.isX64 -> {
                     runtimeOnly(libs.mediamp.runtime.windows.x64)
                 }
 
-                currentOs.isWindows && currentArch.isArm64 -> {
+                desktopTarget.isWindows && desktopTarget.isArm64 -> {
                     runtimeOnly(libs.mediamp.runtime.windows.arm64)
                 }
 
-                currentOs.isMacOsX && currentArch.isAmd64 -> {
+                desktopTarget.isMacOs && desktopTarget.isX64 -> {
                     runtimeOnly(libs.mediamp.runtime.macos.x64)
                 }
 
-                currentOs.isMacOsX && currentArch.isArm64 -> {
+                desktopTarget.isMacOs && desktopTarget.isArm64 -> {
                     runtimeOnly(libs.mediamp.runtime.macos.arm64)
                 }
 
-                currentOs.isLinux && currentArch.isAmd64 -> {
+                desktopTarget.isLinux && desktopTarget.isX64 -> {
                     runtimeOnly(libs.mediamp.runtime.linux.x64)
                 }
             }

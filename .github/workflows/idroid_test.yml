@@ -4,10 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Target to test on ubuntu-24.04-arm via iDroid
+        description: Target to test (pure-Linux JVM macOS on ubuntu-latest or iDroid on ubuntu-24.04-arm)
         type: choice
-        default: jvm-smoke
+        default: jvm-macos-all
         options:
+          - jvm-macos-all
+          - jvm-macos-arm64
+          - jvm-macos-x64
           - jvm-smoke
           - native-macos-arm64
           - ios-arm64
@@ -38,10 +41,13 @@ permissions:
 
 jobs:
   plan:
-    name: Plan iDroid test matrix
+    name: Plan Apple-on-Linux test matrix
     runs-on: ubuntu-latest
     outputs:
+      run_idroid: ${{ steps.select.outputs.run_idroid }}
       targets: ${{ steps.select.outputs.targets }}
+      run_jvm_macos: ${{ steps.select.outputs.run_jvm_macos }}
+      jvm_macos_arches: ${{ steps.select.outputs.jvm_macos_arches }}
     steps:
       - name: Select targets
         id: select
@@ -50,11 +56,35 @@ jobs:
         run: |
           set -euo pipefail
           case "$INPUT_TARGET" in
-            all)
-              echo 'targets=["native-macos-arm64","ios-arm64"]' >> "$GITHUB_OUTPUT"
+            jvm-macos-arm64)
+              echo 'run_idroid=false' >> "$GITHUB_OUTPUT"
+              echo 'targets=["none"]' >> "$GITHUB_OUTPUT"
+              echo 'run_jvm_macos=true' >> "$GITHUB_OUTPUT"
+              echo 'jvm_macos_arches=["arm64"]' >> "$GITHUB_OUTPUT"
+              ;;
+            jvm-macos-x64)
+              echo 'run_idroid=false' >> "$GITHUB_OUTPUT"
+              echo 'targets=["none"]' >> "$GITHUB_OUTPUT"
+              echo 'run_jvm_macos=true' >> "$GITHUB_OUTPUT"
+              echo 'jvm_macos_arches=["x64"]' >> "$GITHUB_OUTPUT"
+              ;;
+            jvm-macos-all)
+              echo 'run_idroid=false' >> "$GITHUB_OUTPUT"
+              echo 'targets=["none"]' >> "$GITHUB_OUTPUT"
+              echo 'run_jvm_macos=true' >> "$GITHUB_OUTPUT"
+              echo 'jvm_macos_arches=["arm64","x64"]' >> "$GITHUB_OUTPUT"
               ;;
             jvm-smoke|native-macos-arm64|ios-arm64)
+              echo 'run_idroid=true' >> "$GITHUB_OUTPUT"
               printf 'targets=["%s"]\n' "$INPUT_TARGET" >> "$GITHUB_OUTPUT"
+              echo 'run_jvm_macos=false' >> "$GITHUB_OUTPUT"
+              echo 'jvm_macos_arches=["none"]' >> "$GITHUB_OUTPUT"
+              ;;
+            all)
+              echo 'run_idroid=true' >> "$GITHUB_OUTPUT"
+              echo 'targets=["native-macos-arm64","ios-arm64"]' >> "$GITHUB_OUTPUT"
+              echo 'run_jvm_macos=true' >> "$GITHUB_OUTPUT"
+              echo 'jvm_macos_arches=["arm64","x64"]' >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "Unsupported target: $INPUT_TARGET" >&2
@@ -62,9 +92,194 @@ jobs:
               ;;
           esac
 
+  test-jvm-macos:
+    name: Linux cross-build (JVM macOS ${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.run_jvm_macos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(needs.plan.outputs.jvm_macos_arches) }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v6
+
+      - name: Read Artifact Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_VERSION=$(sed -n 's/^versionForDesktop=//p' gradle.properties | tr -d '\r')
+          test -n "$ARTIFACT_VERSION"
+          echo "ARTIFACT_VERSION=$ARTIFACT_VERSION" >> "$GITHUB_ENV"
+
+      - name: Setup Linux JDK 25 (Zulu)
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 25
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Setup macOS cross-compilation toolchain and rcodesign on Linux
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/setup@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          accept-apple-sdk-license: "true"
+          sdk-version: "latest-universal"
+          deployment-target: "11.0"
+
+      - name: Resolve matching macOS Zulu JDK 25 metadata
+        id: macos-jdk-meta
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          HOST_JAVA_VERSION=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/^[[:space:]]*java\.version = //p' | head -n1 | tr -d '\r')
+          echo "Host Linux JDK java.version=$HOST_JAVA_VERSION"
+          python3 - "$TARGET_ARCH" "$HOST_JAVA_VERSION" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys, urllib.parse, urllib.request
+
+          target_arch = sys.argv[1]
+          host_ver = sys.argv[2]
+          azul_arch = "arm" if target_arch == "arm64" else "x86"
+
+          def query(java_ver: str):
+              params = urllib.parse.urlencode(
+                  {
+                      "java_version": java_ver,
+                      "os": "macos",
+                      "arch": azul_arch,
+                      "archive_type": "tar.gz",
+                      "java_package_type": "jdk",
+                      "javafx_bundled": "false",
+                      "crac_supported": "false",
+                      "latest": "true",
+                      "release_status": "ga",
+                      "availability_types": "CA",
+                  }
+              )
+              url = f"https://api.azul.com/metadata/v1/zulu/packages/?{params}"
+              req = urllib.request.Request(url, headers={"User-Agent": "PodAura-CI"})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+
+          pkgs = query(host_ver) if host_ver else []
+          if not pkgs:
+              pkgs = query("25")
+          assert pkgs, f"No macOS {target_arch} Zulu JDK 25 package found"
+          pkg = pkgs[0]
+          print(f"uuid={pkg['package_uuid']}")
+          print(f"name={pkg['name']}")
+          print(f"url={pkg['download_url']}")
+          PY
+
+      - name: Cache macOS Zulu JDK 25 for cross-jlink
+        id: macos-jdk-cache
+        uses: actions/cache@v6
+        with:
+          path: /tmp/macos-jdk-${{ matrix.arch }}
+          key: macos-jvm-jdk-v1-${{ matrix.arch }}-${{ steps.macos-jdk-meta.outputs.uuid }}
+
+      - name: Download macOS Zulu JDK 25 for cross-jlink
+        if: steps.macos-jdk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          JDK_URL: ${{ steps.macos-jdk-meta.outputs.url }}
+          JDK_DIR: /tmp/macos-jdk-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          rm -rf "$JDK_DIR"
+          mkdir -p "$JDK_DIR"
+          TMP_ARCHIVE="$(mktemp)"
+          trap 'rm -f "$TMP_ARCHIVE"' EXIT
+          curl -fsSL --retry 3 "$JDK_URL" -o "$TMP_ARCHIVE"
+          tar -xzf "$TMP_ARCHIVE" -C "$JDK_DIR"
+
+      - name: Locate macOS JDK Home
+        id: macos-jdk-home
+        shell: bash
+        env:
+          JDK_DIR: /tmp/macos-jdk-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          JBASE="$(find "$JDK_DIR" -path '*/jmods/java.base.jmod' -type f | head -n1)"
+          test -n "$JBASE"
+          JDK_HOME="$(dirname "$(dirname "$JBASE")")"
+          echo "home=$JDK_HOME" >> "$GITHUB_OUTPUT"
+          echo "Resolved macOS JDK Home: $JDK_HOME"
+
+      - name: Build ProGuarded JVM JARs, macOS media shim, and Info.plist on Linux
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :platform:proguardReleaseJars \
+            :shared:prepareMacMediaPlayerAppResources \
+            :platform:writeMacOSJvmInfoPlist \
+            -Ppodaura.desktopTargetOs=macos \
+            -Ppodaura.desktopTargetArch="$TARGET_ARCH" \
+            --no-daemon
+
+      - name: Assemble macOS JVM .app bundle on Linux
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          MACOS_JDK_HOME: ${{ steps.macos-jdk-home.outputs.home }}
+        run: |
+          set -euo pipefail
+          python3 scripts/assemble-macos-jvm-app.py \
+            --arch "$TARGET_ARCH" \
+            --app-name PodAura \
+            --bundle-id com.skyd.podaura \
+            --version "$ARTIFACT_VERSION" \
+            --proguard-dir platform/build/compose/tmp/main-release/proguard \
+            --info-plist platform/build/compose/tmp/macos-jvm/Info.plist \
+            --icon shared/icons/icon_512x512.icns \
+            --app-resources-dir shared/build/generated/desktopMediaPlayer/appResources/macos \
+            --macos-jdk-home "$MACOS_JDK_HOME" \
+            --output-app "platform/build/macos-jvm-${TARGET_ARCH}/PodAura.app"
+
+      - name: Sign, verify, and package macOS JVM DMG on Linux
+        uses: owngoal-dev/xcodebuild-linux-action-arm64/actions/package@06cedbf79494d5093870bc0a1c5e0f9b0b9dceef # v1
+        with:
+          app-name: PodAura
+          bundle-id: com.skyd.podaura
+          version: ${{ env.ARTIFACT_VERSION }}
+          min-macos-version: "11.0"
+          app-bundle: platform/build/macos-jvm-${{ matrix.arch }}/PodAura.app
+          strip-symbols: "false"
+          out-dir: platform/build/macos-jvm-dist-${{ matrix.arch }}
+          build-dmg: "true"
+          dmg-out: platform/build/PodAura_${{ env.ARTIFACT_VERSION }}_macOS_${{ matrix.arch }}_JVM_Linux.dmg
+          codesign-identity: adhoc
+          verify: "true"
+
+      - name: Inspect signed bundle and DMG output
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          find "platform/build/macos-jvm-dist-${TARGET_ARCH}" -name '_CodeSignature' || true
+          ls -lh "platform/build/PodAura_${ARTIFACT_VERSION}_macOS_${TARGET_ARCH}_JVM_Linux.dmg"
+
+      - name: Upload macOS JVM DMG (Linux cross-build test)
+        uses: actions/upload-artifact@v7
+        with:
+          name: PodAura_${{ env.ARTIFACT_VERSION }}_macOS_${{ matrix.arch }}_JVM_Linux
+          path: platform/build/PodAura_*_macOS_${{ matrix.arch }}_JVM_Linux.dmg
+          archive: false
+
   test:
     name: iDroid (${{ matrix.target }})
     needs: plan
+    if: needs.plan.outputs.run_idroid == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     strategy:

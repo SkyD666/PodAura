@@ -1,18 +1,20 @@
 import com.skyd.podaura.buildlogic.VisualStudioVcVarsValueSource
+import com.skyd.podaura.buildlogic.resolveDesktopTarget
 
 // Native desktop media bridges and their JVM/application resource wiring.
 
-val buildJvmArch = System.getProperty("os.arch").lowercase()
 val buildOperatingSystem = System.getProperty("os.name").lowercase()
+val isMacHost = buildOperatingSystem.startsWith("mac")
+val desktopTarget = resolveDesktopTarget(project)
 val desktopMediaShimAppResources = layout.buildDirectory.dir(
     "generated/desktopMediaPlayer/appResources"
 )
 
-val macMediaShimTarget = if (buildOperatingSystem.startsWith("mac")) {
-    when (buildJvmArch) {
-        "aarch64", "arm64" -> "arm64" to "darwin-aarch64"
-        "amd64", "x86_64" -> "x86_64" to "darwin-x86-64"
-        else -> error("Unsupported macOS JVM architecture for the media shim: $buildJvmArch")
+val macMediaShimTarget = if (desktopTarget.isMacOs) {
+    when {
+        desktopTarget.isArm64 -> "arm64" to "darwin-aarch64"
+        desktopTarget.isX64 -> "x86_64" to "darwin-x86-64"
+        else -> error("Unsupported macOS JVM architecture for the media shim: ${desktopTarget.arch}")
     }
 } else {
     null
@@ -31,6 +33,9 @@ val macMediaShimJvmResources = layout.buildDirectory.dir(
 )
 
 val compileMacMediaPlayerShim = macMediaShimTarget?.let { (nativeArchitecture, _) ->
+    val macCrossClang = providers.gradleProperty("podaura.macClang")
+        .orElse("macos-$nativeArchitecture-clang")
+        .get()
     tasks.register<Exec>("compileMacMediaPlayerShim") {
         group = "desktop media"
         description = "Builds the macOS native media session shim."
@@ -39,17 +44,24 @@ val compileMacMediaPlayerShim = macMediaShimTarget?.let { (nativeArchitecture, _
             macMediaShimSources,
             fileTree(macBackgroundSources) { include("*.h") },
         )
+        inputs.property("macMediaShimTargetArch", nativeArchitecture)
+        inputs.property("macMediaShimCross", !isMacHost)
+        if (!isMacHost) {
+            inputs.property("macMediaShimCrossClang", macCrossClang)
+        }
         outputs.file(macMediaShimBinary)
 
         doFirst {
             val outputDirectory = outputs.files.singleFile.parentFile
             check(outputDirectory.mkdirs() || outputDirectory.isDirectory)
         }
+        val compilerPrefix = if (isMacHost) {
+            listOf("xcrun", "--sdk", "macosx", "clang", "-arch", nativeArchitecture)
+        } else {
+            listOf(macCrossClang)
+        }
         commandLine(
-            "xcrun",
-            "--sdk", "macosx",
-            "clang",
-            "-arch", nativeArchitecture,
+            *compilerPrefix.toTypedArray(),
             "-dynamiclib",
             "-fobjc-arc",
             "-fblocks",
@@ -95,7 +107,8 @@ val prepareMacMediaPlayerAppResources = macMediaShimTarget?.let {
 }
 
 val windowsMediaShimTarget = buildOperatingSystem.startsWith("windows") &&
-        buildJvmArch in setOf("amd64", "x86_64")
+        desktopTarget.isWindows &&
+        desktopTarget.isX64
 val windowsMediaShimSourceDirectory = rootProject.file("fundation/src/jvmMain/cpp/windows")
 val windowsMediaShimSources = fileTree(windowsMediaShimSourceDirectory) {
     include("*.cpp")
