@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import com.skyd.compone.component.pointerOnBack
@@ -73,83 +74,88 @@ internal fun SettingsDetailPaneNavDisplay(
         else
             safeDrawingInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
 
-    PodAuraNavDisplay(
-        backStack = navBackStack,
-        modifier = Modifier.pointerOnBack(),
-        sceneStrategies = listOf(sceneStrategy),
-        entryProvider = entryProvider {
-            entry<SettingsListRoute>(metadata = ListDetailSceneStrategy.listPane()) { _ ->
-                SettingsList(
-                    onItemSelected = { itemRoute ->
-                        navBackStack.removeAll { it !is SettingsListRoute }
-                        navBackStack.add(itemRoute)
-                    },
-                    windowInsets = listWindowInsets,
-                )
+    // Work around Compose UI 1.13.0 leaving InnerNodeCoordinator.lookaheadDelegate non-null
+    // after movableContent leaves ListDetailPaneScaffold's LookaheadScope, which crashes
+    // alignment-line queries (e.g. Material3 ListItem) when switching back to single-pane.
+    LookaheadScope {
+        PodAuraNavDisplay(
+            backStack = navBackStack,
+            modifier = Modifier.pointerOnBack(),
+            sceneStrategies = listOf(sceneStrategy),
+            entryProvider = entryProvider {
+                entry<SettingsListRoute>(metadata = ListDetailSceneStrategy.listPane()) { _ ->
+                    SettingsList(
+                        onItemSelected = { itemRoute ->
+                            navBackStack.removeAll { it !is SettingsListRoute }
+                            navBackStack.add(itemRoute)
+                        },
+                        windowInsets = listWindowInsets,
+                    )
+                }
+                entry<AppearanceRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    AppearanceScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<ArticleStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ArticleStyleScreen(windowInsets = detailWindowInsets)
+                }
+                entry<FeedStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    FeedStyleScreen(windowInsets = detailWindowInsets)
+                }
+                entry<ReadStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ReadStyleScreen(windowInsets = detailWindowInsets)
+                }
+                entry<MediaStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    MediaStyleScreen(windowInsets = detailWindowInsets)
+                }
+                entry<ReorderGroupRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ReorderGroupScreen(windowInsets = detailWindowInsets)
+                }
+                entry<SearchStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    SearchStyleScreen(windowInsets = detailWindowInsets)
+                }
+                entry<BehaviorRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    BehaviorScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<AutoDeleteRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    AutoDeleteScreen(windowInsets = detailWindowInsets)
+                }
+                entry<ImportOpmlRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ImportOpmlScreen(windowInsets = detailWindowInsets)
+                }
+                entry<ImportExportRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ImportExportScreen(windowInsets = detailWindowInsets)
+                }
+                entry<DataRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    DataScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<PlayerConfigRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    PlayerConfigScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<PlayerConfigAdvancedRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    PlayerConfigAdvancedScreen(windowInsets = detailWindowInsets)
+                }
+                entry<RssConfigRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    RssConfigScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<TransmissionRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    TransmissionScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<UpdateNotificationRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    UpdateNotificationScreen(windowInsets = detailWindowInsets)
+                }
+                entry<DeleteConstraintRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    DeleteConstraintScreen(windowInsets = detailWindowInsets)
+                }
+                entry<TranslationSettingsRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    TranslationSettingsScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
+                }
+                entry<AppLanguageRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    AppLanguageScreen(windowInsets = detailWindowInsets)
+                }
+                entry<FilePickerRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    FilePickerLauncher(route = it, windowInsets = detailWindowInsets)
+                }
             }
-            entry<AppearanceRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                AppearanceScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<ArticleStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ArticleStyleScreen(windowInsets = detailWindowInsets)
-            }
-            entry<FeedStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                FeedStyleScreen(windowInsets = detailWindowInsets)
-            }
-            entry<ReadStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ReadStyleScreen(windowInsets = detailWindowInsets)
-            }
-            entry<MediaStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                MediaStyleScreen(windowInsets = detailWindowInsets)
-            }
-            entry<ReorderGroupRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ReorderGroupScreen(windowInsets = detailWindowInsets)
-            }
-            entry<SearchStyleRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                SearchStyleScreen(windowInsets = detailWindowInsets)
-            }
-            entry<BehaviorRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                BehaviorScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<AutoDeleteRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                AutoDeleteScreen(windowInsets = detailWindowInsets)
-            }
-            entry<ImportOpmlRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ImportOpmlScreen(windowInsets = detailWindowInsets)
-            }
-            entry<ImportExportRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ImportExportScreen(windowInsets = detailWindowInsets)
-            }
-            entry<DataRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                DataScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<PlayerConfigRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                PlayerConfigScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<PlayerConfigAdvancedRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                PlayerConfigAdvancedScreen(windowInsets = detailWindowInsets)
-            }
-            entry<RssConfigRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                RssConfigScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<TransmissionRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                TransmissionScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<UpdateNotificationRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                UpdateNotificationScreen(windowInsets = detailWindowInsets)
-            }
-            entry<DeleteConstraintRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                DeleteConstraintScreen(windowInsets = detailWindowInsets)
-            }
-            entry<TranslationSettingsRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                TranslationSettingsScreen(onBack = onPaneBack, windowInsets = detailWindowInsets)
-            }
-            entry<AppLanguageRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                AppLanguageScreen(windowInsets = detailWindowInsets)
-            }
-            entry<FilePickerRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                FilePickerLauncher(route = it, windowInsets = detailWindowInsets)
-            }
-        }
-    )
+        )
+    }
 }

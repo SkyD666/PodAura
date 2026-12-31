@@ -59,7 +59,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 
 // Copied from androidx.compose.material3.adaptive.navigation3.ThreePaneScaffoldScene
-// (org.jetbrains.compose.material3.adaptive:adaptive-navigation3:1.3.0-alpha07)
+// (org.jetbrains.compose.material3.adaptive:adaptive-navigation3:1.3.0)
 // This ThreePaneScaffoldScene implementation adds animation for detail pane changes.
 
 internal class ThreePaneScaffoldScene<T : Any>(
@@ -238,7 +238,7 @@ internal class ThreePaneScaffoldScene<T : Any>(
                     targetState = previousScaffoldValue!!,
                 )
             } else {
-                // Completed/Canceled: Animate back to the stable state.
+                // Completed/Cancelled: Animate back to the stable state.
                 scaffoldState.animateTo(targetState = scaffoldValue)
             }
         }

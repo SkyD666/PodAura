@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import com.skyd.compone.component.navigation.LocalGlobalNavBackStack
@@ -41,58 +42,63 @@ internal fun FeedDetailPaneNavDisplay(
         else
             safeDrawingInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
 
-    PodAuraNavDisplay(
-        backStack = navBackStack,
-        sceneStrategies = listOf(sceneStrategy),
-        entryProvider = entryProvider {
-            entry<FeedListRoute>(metadata = ListDetailSceneStrategy.listPane()) { _ ->
-                val currentArticleRoute =
-                    navBackStack.filterIsInstance<ArticleRoute>().firstOrNull()
-                val globalNavBackStack = LocalGlobalNavBackStack.current
-                FeedList(
-                    listPaneSelectedFeedUrls = currentArticleRoute?.feedUrls,
-                    listPaneSelectedGroupIds = currentArticleRoute?.groupIds,
-                    onShowArticleListByFeedUrls = { feedUrls ->
-                        val route = ArticleRoute(feedUrls = feedUrls)
-                        if (sceneStrategy.isSinglePane) {
-                            globalNavBackStack.add(route)
-                        } else {
-                            navBackStack.removeAll { it !is FeedListRoute }
-                            navBackStack.add(route)
-                        }
-                    },
-                    onShowArticleListByGroupId = { groupId ->
-                        val route = ArticleRoute(groupIds = listOf(groupId))
-                        if (sceneStrategy.isSinglePane) {
-                            globalNavBackStack.add(route)
-                        } else {
-                            navBackStack.removeAll { it !is FeedListRoute }
-                            navBackStack.add(route)
-                        }
-                    },
-                    windowInsets = listWindowInsets,
-                )
+    // Work around Compose UI 1.13.0 leaving InnerNodeCoordinator.lookaheadDelegate non-null
+    // after movableContent leaves ListDetailPaneScaffold's LookaheadScope, which crashes
+    // alignment-line queries when switching back to single-pane.
+    LookaheadScope {
+        PodAuraNavDisplay(
+            backStack = navBackStack,
+            sceneStrategies = listOf(sceneStrategy),
+            entryProvider = entryProvider {
+                entry<FeedListRoute>(metadata = ListDetailSceneStrategy.listPane()) { _ ->
+                    val currentArticleRoute =
+                        navBackStack.filterIsInstance<ArticleRoute>().firstOrNull()
+                    val globalNavBackStack = LocalGlobalNavBackStack.current
+                    FeedList(
+                        listPaneSelectedFeedUrls = currentArticleRoute?.feedUrls,
+                        listPaneSelectedGroupIds = currentArticleRoute?.groupIds,
+                        onShowArticleListByFeedUrls = { feedUrls ->
+                            val route = ArticleRoute(feedUrls = feedUrls)
+                            if (sceneStrategy.isSinglePane) {
+                                globalNavBackStack.add(route)
+                            } else {
+                                navBackStack.removeAll { it !is FeedListRoute }
+                                navBackStack.add(route)
+                            }
+                        },
+                        onShowArticleListByGroupId = { groupId ->
+                            val route = ArticleRoute(groupIds = listOf(groupId))
+                            if (sceneStrategy.isSinglePane) {
+                                globalNavBackStack.add(route)
+                            } else {
+                                navBackStack.removeAll { it !is FeedListRoute }
+                                navBackStack.add(route)
+                            }
+                        },
+                        windowInsets = listWindowInsets,
+                    )
+                }
+                entry<ArticleRoute>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
+                    ArticleLauncher(
+                        route = route,
+                        onBack = if (sceneStrategy.isSinglePane ||
+                            navBackStack.count { it !is FeedListRoute } > 1
+                        ) {
+                            { navBackStack.removeLastOrNull() }
+                        } else null,
+                        windowInsets = detailWindowInsets,
+                    )
+                }
+                entry<SearchRoute.Feed>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    SearchFeedLauncher(route = it, windowInsets = detailWindowInsets)
+                }
+                entry<SearchRoute.Article>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    SearchArticleLauncher(route = it, windowInsets = detailWindowInsets)
+                }
+                entry<ReadRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
+                    ReadLauncher(route = it, windowInsets = detailWindowInsets)
+                }
             }
-            entry<ArticleRoute>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
-                ArticleLauncher(
-                    route = route,
-                    onBack = if (sceneStrategy.isSinglePane ||
-                        navBackStack.count { it !is FeedListRoute } > 1
-                    ) {
-                        { navBackStack.removeLastOrNull() }
-                    } else null,
-                    windowInsets = detailWindowInsets,
-                )
-            }
-            entry<SearchRoute.Feed>(metadata = ListDetailSceneStrategy.detailPane()) {
-                SearchFeedLauncher(route = it, windowInsets = detailWindowInsets)
-            }
-            entry<SearchRoute.Article>(metadata = ListDetailSceneStrategy.detailPane()) {
-                SearchArticleLauncher(route = it, windowInsets = detailWindowInsets)
-            }
-            entry<ReadRoute>(metadata = ListDetailSceneStrategy.detailPane()) {
-                ReadLauncher(route = it, windowInsets = detailWindowInsets)
-            }
-        }
-    )
+        )
+    }
 }

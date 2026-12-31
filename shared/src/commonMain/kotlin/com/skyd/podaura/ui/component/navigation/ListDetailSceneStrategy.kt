@@ -38,7 +38,7 @@ import androidx.navigation3.scene.SceneStrategyScope
 import kotlin.jvm.JvmName
 
 // Copied from androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
-// (org.jetbrains.compose.material3.adaptive:adaptive-navigation3:1.3.0-alpha07)
+// (org.jetbrains.compose.material3.adaptive:adaptive-navigation3:1.3.0)
 // to use the ThreePaneScaffoldScene implementation in this project, which adds animation for detail pane changes.
 
 /**
