@@ -1,5 +1,8 @@
 @file:Suppress("UnstableApiUsage")
 
+import com.android.build.api.withAndroid
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+
 plugins {
     alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.kotlin.multiplatform)
@@ -26,36 +29,17 @@ kotlin {
     macosArm64()
 
     // Keep macOS Native on the unavailable implementation; other targets share Koog.
-    applyDefaultHierarchyTemplate()
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("koog") {
+                withAndroid()
+                group("ios")
+                withJvm()
+            }
+        }
+    }
     sourceSets {
-        val koogMain = create("koogMain") {
-            dependsOn(commonMain.get())
-            dependencies {
-                implementation(libs.koog.agents.core)
-                implementation(libs.koog.openai.client)
-                implementation(libs.koog.anthropic.client)
-                implementation(libs.koog.google.client)
-                implementation(libs.koog.http.client.ktor)
-                implementation(libs.kermit)
-            }
-        }
-        androidMain {
-            dependsOn(koogMain)
-            configurations.named(implementationConfigurationName) {
-                // Nano uses Kotlinx. Koog's Jackson adapter for Java pulls in code that requires API 26.
-                exclude(group = "ai.koog", module = "serialization-jackson")
-            }
-        }
-        jvmMain { dependsOn(koogMain) }
-        iosMain { dependsOn(koogMain) }
-        val koogTest = create("koogTest") {
-            dependsOn(commonTest.get())
-            dependencies { implementation(libs.koog.agents.test) }
-        }
-        jvmTest { dependsOn(koogTest) }
-        iosTest { dependsOn(koogTest) }
-        named("androidHostTest") { dependsOn(koogTest) }
-
         commonMain.dependencies {
             implementation(libs.androidx.room3.runtime)
             implementation(libs.androidx.sqlite.bundled)
@@ -86,16 +70,35 @@ kotlin {
             implementation(projects.fundation)
             implementation(projects.sharedApi)
         }
-        androidMain.dependencies { implementation(libs.ktor.client.okhttp) }
+        named("koogMain").dependencies {
+            implementation(libs.koog.agents.core)
+            implementation(libs.koog.openai.client)
+            implementation(libs.koog.anthropic.client)
+            implementation(libs.koog.google.client)
+            implementation(libs.koog.http.client.ktor)
+            implementation(libs.kermit)
+        }
+        androidMain {
+            dependencies { implementation(libs.ktor.client.okhttp) }
+            configurations.named(implementationConfigurationName) {
+                // Nano uses Kotlinx. Koog's Jackson adapter for Java pulls in code that requires API 26.
+                exclude(group = "ai.koog", module = "serialization-jackson")
+            }
+        }
         jvmMain.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.kotlinx.coroutines.swing)
         }
-        iosMain.dependencies { implementation(libs.ktor.client.darwin) }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
+        }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
+        }
+        named("koogTest").dependencies {
+            implementation(libs.koog.agents.test)
         }
         jvmTest.dependencies {
             implementation(libs.jetbrains.compose.ui.test.junit4)
