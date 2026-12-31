@@ -141,8 +141,6 @@
     <string name="nano_delete_profile_title">删除配置</string>
     <string name="nano_delete_profile_message">确定删除「%1$s」吗？该配置已保存的 API 密钥也会一并移除。</string>
     <string name="nano_delete_profile_confirm">删除</string>
-    <string name="nano_download_choices_on_origin">附件选项已添加到上方的原始下载消息。</string>
-    <string name="nano_download_clarification_required">下载条目或范围待定 · %1$s</string>
     <string name="nano_download_failed">有 %1$d 项未能加入下载队列。</string>
     <string name="nano_download_file_link_required">缺少文件直链</string>
     <string name="nano_download_limit">匹配 %1$d 项 · 本批剩余 %2$d 项</string>
@@ -151,7 +149,6 @@
     <string name="nano_download_no_match">没有符合本次下载条件的本地文章。</string>
     <string name="nano_download_open">查看下载</string>
     <string name="nano_download_result">新增 %1$d 项 · 已有 %2$d 项 · 入队失败 %3$d 项</string>
-    <string name="nano_download_stale_choice">下载选项已变更</string>
     <string name="nano_download_submitting">正在加入下载队列…</string>
     <string name="nano_download_unavailable_article">无法核验文章「%1$s」。</string>
     <string name="nano_download_unconfirmed">暂未查询到本次提交的下载回执。</string>

@@ -142,8 +142,6 @@
     <string name="nano_delete_profile_title">Delete profile</string>
     <string name="nano_delete_profile_message">Delete “%1$s”? Its saved API key will also be removed.</string>
     <string name="nano_delete_profile_confirm">Delete</string>
-    <string name="nano_download_choices_on_origin">The attachment options are in the original download message above.</string>
-    <string name="nano_download_clarification_required">Download target or range unspecified · %1$s</string>
     <string name="nano_download_failed">%1$d downloads could not be added.</string>
     <string name="nano_download_file_link_required">File link unavailable</string>
     <string name="nano_download_limit">Matched %1$d · available in this batch %2$d</string>
@@ -152,7 +150,6 @@
     <string name="nano_download_no_match">No local articles match this download request.</string>
     <string name="nano_download_open">View downloads</string>
     <string name="nano_download_result">Added %1$d · Already in downloads %2$d · Failed %3$d</string>
-    <string name="nano_download_stale_choice">Download selection expired</string>
     <string name="nano_download_submitting">Adding to downloads…</string>
     <string name="nano_download_unavailable_article">Could not verify the article %1$s.</string>
     <string name="nano_download_unconfirmed">No download receipt is available for this submission.</string>

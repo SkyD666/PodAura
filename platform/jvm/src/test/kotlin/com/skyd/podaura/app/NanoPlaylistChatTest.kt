@@ -601,7 +601,7 @@ class NanoPlaylistChatTest {
         return if (value is JsonPrimitive) Json.parseToJsonElement(value.content).jsonObject else value.jsonObject
     }
     @Test
-    fun downloadHistoryPagesReadOnlyWhatTheModelRequestsWithPlaylistsInstalled() = runBlocking<Unit> {
+    fun legacyDownloadHistoryDoesNotPageAndListsAttachmentsWithPlaylistsInstalled() = runBlocking<Unit> {
         open(downloadPlugin)
         val history = (2L..121L).map { id ->
             val record = CapabilityRecord(
@@ -625,34 +625,31 @@ class NanoPlaylistChatTest {
         send(question = "What is the title?", selection = null)
         assertTrue(historyPages.isEmpty())
         assertTrue(historyReads.none { it < 82 })
-        fun readHistory(callId: String, arguments: String) = tools(call(id = callId, name = "read_download_history", arguments = arguments))
-        replies.add(readHistory("first-page", "{}"))
+
+        replies.add(
+            tools(
+                call(
+                    id = "files",
+                    name = "list_download_attachments",
+                    arguments = """{"articleId":"one"}""",
+                )
+            )
+        )
         answerTool { message ->
             val result = toolData(message)
-            when (message["tool_call_id"]?.jsonPrimitive?.content) {
-                "first-page" -> {
-                    check(result.getValue("pendingTurnIds").jsonArray.size == 20)
-                    check(historyPages.isEmpty())
-                    readHistory("one-turn", """{"turnId":2}""")
-                }
-                "one-turn" -> {
-                    check(result["userMessage"] == JsonPrimitive("Download 2"))
-                    check(historyReads.count { it == 2L } == 1)
-                    check(historyPages.isEmpty())
-                    readHistory("next-page", """{"offset":20}""")
-                }
-                else -> {
-                    check(result.getValue("pendingTurnIds").jsonArray.size == 20)
-                    check(historyPages.toList() == listOf("downloads"))
-                    reply("Found the choices.")
-                }
-            }
+            check(result.getValue("files").jsonArray.size == 2)
+            check(historyPages.isEmpty())
+            reply("Listed two attachments.")
         }
         try {
-            send(question = "Look up earlier download choices.", selection = null)
+            assertEquals(
+                "Listed two attachments.",
+                send(question = "List attachments for one.", selection = null).reply,
+            )
         } finally {
             answerTools.set(null)
         }
+        assertTrue(historyPages.isEmpty())
     }
 
     @Test
@@ -894,7 +891,7 @@ class NanoPlaylistChatTest {
     @Test
     fun playlistEditsAndDownloadsCanDependOnEachOthersReceipts() = runBlocking {
         open(downloadPlugin)
-        val audio = """{"articleIds":["three"],"attachmentFormat":"audio"}"""
+        val audio = """{"articleIds":["three"],"mediaKind":"AUDIO"}"""
         val download = call(id = "download", name = "submit_download", arguments = audio)
         val create = call(
             id = "save",
@@ -1006,37 +1003,50 @@ class NanoPlaylistChatTest {
     }
 
     @Test
-    fun downloadChoicesCanBeCombinedWithinOrAcrossTurns() = runBlocking {
+    fun ambiguousAttachmentsCanBePickedWithinOrAcrossTurns() = runBlocking {
         open(downloadPlugin)
         for (sameTurn in listOf(true, false)) {
-            val choiceIds = mutableListOf<String>()
+            val attachmentIds = mutableListOf<String>()
             val readsBefore = submissions.size
             val requests = listOf("one", "three").map { article ->
                 call(id = article, name = "submit_download", arguments = """{"articleIds":["$article"]}""")
             }
-            fun choose() = tools(call(
-                id = "chosen", name = "submit_download",
-                arguments = """{"choices":[${choiceIds.joinToString { """{"choiceId":"$it","optionIds":["1"]}""" }}]}""",
-            ))
+            fun choose() = tools(
+                call(
+                    id = "chosen",
+                    name = "submit_download",
+                    arguments = """{"articleIds":["one","three"],"attachmentIds":[${attachmentIds.joinToString { JsonPrimitive(it).toString() }}]}""",
+                )
+            )
             replies.add(tools(*requests.toTypedArray()))
             answerTools.set { messages ->
                 if (messages.first()["tool_call_id"] != JsonPrimitive("chosen")) {
-                    choiceIds += messages.map { toolData(it).getValue("pending").jsonObject.getValue("entries").jsonArray.first().jsonObject.getValue("choiceId").jsonPrimitive.content }
+                    attachmentIds += messages.map { message ->
+                        toolData(message)
+                            .getValue("ambiguousAttachments").jsonArray.single().jsonObject
+                            .getValue("files").jsonArray.first().jsonObject
+                            .getValue("attachmentId").jsonPrimitive.content
+                    }
                     if (sameTurn) choose() else reply("请选择附件。")
                 } else {
-                    val items = toolData(messages.single()).getValue("receipt").jsonObject.getValue("items").jsonArray
+                    val items = toolData(messages.single())
+                        .getValue("receipt").jsonObject
+                        .getValue("items").jsonArray
                     check(items.map { it.jsonObject["articleId"] }.toSet() == setOf(JsonPrimitive("three"), JsonPrimitive("one")))
                     reply("已下载所选附件。")
                 }
             }
-            val offered = send(question = "下载 one 和 three，各自选第一项。", selection = null)
-            if (!sameTurn) {
+            val firstTurn = send(question = "下载 one 和 three，各自选第一项。", selection = null)
+            val finalTurn = if (sameTurn) {
+                firstTurn
+            } else {
+                assertEquals(0, savedRecords(store.turn(metadata.id, firstTurn.id)).count { it.capabilityId == "downloads" })
                 replies.add(choose())
                 send(question = "两个都选第一项。", selection = null)
             }
             assertEquals(readsBefore + 1, submissions.size)
             assertEquals(2, submissions.last().size)
-            assertEquals(1, savedRecords(store.turn(metadata.id, offered.id)).count { it.capabilityId == "downloads" })
+            assertEquals(1, savedRecords(store.turn(metadata.id, finalTurn.id)).count { it.capabilityId == "downloads" })
         }
     }
 
@@ -1044,7 +1054,7 @@ class NanoPlaylistChatTest {
     fun aConfirmedPlaylistActionCanPresentTheOriginalDownloadReceipt() = runBlocking {
         open(downloadPlugin)
         playlistRepository.create(id = "a", name = "A", episodes = emptyList())
-        val download = """{"articleIds":["one"],"attachmentFormat":"audio"}"""
+        val download = """{"articleIds":["one"],"mediaKind":"AUDIO"}"""
         replies.add(tools(
             call(id = "download", name = "submit_download", arguments = download),
             call(id = "delete", name = "preview_playlist_removal", arguments = """{"action":"DELETE","id":"a"}"""),
@@ -1067,10 +1077,10 @@ class NanoPlaylistChatTest {
     @Test
     fun finalDownloadPresentationDoesNotSubmitReorderedTargetsAgain() = runBlocking {
         open(downloadPlugin)
-        val args = """{"articleIds":["three","one"],"attachmentFormat":"audio"}"""
+        val args = """{"articleIds":["three","one"],"mediaKind":"AUDIO"}"""
         replies.add(tools(call(id = "download", name = "submit_download", arguments = args)))
         answerTool {
-            reply("""{"kind":"RESULTS","text":"","outputs":{"downloads":{"articleIds":["one","three"],"attachmentFormat":"audio"}}}""")
+            reply("""{"kind":"RESULTS","text":"","outputs":{"downloads":{"articleIds":["one","three"],"mediaKind":"AUDIO"}}}""")
         }
         replies.add(reply("""{"kind":"RESULTS","text":"下载已提交。","outputs":{"downloads":{}}}"""))
         val done = send(question = "下载 three 和 one 的音频。", selection = null)
@@ -1121,7 +1131,7 @@ class NanoPlaylistChatTest {
     @Test
     fun retryingDownloadNarrationUsesTheCommittedReceipt() = runBlocking {
         open(downloadPlugin)
-        replies.add(tools(call(id = "download", name = "submit_download", arguments = """{"articleIds":["one"],"attachmentFormat":"audio"}""")))
+        replies.add(tools(call(id = "download", name = "submit_download", arguments = """{"articleIds":["one"],"mediaKind":"AUDIO"}""")))
         answerTool { "HTTP 503" }
         val failed = send(question = "下载 one。", selection = null, expectedStatus = AssistantTurnStatus.FAILED)
         beforeReply.set { data ->

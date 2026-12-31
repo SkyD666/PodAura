@@ -1,6 +1,5 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadHistoryCodec
 import com.skyd.podaura.nano.core.AssistantHistoryCodec
 import com.skyd.podaura.nano.model.repository.conversation.ConversationCapability
 import com.skyd.podaura.nano.ui.AssistantCapabilityUi

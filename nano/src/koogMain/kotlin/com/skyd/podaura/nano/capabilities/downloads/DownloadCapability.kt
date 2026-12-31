@@ -1,9 +1,7 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
 import ai.koog.agents.core.tools.Tool
-import ai.koog.agents.core.tools.fail
 import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
@@ -15,27 +13,13 @@ import com.skyd.podaura.nano.capabilities.SubscriptionTargetSource
 import com.skyd.podaura.nano.capabilities.agreedTargets
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.displayTitle
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadFeedReference
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadHistoryCodec
-import com.skyd.podaura.nano.capabilities.downloads.model.compactDownloadReceipt
-import com.skyd.podaura.nano.capabilities.downloads.model.downloadEvidence
-import com.skyd.podaura.nano.capabilities.downloads.model.merge
-import com.skyd.podaura.nano.capabilities.downloads.model.page
-import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelection
-import com.skyd.podaura.nano.capabilities.downloads.selection.DownloadSelectionValidator
-import com.skyd.podaura.nano.capabilities.downloads.selection.ValidatedDownloadPlan
 import com.skyd.podaura.nano.capabilities.filterValuesNotNull
 import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
-import com.skyd.podaura.nano.core.AssistantError
-import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
-import com.skyd.podaura.nano.model.bean.AssistantReplyContent
-import com.skyd.podaura.nano.runtime.AppActionTool
 import com.skyd.podaura.nano.runtime.CapabilityGuide
 import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
@@ -50,10 +34,10 @@ import kotlinx.serialization.json.put
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-/** Validates selections against local evidence before the conversation submits them. */
+/** Exposes download inspection and submission tools with scope and URL validation. */
 internal class DownloadCapability(
     private val repository: IDownloadQueueRepository,
-    private val request: AssistantTurnRequest,
+    request: AssistantTurnRequest,
     private val scope: ArticleSearchScope,
     private val articleTargets: ArticleTargets,
     private val feedCandidates: () -> Map<String, DownloadFeedReference>,
@@ -61,76 +45,45 @@ internal class DownloadCapability(
 ) : KoogCapability {
     override val id = DownloadHistoryCodec.capabilityId
     private val evidence = request.downloadEvidence
-    private val historyTool = DownloadHistoryTool(evidence)
-    private val attachmentTool = DownloadAttachmentsTool { id ->
-        repository.articlesByIds(listOf(id))
-            .singleOrNull { it.articleId == id && selectionValidator.authorized(it) }
-    }
     private val submitted = evidence.resumed.toMutableList()
+    private var contextArticles = emptyMap<String, String>()
+    private var contextFeeds = emptyList<DownloadFeedReference>()
+
+    private val downloadTools = DownloadTools(
+        repository = repository,
+        scope = scope,
+        timeZone = TimeZoneContext.System.currentTimeZone(),
+        feeds = ::feeds,
+        articleTargets = articleTargets,
+        contextArticles = { contextArticles },
+        submit = evidence.submit,
+        onSubmitted = { submitted += it },
+    )
 
     override val guide = CapabilityGuide(
-        summary = "Download episodes, subscriptions or file links and resolve pending choices.",
+        summary = "Inspect episode files or subscription episodes and queue downloads.",
         details = """
-            Group candidate article IDs in articleAlternatives. For feeds use feedId with latest, allEpisodes or local dates [publishedFrom, publishedBefore) in YYYY-MM-DD.
-            Use attachmentFormat (extension, MIME type or category), allAttachments or attachmentIds (listed IDs or exact URLs with articleIds).
-            Exclusions take EPISODE (title), FORMAT or FILENAME with optional episodeTitle.
-            A feed with scopeClarificationId keeps the original range and exclusions.
+            Use list_feed_episodes to inspect or filter episodes in a subscription and list_download_attachments to inspect files for an episode.
+            Use submit_download with articleIds, 1-based recommendationPositions, attachmentIds (include articleIds across turns or re-list attachments), feeds ranges (latest, allEpisodes or YYYY-MM-DD [publishedFrom, publishedBefore)), or HTTP(S) directLinks.
+            Optional mediaKind (AUDIO, VIDEO, PLAYLIST, OTHER) filters episode files; set allAttachments=true to download all matching files, or pick specific attachmentIds.
         """.trimIndent(),
         initiallyLoaded = submitted.isNotEmpty(),
     )
 
-    override val tools = buildList<Tool<*, *>> {
-        add(attachmentTool)
-        add(object : Tool<DownloadSelection, String>(
-            argsType = typeToken<DownloadSelection>(),
-            resultType = typeToken<String>(),
-            name = "submit_download",
-            description = """
-                Queue downloads by articleIds, one-based recommendationPositions, feeds or directLinks (HTTP(S) files as {"url":"…"}).
-                Resolve choices with choiceId and optionIds or allOptions. For feed ranges, exclusions, attachments or alternatives, load downloads with details=true.
-            """.trimIndent(),
-        ), AppActionTool {
-            override suspend fun execute(args: DownloadSelection): String {
-                val plan = try {
-                    downloadPlan(args)
-                } catch (e: AssistantException) {
-                    fail(e.error.toString())
-                }
-                val submit = evidence.submit ?: fail(AssistantError.UNAVAILABLE.name)
-                val result = try {
-                    submit(plan)
-                } catch (e: AssistantException) {
-                    fail(e.error.toString())
-                }
-                submitted += result
-                return result.receipt().toString()
-            }
-        })
-        if (evidence.submit != null || (evidence.currentTurnId ?: 0) > 1 ||
-            evidence.pendingSelections.isNotEmpty()
-        ) {
-            add(historyTool)
-        }
-    }
+    override val tools: List<Tool<*, *>> = downloadTools.allTools()
+
     override val selectionSchema = buildJsonObject {
         put("type", "object")
         put("additionalProperties", false)
     }
 
-    override val instructions = "Use submit_download for new requests and follow-up choices."
+    override val instructions =
+        "Use list_feed_episodes or list_download_attachments to inspect or filter episodes and files. Use submit_download to queue downloads. When targets or ranges are unclear, ask the user in your reply."
 
     override val selectionInstructions = """
-        Distinguish queued files, existing downloads, issues and pending choices. Show only saved receipts.
+        Distinguish queued files, existing downloads, issues, and any episodes needing file selection. Show only saved receipts.
         {"kind":"RESULTS","text":"","outputs":{"$id":{}}}
     """.trimIndent()
-
-    private var contextArticles = emptyMap<String, String>()
-    private var contextFeeds = emptyList<DownloadFeedReference>()
-    private val selectionValidator = DownloadSelectionValidator(
-        repository = repository,
-        scope = scope,
-        timeZone = TimeZoneContext.System.currentTimeZone(),
-    )
 
     override suspend fun prepare() {
         val restricted = scope as? ArticleSearchScope.Restricted
@@ -141,8 +94,11 @@ internal class DownloadCapability(
         val recentIds =
             articleTargets.focusedArticleId?.let(::listOf) ?: articleTargets.recentArticleIds
         val articles = availableEvidence {
-            if (contextIds.isEmpty() && recentIds.isEmpty()) emptyList()
-            else repository.articlesByIds((contextIds + recentIds).toList())
+            if (contextIds.isEmpty() && recentIds.isEmpty()) {
+                emptyList()
+            } else {
+                repository.articlesByIds((contextIds + recentIds).toList())
+            }
         }.orEmpty()
         contextArticles = articles
             .filter { it.articleId in contextIds }
@@ -168,19 +124,19 @@ internal class DownloadCapability(
 
     private fun feeds(): Map<String, DownloadFeedReference> {
         val restricted = scope as? ArticleSearchScope.Restricted
-        val pending = evidence.pendingSelections
-            .flatMap { it.scopeClarifications }
-            .mapNotNull { entry -> entry.feed?.let { "scope-${entry.id}" to it } }
-        val identifying = pending +
-                contextFeeds.mapIndexed { index, feed -> "context-feed-${index + 1}" to feed } +
-                evidence.localFeeds.mapIndexed { index, feed -> "remembered-feed-${index + 1}" to feed } +
-                feedCandidates().toList()
+        val identifying =
+            contextFeeds.mapIndexed { index, feed -> "context-feed-${index + 1}" to feed } +
+                    evidence.localFeeds.mapIndexed { index, feed ->
+                        "remembered-feed-${index + 1}" to feed
+                    } +
+                    feedCandidates().toList()
         return identifying
             .filter { (_, feed) -> restricted == null || feed.feedUrl in restricted.feedUrls }
             .toMap()
     }
 
     override fun admit(call: MessagePart.Tool.Call) = null
+
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) =
         JsonPrimitive(snapshot.summary.take(AssistantLimits.HISTORY_REPLY_CHARS))
 
@@ -188,8 +144,7 @@ internal class DownloadCapability(
         if (submitted.isNotEmpty()) {
             put("submitted", buildJsonArray {
                 submitted.forEach { content ->
-                    val receipt = content.receipt()
-                    add(if (textLimit == 0) receipt.compactDownloadReceipt() else receipt)
+                    add(content.receipt(compact = textLimit == 0))
                 }
             })
         }
@@ -199,11 +154,12 @@ internal class DownloadCapability(
             textLimit <= 160 -> 16
             else -> 24
         }
-        attachmentTool.snapshot(labelLimit = labelChars, compact = textLimit == 0)
+        downloadTools.lastFeedPageSnapshot(labelLimit = labelChars, maxEntries = entries)
+            ?.let { put("lastFeedPage", it) }
+        downloadTools.attachmentsSnapshot(labelLimit = labelChars, maxEntries = entries)
             .takeIf { it.isNotEmpty() }
             ?.let { put("listedAttachments", it) }
         articleTargets.focusedArticleId?.let { put("focusedArticleId", it) }
-        evidence.latestMessageId?.let { put("lastDownloadTurnId", it) }
         put("recommendations", buildJsonArray {
             articleTargets.recentArticleIds.take(entries).forEachIndexed { index, id ->
                 add(buildJsonObject {
@@ -215,7 +171,7 @@ internal class DownloadCapability(
         put("contextArticles", articleEntries(contextArticles, labelChars, entries))
         put(
             "rememberedArticles",
-            articleEntries(articleTargets.rememberedArticles, labelChars, entries)
+            articleEntries(articleTargets.rememberedArticles, labelChars, entries),
         )
         put("subscriptions", buildJsonArray {
             feeds().entries.take(entries).forEach { (id, feed) ->
@@ -225,42 +181,6 @@ internal class DownloadCapability(
                 })
             }
         })
-        evidence.currentTurnId?.let { put("currentTurnId", it) }
-        if (evidence.loadPendingPage != null) put("earlierDownloadHistoryAvailable", true)
-        val pending = evidence.pendingSelections.asReversed()
-        put(
-            "pendingTurnIds",
-            buildJsonArray {
-                pending.take(AssistantLimits.RESULT_ITEMS)
-                    .forEach { add(JsonPrimitive(it.originTurnId)) }
-            }
-        )
-        put("pendingDownloads", buildJsonArray {
-            var remaining = if (textLimit > 160) AssistantLimits.RESULT_ITEMS * 4 else entries
-            for (batch in pending) {
-                if (remaining <= 0) break
-                add(batch.page(offset = 0, limit = remaining, textLimit = textLimit))
-                remaining -= batch.scopeClarifications.size + batch.choices.sumOf { it.options.size }
-            }
-        })
-        if (historyTool.messages.isNotEmpty()) {
-            put("requestedUserMessages", buildJsonObject {
-                historyTool.messages.forEach { (turn, message) -> put(turn.toString(), message) }
-            })
-        }
-        if (historyTool.pages.isNotEmpty()) {
-            put("requestedHistory", buildJsonArray {
-                historyTool.pages.forEach { (reference, batch) ->
-                    add(
-                        batch.page(
-                            offset = reference.offset,
-                            limit = AssistantLimits.RESULT_ITEMS,
-                            textLimit = textLimit
-                        )
-                    )
-                }
-            })
-        }
     }
 
     private fun articleEntries(articles: Map<String, String>, labelChars: Int, entries: Int) =
@@ -275,35 +195,10 @@ internal class DownloadCapability(
 
     override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
         require(kind == AssistantAnswerKind.RESULTS && output.isEmpty() && submitted.isNotEmpty())
-        val cards = submitted.groupBy { it.originTurnId ?: evidence.currentTurnId }
-            .values.map { it.reduce(DownloadContent::merge) }
+        val card = submitted.reduce(DownloadContent::merge)
         return CapabilityResult(
-            content = cards.singleOrNull() ?: AssistantReplyContent(
-                parts = cards,
-                kind = kind,
-                text = "",
-            ),
-            itemCount = cards.size,
-        )
-    }
-
-    private fun DownloadContent.receipt() =
-        receipt(currentTurnId = evidence.currentTurnId, earlier = evidence.pendingSelections)
-
-    private suspend fun downloadPlan(selection: DownloadSelection): ValidatedDownloadPlan {
-        val selectedIds = selection.choices.mapTo(mutableSetOf()) { it.choiceId }
-        selection.scopeClarificationId?.let(selectedIds::add)
-        if (selectedIds.isNotEmpty()) {
-            evidence.findPending?.invoke(selectedIds)
-        }
-        val current = articleTargets.currentArticles()
-        return selectionValidator.validate(
-            selection = selection,
-            request = request,
-            knownArticles = articleTargets.candidates(contextArticles, current),
-            listedAttachments = attachmentTool.targets,
-            feeds = feeds(),
-            recentArticleIds = articleTargets.recentArticleIds,
+            content = card,
+            itemCount = 1,
         )
     }
 }
@@ -318,8 +213,10 @@ internal actual val downloadRuntimeModule = module {
                 is ArticleTargetContext -> context.scope
                 else -> return@KoogPlanFactory null
             }
-            val articles =
-                ArticleTargets(sources.filterIsInstance<ArticleTargetSource>() + request.evidence.filterIsInstance<ArticleTargetSource>())
+            val articles = ArticleTargets(
+                sources.filterIsInstance<ArticleTargetSource>() +
+                        request.evidence.filterIsInstance<ArticleTargetSource>()
+            )
             val feeds = sources.filterIsInstance<SubscriptionTargetSource>() +
                     request.evidence.filterIsInstance<SubscriptionTargetSource>()
             DownloadCapability(
@@ -327,7 +224,9 @@ internal actual val downloadRuntimeModule = module {
                 request = request,
                 scope = scope,
                 articleTargets = articles,
-                feedCandidates = { agreedTargets(feeds.map { it.currentSubscriptions() }).filterValuesNotNull() },
+                feedCandidates = {
+                    agreedTargets(feeds.map { it.currentSubscriptions() }).filterValuesNotNull()
+                },
                 findSubscriptions = { urls ->
                     subscriptions.query(FeedQuery(withinFeedUrls = urls, limit = urls.size))
                         .filter { it.url in urls }

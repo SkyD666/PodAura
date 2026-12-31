@@ -9,8 +9,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import com.skyd.nano.resources.Res
-import com.skyd.nano.resources.nano_download_choices_on_origin
-import com.skyd.nano.resources.nano_download_clarification_required
 import com.skyd.nano.resources.nano_download_failed
 import com.skyd.nano.resources.nano_download_file_link_required
 import com.skyd.nano.resources.nano_download_limit
@@ -19,15 +17,9 @@ import com.skyd.nano.resources.nano_download_missing_attachment
 import com.skyd.nano.resources.nano_download_no_match
 import com.skyd.nano.resources.nano_download_open
 import com.skyd.nano.resources.nano_download_result
-import com.skyd.nano.resources.nano_download_stale_choice
 import com.skyd.nano.resources.nano_download_submitting
 import com.skyd.nano.resources.nano_download_unavailable_article
 import com.skyd.nano.resources.nano_download_unconfirmed
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadContent
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssue
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadIssueKind
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmission
-import com.skyd.podaura.nano.capabilities.downloads.model.DownloadSubmissionState
 import com.skyd.podaura.nano.core.AssistantAction
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.ui.AssistantCapabilityUi
@@ -39,13 +31,12 @@ internal object DownloadUi : AssistantCapabilityUi {
     override fun itemKeys(
         turnId: String,
         content: AssistantContent,
-        showFallbackText: Boolean
+        showFallbackText: Boolean,
     ): List<String> {
         if (content !is DownloadContent) return emptyList()
         return buildList {
-            if (content.submissions.isNotEmpty() || content.choicesAddedToOrigin) add("$turnId-download")
-            content.visibleIssues.indices.forEach { add("$turnId-download-issue-$it") }
-            content.availableChoices.forEach { add("$turnId-download-choice-${it.id}") }
+            if (content.submissions.isNotEmpty()) add("$turnId-download")
+            content.issues.indices.forEach { add("$turnId-download-issue-$it") }
         }
     }
 
@@ -58,7 +49,7 @@ internal object DownloadUi : AssistantCapabilityUi {
     ) {
         if (content !is DownloadContent) return
         val messageId = turnId.substringBefore('-').toLong()
-        if (content.submissions.isNotEmpty() || content.choicesAddedToOrigin) {
+        if (content.submissions.isNotEmpty()) {
             item(key = "$turnId-download") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     content.submissions.forEach { submission ->
@@ -67,43 +58,24 @@ internal object DownloadUi : AssistantCapabilityUi {
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    if (content.choicesAddedToOrigin) {
-                        Text(
-                            text = stringResource(Res.string.nano_download_choices_on_origin),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                    if (content.submissions.isNotEmpty()) {
-                        TextButton(onClick = {
+                    TextButton(
+                        onClick = {
                             onAction(
                                 OpenDownloads(
                                     originTurnId = content.originTurnId ?: messageId,
                                     submissionIds = content.submissions.map { it.id },
                                 )
                             )
-                        }) {
-                            Text(stringResource(Res.string.nano_download_open))
-                        }
+                        },
+                    ) {
+                        Text(stringResource(Res.string.nano_download_open))
                     }
                 }
             }
         }
-        content.visibleIssues.forEachIndexed { index, issue ->
+        content.issues.forEachIndexed { index, issue ->
             item(key = "$turnId-download-issue-$index") {
                 Text(text = issueText(issue), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        content.availableChoices.forEach { choice ->
-            item(key = "$turnId-download-choice-${choice.id}") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = choice.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    choice.options.forEach { option ->
-                        Text("${option.id}. ${option.title}")
-                    }
-                }
             }
         }
     }
@@ -118,23 +90,24 @@ private fun submissionText(submission: DownloadSubmission): String {
                 Res.string.nano_download_result,
                 receipt.added,
                 receipt.existing,
-                receipt.failed
+                receipt.failed,
             )
             if (receipt.limitExceeded) {
                 stringResource(
                     Res.string.nano_download_limit,
                     receipt.matchedCount,
-                    receipt.remainingCount
+                    receipt.remainingCount,
                 ) + "\n" + result
             } else {
                 result
             }
         }
 
-        submission.state == DownloadSubmissionState.SUBMITTING -> stringResource(Res.string.nano_download_submitting)
-        submission.state == DownloadSubmissionState.FAILED -> stringResource(
-            Res.string.nano_download_failed, submission.requestedCount,
-        )
+        submission.state == DownloadSubmissionState.SUBMITTING ->
+            stringResource(Res.string.nano_download_submitting)
+
+        submission.state == DownloadSubmissionState.FAILED ->
+            stringResource(Res.string.nano_download_failed, submission.requestedCount)
 
         else -> stringResource(Res.string.nano_download_unconfirmed)
     }
@@ -144,20 +117,19 @@ private fun submissionText(submission: DownloadSubmission): String {
 private fun issueText(issue: DownloadIssue): String = when (issue.kind) {
     DownloadIssueKind.MISSING_ATTACHMENT -> stringResource(
         Res.string.nano_download_missing_attachment,
-        issue.title
+        issue.title,
     )
 
-    DownloadIssueKind.FILE_LINK_REQUIRED -> stringResource(Res.string.nano_download_file_link_required)
-    DownloadIssueKind.LINK_CHECK_FAILED -> stringResource(Res.string.nano_download_link_check_failed)
+    DownloadIssueKind.FILE_LINK_REQUIRED ->
+        stringResource(Res.string.nano_download_file_link_required)
+
+    DownloadIssueKind.LINK_CHECK_FAILED ->
+        stringResource(Res.string.nano_download_link_check_failed)
+
     DownloadIssueKind.ARTICLE_UNAVAILABLE -> stringResource(
         Res.string.nano_download_unavailable_article,
-        issue.title
+        issue.title,
     )
 
     DownloadIssueKind.NO_MATCH -> stringResource(Res.string.nano_download_no_match)
-    DownloadIssueKind.STALE_CHOICE -> stringResource(Res.string.nano_download_stale_choice)
-    DownloadIssueKind.CLARIFICATION_REQUIRED -> stringResource(
-        Res.string.nano_download_clarification_required,
-        issue.scopeClarification?.feed?.title ?: issue.title
-    )
 }

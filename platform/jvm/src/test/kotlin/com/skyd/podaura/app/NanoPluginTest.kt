@@ -30,6 +30,7 @@ import com.skyd.podaura.nano.ui.nanoContent
 import com.skyd.podaura.ui.screen.article.ArticleRoute
 import com.skyd.podaura.ui.screen.read.ReadRoute
 import com.skyd.nano.resources.Res
+import com.skyd.nano.resources.nano_download_missing_attachment
 import com.skyd.nano.resources.nano_download_open
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -59,16 +60,7 @@ class NanoPluginTest {
     private val download = record(
         "downloads",
         """
-        {"choices":[{
-            "id":"format", "title":"Episode format",
-            "options":[{"id":"1", "title":"MP3", "targets":[{
-                "type":"Attachment",
-                "articleId":"local-id", "url":"https://media.test/episode.mp3"
-            }]},{"id":"2", "title":"Bonus MP3", "targets":[{
-                "type":"DirectLink",
-                "url":"https://media.test/bonus.mp3"
-            }]}]
-        }],"submissions":[{"id":"turn:2","messageId":2,"requestedCount":1,"state":"INTERRUPTED"}]}
+        {"originTurnId":2,"issues":[{"title":"Episode format","kind":"MISSING_ATTACHMENT"}],"submissions":[{"id":"turn:2","messageId":2,"requestedCount":1,"state":"INTERRUPTED"}]}
         """.trimIndent(),
     )
 
@@ -98,6 +90,9 @@ class NanoPluginTest {
                 val uis = app.koin.getAll<AssistantCapabilityUi>()
                 val scope = app.koin.createScope<NanoPluginTest>("plugin-test")
                 val open = runBlocking { getString(Res.string.nano_download_open) }
+                val missing = runBlocking {
+                    getString(Res.string.nano_download_missing_attachment, "Episode format")
+                }
                 runDesktopComposeUiTest(width = 700, height = 850) {
                     val routes = mutableListOf<NavKey>()
                     val conversationId = Uuid.random()
@@ -121,8 +116,7 @@ class NanoPluginTest {
                     onNodeWithText("Saved feed").performClick()
                     waitUntil { routes.contains(ArticleRoute(feedUrls = listOf("https://feed.test/"))) }
                     if (enabled) {
-                        onNodeWithText("1. MP3").assertExists()
-                        onNodeWithText("2. Bonus MP3").assertExists()
+                        onNodeWithText(missing).assertExists()
                         onNodeWithText(open).performClick()
                         val sheet = onNodeWithText("$conversationId:2")
                         sheet.performClick()
@@ -155,7 +149,7 @@ class NanoPluginTest {
                 assertSame(downloads, app.koin.get<IDownloadQueueRepository>())
                 val question = if (enabled) "Download $link" else "Find local articles and subscriptions. Download $link"
                 val requests = mutableListOf<String>()
-                val download = """{"directLinks":[{"url":"$link","before":"Download "}]}"""
+                val download = """{"directLinks":["$link"]}"""
                 val found = """{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"local-id","reason":"Found"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Found"}]}}}"""
                 val replies = if (enabled) {
                     val load = JsonPrimitive("""{"ids":["downloads"]}""")
@@ -212,13 +206,17 @@ class NanoPluginTest {
                 assertEquals(articleSearchPlugin in plugins, "search_articles" in tools)
                 assertEquals(feedSearchPlugin in plugins, "search_feeds" in tools)
                 assertEquals(enabled || playlistPlugin in plugins, "load_capabilities" in tools)
-                assertFalse("submit_download" in tools || "read_playlists" in tools)
-                assertFalse("pendingDownloads" in requests.first() || "sourcePlaylistId" in requests.first())
+                assertFalse("submit_download" in tools || "list_feed_episodes" in tools || "read_playlists" in tools)
+                assertFalse("listedAttachments" in requests.first() || "sourcePlaylistId" in requests.first())
                 if (enabled) {
                     val loaded = toolNames(requests[1])
                     assertTrue(loaded.containsAll(tools))
-                    assertTrue("submit_download" in loaded && "list_download_attachments" in loaded)
-                    assertTrue("Capability downloads:" in requests[1] && "pendingDownloads" in requests[1])
+                    assertTrue(
+                        "submit_download" in loaded &&
+                                "list_download_attachments" in loaded &&
+                                "list_feed_episodes" in loaded
+                    )
+                    assertTrue("Capability downloads:" in requests[1] && "subscriptions" in requests[1])
                     assertFalse("read_playlists" in loaded || "Capability playlists:" in requests[1])
                 } else {
                     val toolResults = Json.parseToJsonElement(requests[1]).jsonObject.getValue("messages").jsonArray
