@@ -26,7 +26,7 @@ import kotlin.test.assertNull
 class TranslationCredentialIsolationTest {
     @Test
     fun preferenceExportRegistryContainsNoTranslationCredentialFields() {
-        val exportedPreferenceNames = preferences.mapNotNull { (preference, _) ->
+        val exportedPreferenceNames = preferences.mapNotNull { preference ->
             preference.key?.name?.lowercase()
         }
 

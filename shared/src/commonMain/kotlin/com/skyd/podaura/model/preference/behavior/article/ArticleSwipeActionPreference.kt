@@ -1,7 +1,6 @@
 package com.skyd.podaura.model.preference.behavior.article
 
-import androidx.datastore.preferences.core.Preferences
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.add_to_playlist
@@ -13,7 +12,9 @@ import podaura.shared.generated.resources.none
 import podaura.shared.generated.resources.open_link_in_browser
 import podaura.shared.generated.resources.unknown
 
-abstract class ArticleSwipeActionPreference : BasePreference<String>() {
+abstract class ArticleSwipeActionPreference(
+    keyName: String,
+) : StringPreference(keyName) {
 
     companion object {
         const val NONE = "None"
@@ -47,6 +48,4 @@ abstract class ArticleSwipeActionPreference : BasePreference<String>() {
         SWITCH_FAVORITE_STATE,
         ADD_TO_PLAYLIST,
     )
-
-    abstract override val key: Preferences.Key<String>
 }

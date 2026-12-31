@@ -6,8 +6,7 @@ import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.SwipeVertical
 import androidx.compose.material.icons.outlined.Title
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.datastore.preferences.core.Preferences
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.sort_create_time
@@ -16,7 +15,9 @@ import podaura.shared.generated.resources.sort_manual
 import podaura.shared.generated.resources.sort_name
 import podaura.shared.generated.resources.unknown
 
-abstract class BasePlaylistSortByPreference : BasePreference<String>() {
+abstract class BasePlaylistSortByPreference(
+    keyName: String,
+) : StringPreference(keyName) {
     companion object {
         const val NAME = "Name"
         const val MEDIA_COUNT = "MediaCount"
@@ -39,6 +40,4 @@ abstract class BasePlaylistSortByPreference : BasePreference<String>() {
             else -> null
         }
     }
-
-    abstract override val key: Preferences.Key<String>
 }

@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.data.delete
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object KeepFavoriteArticlesPreference : BasePreference<Boolean>() {
-    private const val KEEP_FAVORITE_ARTICLES = "keepFavoriteArticles"
-
+object KeepFavoriteArticlesPreference : BooleanPreference("keepFavoriteArticles") {
     override val default = true
-    override val key = booleanPreferencesKey(KEEP_FAVORITE_ARTICLES)
 }

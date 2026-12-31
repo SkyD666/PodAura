@@ -1,15 +1,7 @@
 package com.skyd.podaura.model.preference.behavior.playlist
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
-
-@Preference
-object PlaylistSortByPreference : BasePlaylistSortByPreference() {
-    private const val PLAYLIST_SORT_BY = "playlistSortBy"
-
-    val values = listOf(MANUAL, NAME, MEDIA_COUNT, CREATE_TIME)
-
+object PlaylistSortByPreference : BasePlaylistSortByPreference("playlistSortBy") {
     override val default = MANUAL
 
-    override val key = stringPreferencesKey(PLAYLIST_SORT_BY)
+    val values = listOf(MANUAL, NAME, MEDIA_COUNT, CREATE_TIME)
 }

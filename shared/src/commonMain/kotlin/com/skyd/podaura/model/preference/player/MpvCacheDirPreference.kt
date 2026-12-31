@@ -1,19 +1,19 @@
 package com.skyd.podaura.model.preference.player
 
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.skyd.fundation.config.Const
 import com.skyd.fundation.config.MPV_CACHE_DIR
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.fundation.util.Platform
+import com.skyd.fundation.util.platform
+import com.skyd.podaura.model.preference.BaseStringPreference
 
-abstract class BaseMpvCacheDirPreference : BasePreference<String>() {
-
-    companion object {
-        protected const val MPV_CACHE_DIR = "mpvCacheDir"
+object MpvCacheDirPreference : BaseStringPreference() {
+    override val key: Preferences.Key<String>? = if (platform == Platform.iOS) {
+        null
+    } else {
+        stringPreferencesKey("mpvCacheDir")
     }
 
-    override val default: String = Const.MPV_CACHE_DIR
-}
-
-expect object MpvCacheDirPreference : BaseMpvCacheDirPreference {
-    override val key: Preferences.Key<String>?
+    override val default: String by lazy { Const.MPV_CACHE_DIR }
 }

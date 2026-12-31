@@ -39,8 +39,6 @@ include(
     ":fundation",
     ":htmlrender",
     ":downloader",
-    ":ksp:processor",
-    ":ksp:annotation",
     ":platform:android:app",
     ":platform:android:benchmark",
 )

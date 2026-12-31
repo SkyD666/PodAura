@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.behavior.feed
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object HideMutedFeedPreference : BasePreference<Boolean>() {
-    private const val HIDE_MUTED_FEED = "hideMutedFeed"
-
+object HideMutedFeedPreference : BooleanPreference("hideMutedFeed") {
     override val default = true
-    override val key = booleanPreferencesKey(HIDE_MUTED_FEED)
 }

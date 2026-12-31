@@ -51,14 +51,13 @@ import com.skyd.compone.component.DefaultBackClick
 import com.skyd.compone.component.connectedButtonShapes
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.podaura.model.preference.appearance.AmoledDarkModePreference
-import com.skyd.podaura.model.preference.appearance.BaseDarkModePreference
-import com.skyd.podaura.model.preference.appearance.BaseThemePreference
 import com.skyd.podaura.model.preference.appearance.DarkModePreference
 import com.skyd.podaura.model.preference.appearance.DateStylePreference
 import com.skyd.podaura.model.preference.appearance.ExpressiveColorPreference
 import com.skyd.podaura.model.preference.appearance.NavigationBarLabelPreference
 import com.skyd.podaura.model.preference.appearance.TextFieldStylePreference
 import com.skyd.podaura.model.preference.appearance.ThemePreference
+import com.skyd.podaura.model.preference.appearance.isDynamicColorAvailable
 import com.skyd.podaura.ui.screen.settings.DropdownPreferenceSettingsItem
 import com.skyd.podaura.ui.screen.settings.SettingsScreenScaffold
 import com.skyd.podaura.ui.screen.settings.appearance.article.ArticleStyleRoute
@@ -117,17 +116,17 @@ fun AppearanceScreen(
             otherItem {
                 Palettes(colors = extractAllColors(darkTheme = false))
             }
-            if (platformThemeOperator.isDynamicColorAvailable) {
+            if (isDynamicColorAvailable) {
                 item {
                     SwitchSettingsItem(
                         imageVector = Icons.Outlined.Colorize,
                         text = stringResource(Res.string.appearance_screen_use_dynamic_theme),
                         description = stringResource(Res.string.appearance_screen_use_dynamic_theme_description),
-                        checked = ThemePreference.current == BaseThemePreference.DYNAMIC,
+                        checked = ThemePreference.current == ThemePreference.DYNAMIC,
                         onCheckedChange = {
                             ThemePreference.put(
                                 scope = scope,
-                                value = if (it) BaseThemePreference.DYNAMIC
+                                value = if (it) ThemePreference.DYNAMIC
                                 else ThemePreference.basicValues.first(),
                             ) {
                                 platformThemeOperator.onThemeChanged()
@@ -257,7 +256,7 @@ private fun DarkModeButtonGroup() {
                 ),
             ) {
                 Text(
-                    text = suspendString { BaseDarkModePreference.toDisplayName(darkModeValue) },
+                    text = suspendString { DarkModePreference.toDisplayName(darkModeValue) },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }

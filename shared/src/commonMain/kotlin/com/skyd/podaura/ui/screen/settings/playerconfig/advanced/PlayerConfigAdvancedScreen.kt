@@ -172,7 +172,6 @@ fun PlayerConfigAdvancedScreen(
                     icon = null,
                     text = stringResource(Res.string.player_config_advanced_screen_mpv_config_dir),
                     descriptionText = mpvDirectoryDisplayName(configDir),
-                    enabled = MpvConfigDirPreference.key != null,
                     onClick = configDirectoryPicker::launch,
                     content = {
                         Row {

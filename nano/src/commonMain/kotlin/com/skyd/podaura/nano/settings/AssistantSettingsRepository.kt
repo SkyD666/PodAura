@@ -34,7 +34,7 @@ import kotlin.uuid.Uuid
 
 private const val FORMAT_VERSION = 4
 
-/** One versioned preference outside the application's exported @Preference registry. */
+/** One versioned preference outside the application's exported preferences registry. */
 class AssistantSettingsRepository(
     private val dataStore: DataStore<Preferences>,
     private val credentialStore: CredentialStore,

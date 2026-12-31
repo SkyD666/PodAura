@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.rss
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object RssSyncChargingConstraintPreference : BasePreference<Boolean>() {
-    private const val RSS_SYNC_CHARGING_CONSTRAINT = "rssSyncChargingConstraint"
-
+object RssSyncChargingConstraintPreference : BooleanPreference("rssSyncChargingConstraint") {
     override val default = false
-    override val key = booleanPreferencesKey(RSS_SYNC_CHARGING_CONSTRAINT)
 }

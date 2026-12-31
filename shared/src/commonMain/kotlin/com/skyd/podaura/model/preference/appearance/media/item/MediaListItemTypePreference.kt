@@ -1,15 +1,7 @@
 package com.skyd.podaura.model.preference.appearance.media.item
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
-
-@Preference
-object MediaListItemTypePreference : BaseMediaItemTypePreference() {
-    private const val MEDIA_LIST_ITEM_TYPE = "mediaListItemType"
-
-    val values = listOf(LIST, COMPACT_GRID, COMFORTABLE_GRID, COVER_GRID)
-
+object MediaListItemTypePreference : BaseMediaItemTypePreference("mediaListItemType") {
     override val default = LIST
 
-    override val key = stringPreferencesKey(MEDIA_LIST_ITEM_TYPE)
+    val values = listOf(LIST, COMPACT_GRID, COMFORTABLE_GRID, COVER_GRID)
 }

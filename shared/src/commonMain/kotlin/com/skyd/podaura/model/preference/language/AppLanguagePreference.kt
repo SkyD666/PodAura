@@ -1,9 +1,7 @@
 package com.skyd.podaura.model.preference.language
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
 import com.skyd.podaura.ext.put
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import com.skyd.podaura.model.preference.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,10 +9,8 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@Preference
-object AppLanguagePreference : BasePreference<String>() {
-    override val key = stringPreferencesKey("appLanguage")
-    override val default: String = AppLanguage.System.preferenceValue
+object AppLanguagePreference : StringPreference("appLanguage") {
+    override val default = AppLanguage.System.preferenceValue
 
     fun put(scope: CoroutineScope, language: AppLanguage) {
         put(scope, language.preferenceValue)

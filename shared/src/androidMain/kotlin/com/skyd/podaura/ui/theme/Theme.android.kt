@@ -10,7 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import com.materialkolor.Contrast
 import com.skyd.fundation.di.get
-import com.skyd.podaura.model.preference.appearance.BaseThemePreference
+import com.skyd.podaura.model.preference.appearance.ThemePreference
 
 
 actual fun contrastLevel(): Double {
@@ -28,7 +28,7 @@ actual fun extractDynamicColor(darkTheme: Boolean): Map<String, ColorScheme> = b
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         put(
-            BaseThemePreference.DYNAMIC,
+            ThemePreference.DYNAMIC,
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         )
     }

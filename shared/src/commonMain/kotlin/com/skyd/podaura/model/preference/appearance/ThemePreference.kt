@@ -1,9 +1,8 @@
 package com.skyd.podaura.model.preference.appearance
 
 import androidx.compose.ui.graphics.Color
-import androidx.datastore.preferences.core.stringPreferencesKey
 import com.skyd.podaura.ext.put
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import com.skyd.podaura.model.preference.dataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,22 +21,19 @@ import podaura.shared.generated.resources.theme_red
 import podaura.shared.generated.resources.theme_yellow
 import podaura.shared.generated.resources.unknown
 
-abstract class BaseThemePreference : BasePreference<String>() {
-    companion object {
-        private const val THEME = "theme"
+object ThemePreference : StringPreference("theme") {
+    override val default = if (isDynamicColorAvailable) DYNAMIC else PINK
 
-        const val DYNAMIC = "Dynamic"
-        const val BLUE = "Blue"
-        const val PINK = "Pink"
-        const val YELLOW = "Yellow"
-        const val RED = "Red"
-        const val GREEN = "Green"
-        const val PURPLE = "Purple"
-        const val MAHIRO = "Mahiro"
-    }
+    const val DYNAMIC = "Dynamic"
+    const val BLUE = "Blue"
+    const val PINK = "Pink"
+    const val YELLOW = "Yellow"
+    const val RED = "Red"
+    const val GREEN = "Green"
+    const val PURPLE = "Purple"
+    const val MAHIRO = "Mahiro"
 
     val basicValues = arrayOf(BLUE, PINK, YELLOW, RED, GREEN, PURPLE, MAHIRO)
-    override val key = stringPreferencesKey(THEME)
 
     suspend fun toDisplayName(value: String): String = getString(
         when (value) {
@@ -88,8 +84,4 @@ abstract class BaseThemePreference : BasePreference<String>() {
             }
         }
     }
-}
-
-expect object ThemePreference : BaseThemePreference {
-    override val default: String
 }

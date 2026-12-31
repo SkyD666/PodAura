@@ -1,8 +1,6 @@
 package com.skyd.podaura.model.preference.behavior
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.calendar_screen_name
@@ -10,16 +8,14 @@ import podaura.shared.generated.resources.feed_screen_name
 import podaura.shared.generated.resources.media_screen_name
 import podaura.shared.generated.resources.more_screen_name
 
-@Preference
-object DefaultHomeTabPreference : BasePreference<String>() {
+object DefaultHomeTabPreference : StringPreference("defaultHomeTab") {
+    override val default = FEED
+
     const val FEED = "Feed"
     const val CALENDAR = "Calendar"
     const val MEDIA = "Media"
     const val MORE = "More"
     val values = arrayOf(FEED, CALENDAR, MEDIA, MORE)
-
-    override val default = FEED
-    override val key = stringPreferencesKey("defaultHomeTab")
 
     suspend fun toDisplayName(value: String): String = getString(
         when (value) {

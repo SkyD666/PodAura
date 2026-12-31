@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.appearance.feed
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object FeedDefaultGroupExpandPreference : BasePreference<Boolean>() {
-    private const val FEED_DEFAULT_GROUP_EXPAND = "feedDefaultGroupExpand"
-
+object FeedDefaultGroupExpandPreference : BooleanPreference("feedDefaultGroupExpand") {
     override val default = true
-    override val key = booleanPreferencesKey(FEED_DEFAULT_GROUP_EXPAND)
 }

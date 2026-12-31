@@ -5,16 +5,17 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.skyd.fundation.config.Const
 import com.skyd.fundation.config.VIDEO_DIR
 import com.skyd.fundation.config.buildScopedStorageName
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.fundation.util.Platform
+import com.skyd.fundation.util.platform
+import com.skyd.podaura.model.preference.BaseStringPreference
 
-abstract class BaseMediaLibLocationPreference : BasePreference<String>() {
-
+object MediaLibLocationPreference : BaseStringPreference() {
     // Imported settings from another build must not redirect downloads into that build's library.
-    protected val locationKey = stringPreferencesKey(buildScopedStorageName("mediaLibLocation"))
+    override val key: Preferences.Key<String>? = if (platform == Platform.iOS) {
+        null
+    } else {
+        stringPreferencesKey(buildScopedStorageName("mediaLibLocation"))
+    }
 
-    override val default: String = Const.VIDEO_DIR
-}
-
-expect object MediaLibLocationPreference : BaseMediaLibLocationPreference {
-    override val key: Preferences.Key<String>?
+    override val default: String by lazy { Const.VIDEO_DIR }
 }

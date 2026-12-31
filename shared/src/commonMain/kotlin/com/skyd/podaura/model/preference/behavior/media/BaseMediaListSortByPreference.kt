@@ -5,8 +5,7 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Title
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.datastore.preferences.core.Preferences
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.sort_date
@@ -14,7 +13,9 @@ import podaura.shared.generated.resources.sort_item_count
 import podaura.shared.generated.resources.sort_name
 import podaura.shared.generated.resources.unknown
 
-abstract class BaseMediaListSortByPreference : BasePreference<String>() {
+abstract class BaseMediaListSortByPreference(
+    keyName: String,
+) : StringPreference(keyName) {
     companion object {
         const val DATE = "Date"
         const val NAME = "Name"
@@ -34,6 +35,4 @@ abstract class BaseMediaListSortByPreference : BasePreference<String>() {
             else -> null
         }
     }
-
-    abstract override val key: Preferences.Key<String>
 }

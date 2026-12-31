@@ -1,8 +1,7 @@
 package com.skyd.podaura.model.preference.appearance.media.item
 
 import androidx.compose.runtime.Composable
-import androidx.datastore.preferences.core.Preferences
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.list_item_type_comfortable_grid
@@ -11,7 +10,9 @@ import podaura.shared.generated.resources.list_item_type_cover_grid
 import podaura.shared.generated.resources.list_item_type_list
 import podaura.shared.generated.resources.unknown
 
-abstract class BaseMediaItemTypePreference : BasePreference<String>() {
+abstract class BaseMediaItemTypePreference(
+    keyName: String,
+) : StringPreference(keyName) {
     companion object {
         const val LIST = "List"
         const val COMPACT_GRID = "CompactGrid"
@@ -38,6 +39,4 @@ abstract class BaseMediaItemTypePreference : BasePreference<String>() {
             else -> MediaItemListTypeMinWidthPreference.default
         }
     }
-
-    abstract override val key: Preferences.Key<String>
 }

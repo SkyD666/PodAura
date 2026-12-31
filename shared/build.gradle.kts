@@ -118,7 +118,6 @@ kotlin {
 
             implementation(projects.sharedApi)
             implementation(projects.fundation)
-            implementation(projects.ksp.annotation)
             implementation(projects.downloader)
             implementation(projects.htmlrender)
         }
@@ -225,10 +224,6 @@ kotlin {
         )
     }
 
-    // KSP Common sourceSet
-    sourceSets.commonMain.configure {
-        kotlin.srcDir("build/generated/ksp/metadata/commonMain/kotlin")
-    }
 }
 
 tasks.withType<ProcessResources>().configureEach {
@@ -248,7 +243,6 @@ composeCompiler {
 
 dependencies {
     listOf("kspAndroid", "kspJvm", "kspIosArm64", "kspIosSimulatorArm64", "kspMacosArm64").forEach {
-        add(it, projects.ksp.processor)
         add(it, libs.androidx.room3.compiler)
     }
 }

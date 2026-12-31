@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.search
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object IntersectSearchBySpacePreference : BasePreference<Boolean>() {
-    private const val INTERSECT_SEARCH_BY_SPACE = "intersectSearchBySpace"
-
+object IntersectSearchBySpacePreference : BooleanPreference("intersectSearchBySpace") {
     override val default = true
-    override val key = booleanPreferencesKey(INTERSECT_SEARCH_BY_SPACE)
 }

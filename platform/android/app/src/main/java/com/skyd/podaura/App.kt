@@ -1,7 +1,6 @@
 package com.skyd.podaura
 
 import android.app.Application
-import androidx.appcompat.app.AppCompatDelegate
 import com.skyd.mvi.mviConfig
 import com.skyd.podaura.app.nanoAppModule
 import com.skyd.podaura.di.initKoin
@@ -9,7 +8,6 @@ import com.skyd.podaura.di.notificationModule
 import com.skyd.podaura.di.viewModelModule
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.model.preference.appearance.DarkModePreference
-import com.skyd.podaura.model.preference.appearance.DarkModePreference.toAndroidNightMode
 import com.skyd.podaura.model.preference.dataStore
 import com.skyd.podaura.model.worker.deletearticle.listenDeleteArticleFrequency
 import com.skyd.podaura.model.worker.rsssync.listenRssSyncConfig
@@ -33,9 +31,7 @@ class App : Application() {
             )
         }
 
-        AppCompatDelegate.setDefaultNightMode(
-            dataStore.getOrDefault(DarkModePreference).toAndroidNightMode()
-        )
+        DarkModePreference.onChangeNightMode(dataStore.getOrDefault(DarkModePreference))
 
         mviConfig { printLog = isDebug }
 

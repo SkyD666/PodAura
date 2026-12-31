@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.appearance.media
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object MediaShowThumbnailPreference : BasePreference<Boolean>() {
-    private const val MEDIA_SHOW_THUMBNAIL = "mediaShowThumbnail"
-
+object MediaShowThumbnailPreference : BooleanPreference("mediaShowThumbnail") {
     override val default = true
-    override val key = booleanPreferencesKey(MEDIA_SHOW_THUMBNAIL)
 }

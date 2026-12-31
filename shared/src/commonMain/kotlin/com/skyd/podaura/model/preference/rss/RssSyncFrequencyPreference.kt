@@ -1,9 +1,7 @@
 package com.skyd.podaura.model.preference.rss
 
-import androidx.datastore.preferences.core.longPreferencesKey
-import com.skyd.ksp.annotation.Preference
 import com.skyd.podaura.ext.getOrDefault
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.LongPreference
 import com.skyd.podaura.model.preference.dataStore
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -17,9 +15,8 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
-@Preference
-object RssSyncFrequencyPreference : BasePreference<Long>() {
-    private const val RSS_SYNC_FREQUENCY = "rssSyncFrequency"
+object RssSyncFrequencyPreference : LongPreference("rssSyncFrequency") {
+    override val default = MANUAL
 
     const val MANUAL = -1L
     val EVERY_15_MINUTE = 15.minutes.inWholeMilliseconds
@@ -42,9 +39,6 @@ object RssSyncFrequencyPreference : BasePreference<Long>() {
         EVERY_12_HOUR,
         EVERY_1_DAY,
     )
-
-    override val default = MANUAL
-    override val key = longPreferencesKey(RSS_SYNC_FREQUENCY)
 
     suspend fun toDisplayName(
         value: Long = dataStore.getOrDefault(this),

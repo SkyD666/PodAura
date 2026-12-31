@@ -1,14 +1,9 @@
 package com.skyd.podaura.model.preference.player
 
-import androidx.datastore.preferences.core.intPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.IntPreference
 
-@Preference
-object PlayerForwardSecondsPreference : BasePreference<Int>() {
-    private const val PLAYER_FORWARD_SECONDS = "playerForwardSeconds"
+object PlayerForwardSecondsPreference : IntPreference("playerForwardSeconds") {
+    override val default = 10
 
     val range = 2f..300f
-    override val default = 10
-    override val key = intPreferencesKey(PLAYER_FORWARD_SECONDS)
 }

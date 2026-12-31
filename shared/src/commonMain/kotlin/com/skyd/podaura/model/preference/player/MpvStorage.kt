@@ -60,12 +60,9 @@ val mpvCacheSelectionMode: MpvCacheSelectionMode
 fun availableMpvCacheLocations(): List<MpvCacheLocation> = platformMpvCacheLocations()
 
 suspend fun selectMpvConfigDirectory(directory: PlatformFile): String = configMutex.withLock {
-    val locationKey = checkNotNull(MpvConfigDirPreference.key) {
-        "Changing the MPV config directory is not supported on this platform"
-    }
     persistDirectoryLocation(
         directory = directory,
-        locationKey = locationKey,
+        locationKey = MpvConfigDirPreference.key,
         bookmarkKey = mpvConfigDirBookmarkKey,
         beforePersist = ::platformSyncMpvConfigDirectory,
     )
@@ -76,9 +73,8 @@ suspend fun syncMpvConfigDirectory() = configMutex.withLock {
 }
 
 suspend fun resetMpvConfigDirectory() = configMutex.withLock {
-    val locationKey = MpvConfigDirPreference.key ?: return@withLock
     resetDirectoryLocation(
-        locationKey = locationKey,
+        locationKey = MpvConfigDirPreference.key,
         bookmarkKey = mpvConfigDirBookmarkKey,
         default = MpvConfigDirPreference.default,
     )

@@ -1,9 +1,7 @@
 package com.skyd.podaura.model.preference.player
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
 import com.skyd.podaura.ext.getOrDefault
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.StringPreference
 import com.skyd.podaura.model.preference.dataStore
 import org.jetbrains.compose.resources.getString
 import podaura.shared.generated.resources.Res
@@ -12,18 +10,14 @@ import podaura.shared.generated.resources.player_backward_pause_forward
 import podaura.shared.generated.resources.player_pause
 import podaura.shared.generated.resources.unknown
 
-@Preference
-object PlayerDoubleTapPreference : BasePreference<String>() {
-    private const val PLAYER_DOUBLE_TAP = "playerDoubleTap"
+object PlayerDoubleTapPreference : StringPreference("playerDoubleTap") {
+    override val default = PAUSE_PLAY
 
     const val PAUSE_PLAY = "PausePlay"
     const val BACKWARD_FORWARD = "BackwardForward"
     const val BACKWARD_PAUSE_PLAY_FORWARD = "BackwardPausePlayForward"
 
     val values = arrayOf(PAUSE_PLAY, BACKWARD_FORWARD, BACKWARD_PAUSE_PLAY_FORWARD)
-
-    override val default = PAUSE_PLAY
-    override val key = stringPreferencesKey(PLAYER_DOUBLE_TAP)
 
     suspend fun toDisplayName(
         value: String = dataStore.getOrDefault(this),

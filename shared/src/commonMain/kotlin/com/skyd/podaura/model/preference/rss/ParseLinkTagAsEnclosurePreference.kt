@@ -1,13 +1,7 @@
 package com.skyd.podaura.model.preference.rss
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import com.skyd.ksp.annotation.Preference
-import com.skyd.podaura.model.preference.BasePreference
+import com.skyd.podaura.model.preference.BooleanPreference
 
-@Preference
-object ParseLinkTagAsEnclosurePreference : BasePreference<Boolean>() {
-    private const val PARSE_LINK_TAG_AS_ENCLOSURE = "parseLinkTagAsEnclosure"
-
+object ParseLinkTagAsEnclosurePreference : BooleanPreference("parseLinkTagAsEnclosure") {
     override val default = true
-    override val key = booleanPreferencesKey(PARSE_LINK_TAG_AS_ENCLOSURE)
 }

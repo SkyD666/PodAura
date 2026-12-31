@@ -24,7 +24,7 @@ fun SettingsProvider(
         initial = null,
         context = Dispatchers.Default
     )
-    CompositionLocalProvider(*preferences.map { it.first provide prefs }.toTypedArray()) {
+    CompositionLocalProvider(*preferences.map { it provide prefs }.toTypedArray()) {
         val storedLanguage = AppLanguage.fromPreferenceValue(AppLanguagePreference.current)
         val selectedLanguage = platformSelectedAppLanguage(storedLanguage)
         LaunchedEffect(selectedLanguage) {

@@ -51,7 +51,7 @@ class PlayerSleepTimerIntegrationTest {
         val historyEntered = Channel<Unit>(Channel.CONFLATED)
         val preferences = object : DataStore<Preferences> {
             override val data = MutableStateFlow(preferencesOf(
-                checkNotNull(MpvConfigDirPreference.key) to directory.resolve("config").path,
+                MpvConfigDirPreference.key to directory.resolve("config").path,
                 checkNotNull(MpvCacheDirPreference.key) to directory.resolve("cache").path,
             ))
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =

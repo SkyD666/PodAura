@@ -1,15 +1,7 @@
 package com.skyd.podaura.model.preference.behavior.media
 
-import androidx.datastore.preferences.core.stringPreferencesKey
-import com.skyd.ksp.annotation.Preference
-
-@Preference
-object MediaListSortByPreference : BaseMediaListSortByPreference() {
-    private const val MEDIA_LIST_SORT_BY = "mediaListSortBy"
-
-    val values = listOf(DATE, NAME, FILE_COUNT)
-
+object MediaListSortByPreference : BaseMediaListSortByPreference("mediaListSortBy") {
     override val default = DATE
 
-    override val key = stringPreferencesKey(MEDIA_LIST_SORT_BY)
+    val values = listOf(DATE, NAME, FILE_COUNT)
 }
