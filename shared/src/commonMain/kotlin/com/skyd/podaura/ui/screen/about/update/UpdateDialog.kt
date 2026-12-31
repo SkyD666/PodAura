@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -152,6 +153,7 @@ private fun NewerDialog(
                     PodAuraWebView(
                         content = updateBean!!.body,
                         refererDomain = Const.GITHUB_REPO.httpDomain(),
+                        containerColor = AlertDialogDefaults.containerColor,
                     )
                 }
                 val checked = ignoreUpdateVersion == (updateBean!!.tagName.toLongOrNull() ?: 0L)

@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 
@@ -18,6 +19,7 @@ actual fun PodAuraWebView(
     horizontalPadding: Float,
     readerFontSize: Float?,
     lineHeightMultiplier: Float?,
+    containerColor: Color,
     onImageClick: ((imageUrl: String, alt: String) -> Unit)?,
     onTimestampClick: ((positionSeconds: Long) -> Unit)?,
 ) {

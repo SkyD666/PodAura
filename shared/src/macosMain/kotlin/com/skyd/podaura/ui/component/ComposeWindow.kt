@@ -143,14 +143,27 @@ class ComposeWindow(
     override var onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null
     override var onOverlayFocus: (() -> Unit)? = null
 
-    private var hasFocusedOverlay = false
+    private var focusedOverlayCount = 0
+    private val hasFocusedOverlay: Boolean
+        get() = focusedOverlayCount > 0
     private val overlayLayers = mutableListOf<ComposeSceneLayer>()
 
     private fun updateOverlayFocus() {
-        val focused = overlayLayers.any { it.focusable }
-        val gainedFocus = focused && !hasFocusedOverlay
-        hasFocusedOverlay = focused
-        if (gainedFocus) onOverlayFocus?.invoke()
+        val count = overlayLayers.count { it.focusable }
+        val previousCount = focusedOverlayCount
+        focusedOverlayCount = count
+        if (count > previousCount) {
+            restoreComposeFocus()
+        }
+        if (count > 0 && previousCount == 0) {
+            onOverlayFocus?.invoke()
+        }
+    }
+
+    private fun restoreComposeFocus() {
+        if (!isDisposed && window.firstResponder !== view) {
+            window.makeFirstResponder(view)
+        }
     }
 
     private var isDisposed = false
@@ -294,6 +307,7 @@ class ComposeWindow(
             val windowPoint = superview?.convertPoint(point, toView = null) ?: point
             // Drawing beneath the titlebar must not make its window gestures hit Compose.
             if (!NSPointInRect(windowPoint, nativeWindow.contentLayoutRect)) return null
+            hitTestInteractiveInteropView(point)?.let { return it }
             return super.hitTest(point)
         }
     }
@@ -301,7 +315,32 @@ class ComposeWindow(
         setFrame(container.bounds)
         autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
     }
-    private val interopContainer = AppKitInteropContainer(interopRoot, nativeViewUpdates)
+    private val interopContainer = AppKitInteropContainer(
+        root = interopRoot,
+        updates = nativeViewUpdates,
+        onForwardScrollWheel = { event -> onMouseEvent(event, PointerEventType.Scroll) },
+        onRestoreFocus = ::restoreComposeFocus,
+    )
+
+    private fun hitTestInteractiveInteropView(pointInSuperview: CValue<CGPoint>): NSView? {
+        if (isDisposed || isDispatchingScene || !interopContainer.hasInteractiveHolders()) {
+            return null
+        }
+        val localPoint = container.convertPoint(pointInSuperview, fromView = container.superview)
+        val containerHeight = container.bounds.useContents { size.height }
+        val scale = density.density
+        val composePosition = localPoint.useContents {
+            Offset(
+                x = x.toFloat() * scale,
+                y = (containerHeight - y).toFloat() * scale,
+            )
+        }
+        val hitView = scene.hitTestInteropView(composePosition) ?: return null
+        val wrapper = interopContainer.interactiveWrapperFor(hitView) ?: return null
+        val pointInInteropRoot = interopRoot.convertPoint(localPoint, fromView = container)
+        return wrapper.hitTest(pointInInteropRoot)
+    }
+
     private val view = object : NSView(container.bounds) {
         private var trackingArea: NSTrackingArea? = null
         override fun wantsUpdateLayer() = true
@@ -328,6 +367,7 @@ class ComposeWindow(
         }
 
         override fun mouseDown(event: NSEvent) {
+            restoreComposeFocus()
             onMouseEvent(event, PointerEventType.Press, PointerButton.Primary)
         }
 
@@ -336,6 +376,7 @@ class ComposeWindow(
         }
 
         override fun rightMouseDown(event: NSEvent) {
+            restoreComposeFocus()
             onMouseEvent(event, PointerEventType.Press, PointerButton.Secondary)
         }
 
@@ -344,6 +385,7 @@ class ComposeWindow(
         }
 
         override fun otherMouseDown(event: NSEvent) {
+            restoreComposeFocus()
             onMouseEvent(event, PointerEventType.Press, PointerButton(event.buttonNumber.toInt()))
         }
 

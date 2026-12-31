@@ -70,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
@@ -221,6 +222,10 @@ fun ReadScreen(
     val dispatcher = viewModel.getDispatcher(startWith = ReadIntent.Init(articleId))
 
     var fabHeight by remember { mutableStateOf(0.dp) }
+    val contentContainerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(
+        LocalAbsoluteTonalElevation.current +
+                ReadContentTonalElevationPreference.current.dp
+    )
 
     ComponeScaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -338,10 +343,7 @@ fun ReadScreen(
             }
         },
         contentWindowInsets = windowInsets,
-        containerColor = MaterialTheme.colorScheme.surfaceColorAtElevation(
-            LocalAbsoluteTonalElevation.current +
-                    ReadContentTonalElevationPreference.current.dp
-        ),
+        containerColor = contentContainerColor,
     ) { innerPadding ->
         val scrollState = rememberScrollState()
         val contentSource = (uiState.articleState as? ArticleState.Success)?.contentSource
@@ -381,6 +383,7 @@ fun ReadScreen(
                     Content(
                         articleState = articleState,
                         textSize = textSize,
+                        containerColor = contentContainerColor,
                         onPlay = { playMedia(it) },
                         translationState = uiState.translationState,
                         onTranslationDisplayModeChange = {
@@ -506,6 +509,7 @@ private fun CategoryArea(categories: List<ArticleCategoryBean>) {
 private fun Content(
     articleState: ArticleState.Success,
     textSize: Float,
+    containerColor: Color,
     onPlay: (String) -> Unit,
     translationState: TranslationState,
     onTranslationDisplayModeChange: (TranslationDisplayMode) -> Unit,
@@ -674,6 +678,7 @@ private fun Content(
             horizontalPadding = 16f,
             readerFontSize = textSize,
             lineHeightMultiplier = ReadLineHeightPreference.multiplier,
+            containerColor = containerColor,
             onImageClick = { imageUrl, _ ->
                 imagePreviewOpener.open(image = imageUrl, title = displayedTitle)
             },

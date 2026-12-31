@@ -13,6 +13,6 @@ class JavaScriptInterface(
     }
 
     companion object {
-        const val NAME = "JavaScriptInterface"
+        const val NAME = WEB_VIEW_IMAGE_CLICK_INTERFACE
     }
 }

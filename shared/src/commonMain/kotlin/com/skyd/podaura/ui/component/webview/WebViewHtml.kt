@@ -1,5 +1,115 @@
 package com.skyd.podaura.ui.component.webview
 
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.dp
+import com.skyd.podaura.model.preference.appearance.read.ReadContentTonalElevationPreference
+import com.skyd.podaura.model.preference.appearance.read.ReadTextSizePreference
+import org.jetbrains.compose.resources.stringResource
+import podaura.shared.generated.resources.Res
+import podaura.shared.generated.resources.open_link_in_browser
+import podaura.shared.generated.resources.read_screen_preview_image
+
+internal const val WEB_VIEW_IMAGE_CLICK_INTERFACE = "JavaScriptInterface"
+
+internal data class WebViewDocumentSpec(
+    val document: WebViewHtml,
+    val baseSize: Float,
+)
+
+@Composable
+internal fun rememberWebViewDocument(
+    content: String,
+    baseUrl: String?,
+    styleMode: HtmlStyleMode,
+    horizontalPadding: Float,
+    readerFontSize: Float?,
+    hasImageClick: Boolean,
+): WebViewDocumentSpec {
+    val textStyle = LocalTextStyle.current
+    val tonalElevation = ReadContentTonalElevationPreference.current
+    val selectionTextColor = Color.Black.toArgb()
+    val selectionBgColor = LocalTextSelectionColors.current.backgroundColor.toArgb()
+    val textColor: Int = textStyle.color.takeOrElse { LocalContentColor.current }.toArgb()
+    val textWeight = textStyle.fontWeight?.weight
+    val textAlign = "start"
+    val boldTextColor: Int = textColor
+    val linkTextColor: Int = MaterialTheme.colorScheme.primary.toArgb()
+    val subheadBold = true
+    val subheadUpperCase = false
+    val baseSize =
+        if (readerFontSize == null) ReadTextSizePreference.size else ReadTextSizePreference.default
+    val letterSpacing: Float =
+        if (textStyle.letterSpacing.isSp) textStyle.letterSpacing.value else 0f
+    val imgMargin = horizontalPadding
+    val imgBorderRadius = 0
+    val imageLinkColors = IconButtonDefaults.filledTonalIconButtonColors()
+    val codeTextColor = MaterialTheme.colorScheme.tertiary.toArgb()
+    val codeBgColor =
+        MaterialTheme.colorScheme.surfaceColorAtElevation((tonalElevation + 6).dp).toArgb()
+    val palette = currentHtmlRenderPalette()
+    val renderedContent = remember(content, palette, styleMode) {
+        if (styleMode == HtmlStyleMode.HarmonizedSource) {
+            content.resolveThemeColorTokens(palette)
+        } else {
+            content
+        }
+    }
+    val document = WebViewHtml(
+        css = WebViewStyle.get(
+            fontSize = baseSize,
+            letterSpacing = letterSpacing,
+            horizontalPadding = horizontalPadding,
+            textColor = textColor,
+            textWeight = textWeight,
+            textAlign = textAlign,
+            boldTextColor = boldTextColor,
+            subheadBold = subheadBold,
+            subheadUpperCase = subheadUpperCase,
+            imgMargin = imgMargin,
+            imgBorderRadius = imgBorderRadius,
+            imageLinkContainerColor = imageLinkColors.containerColor.toArgb(),
+            imageLinkContentColor = imageLinkColors.contentColor.toArgb(),
+            linkTextColor = linkTextColor,
+            codeTextColor = codeTextColor,
+            codeBgColor = codeBgColor,
+            tablePadding = horizontalPadding,
+            selectionTextColor = selectionTextColor,
+            selectionBgColor = selectionBgColor,
+            harmonizedSource = styleMode == HtmlStyleMode.HarmonizedSource,
+        ),
+        baseUrl = baseUrl.orEmpty().escapeHtmlAttribute(),
+        imageLinkLabel = stringResource(Res.string.open_link_in_browser).escapeHtmlAttribute(),
+        imagePreviewLabel = if (hasImageClick) {
+            stringResource(Res.string.read_screen_preview_image).escapeHtmlAttribute()
+        } else {
+            ""
+        },
+        content = renderedContent,
+        script = WebViewScript.get(bionicReading = false),
+        imageScript = WebViewScript.images(imageClickInterface = WEB_VIEW_IMAGE_CLICK_INTERFACE),
+    )
+    return WebViewDocumentSpec(
+        document = document,
+        baseSize = baseSize,
+    )
+}
+
+private fun String.escapeHtmlAttribute(): String =
+    replace("&", "&amp;")
+        .replace("\"", "&quot;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+
 internal data class WebViewHtml(
     val css: String,
     val baseUrl: String,
