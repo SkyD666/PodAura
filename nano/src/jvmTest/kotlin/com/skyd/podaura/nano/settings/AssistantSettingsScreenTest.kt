@@ -1,6 +1,5 @@
 package com.skyd.podaura.nano.settings
 
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -392,6 +391,7 @@ class AssistantSettingsScreenTest {
             Fixture().use { fixture ->
                 var keyboardHeight by mutableStateOf(0)
                 val insets = object : PlatformWindowInsets {
+                    override val systemBars get() = PlatformInsets(bottom = 34)
                     override val ime get() = PlatformInsets(bottom = keyboardHeight)
                 }
                 setContent {
@@ -408,6 +408,15 @@ class AssistantSettingsScreenTest {
                 onNodeWithTag("nano_settings_form").performScrollToNode(hasTestTag("nano_key"))
                 onNodeWithTag("nano_key").performClick()
                 onNodeWithTag("nano_key").performTextReplacement("synthetic-key")
+                val saveBottomAtRest = onNodeWithText(fixture.save).getUnclippedBoundsInRoot().bottom.value
+                assertTrue(saveBottomAtRest <= 844f - 34f)
+                runOnIdle { keyboardHeight = 17 }
+                waitForIdle()
+                assertEquals(
+                    saveBottomAtRest,
+                    onNodeWithText(fixture.save).getUnclippedBoundsInRoot().bottom.value,
+                    0.5f,
+                )
                 runOnIdle { keyboardHeight = 300 }
                 onNodeWithTag("nano_settings_form").performScrollToNode(hasTestTag("nano_key"))
                 onNodeWithTag("nano_key").assertIsFocused()
@@ -629,7 +638,6 @@ class AssistantSettingsScreenTest {
                         AssistantSettingsScreen(
                             onBack = {},
                             viewModel = model,
-                            windowInsets = WindowInsets(0),
                         )
                     }
                 }

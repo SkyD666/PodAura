@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.ui.screen.chat
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -1415,6 +1414,77 @@ class NanoScreenTest {
             }
         }
 
+    @OptIn(InternalComposeUiApi::class)
+    @Test
+    fun wideInsetsKeepHistoryEdgeToEdgeAndSteadyWhileChatClearsIme() =
+        runDesktopComposeUiTest(width = 960, height = 540) {
+            Fixture().use { fixture ->
+                var keyboardHeight by mutableStateOf(0)
+                val insets = object : PlatformWindowInsets {
+                    override val systemBars get() = PlatformInsets(top = 24, bottom = 21)
+                    override val displayCutout get() = PlatformInsets(left = 59, right = 59)
+                    override val ime get() = PlatformInsets(bottom = keyboardHeight)
+                }
+                setContent {
+                    CompositionLocalProvider(LocalPlatformWindowInsets provides insets) {
+                        fixture.Screen()
+                    }
+                }
+                waitUntil(timeoutMillis = 5_000) { fixture.viewModel.viewState.value.ready }
+                val conversationId = fixture.repository.state.value.selected.id
+                runBlocking {
+                    fixture.repository.updateDraft(
+                        id = conversationId,
+                        text = "Saved draft",
+                        editorId = "wide-insets-test",
+                        revision = 1L,
+                    )
+                }
+                waitUntil(timeoutMillis = 5_000) {
+                    fixture.viewModel.viewState.value.conversations.summaries.any { it.id == conversationId }
+                }
+
+                val historyBounds = onNodeWithTag("nano_history").getUnclippedBoundsInRoot()
+                assertEquals(0f, historyBounds.left.value, 0.5f)
+                assertEquals(0f, historyBounds.top.value, 0.5f)
+                assertEquals(540f, historyBounds.bottom.value, 0.5f)
+                assertEquals(59f + 296f, historyBounds.right.value, 0.5f)
+
+                val historyItemBoundsBefore = onNodeWithTag("nano_history_$conversationId")
+                    .getUnclippedBoundsInRoot()
+                assertTrue(historyItemBoundsBefore.left.value >= 59f)
+
+                val messagesBounds = onNodeWithTag("nano_messages").getUnclippedBoundsInRoot()
+                // Chat pane should sit flush next to the history sidebar without repeating the start cutout.
+                assertEquals(historyBounds.right.value, messagesBounds.left.value, 0.5f)
+                assertEquals(960f - 59f, messagesBounds.right.value, 0.5f)
+
+                val composerBottomBefore = onNodeWithTag("nano_composer").getUnclippedBoundsInRoot().bottom.value
+
+                // Partial IME below navBar should not dip either pane.
+                runOnIdle { keyboardHeight = 10 }
+                waitForIdle()
+                assertEquals(
+                    composerBottomBefore,
+                    onNodeWithTag("nano_composer").getUnclippedBoundsInRoot().bottom.value,
+                    0.5f,
+                )
+                assertEquals(
+                    historyItemBoundsBefore,
+                    onNodeWithTag("nano_history_$conversationId").getUnclippedBoundsInRoot(),
+                )
+
+                // Full IME raises the composer while keeping the history pane stationary.
+                runOnIdle { keyboardHeight = 220 }
+                waitForIdle()
+                assertTrue(onNodeWithTag("nano_composer").getUnclippedBoundsInRoot().bottom.value <= 540f - 220f)
+                assertEquals(
+                    historyItemBoundsBefore,
+                    onNodeWithTag("nano_history_$conversationId").getUnclippedBoundsInRoot(),
+                )
+            }
+        }
+
     private fun DesktopComposeUiTest.assertComposerFits(width: Int, height: Int, action: String = "nano_send") {
         for (tag in listOf("nano_composer", action)) {
             val node = onNodeWithTag(tag).assertIsDisplayed()
@@ -1550,7 +1620,6 @@ class NanoScreenTest {
                                 if (action is FeedSearchAction.OpenFeed) openedFeed = action.feedUrl
                             },
                             onSearch = { searchOpened++ },
-                            windowInsets = WindowInsets(0),
                         )
                     }
                 }

@@ -17,15 +17,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -135,7 +137,6 @@ import org.jetbrains.compose.resources.stringResource
 fun AssistantSettingsScreen(
     onBack: () -> Unit,
     viewModel: AssistantSettingsViewModel,
-    windowInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
     val state by viewModel.viewState.collectAsStateWithLifecycle()
     val dispatch = viewModel.getDispatcher(startWith = null)
@@ -232,12 +233,13 @@ fun AssistantSettingsScreen(
 
     val showBottomBar = state.editing && state.loaded && state.saved.readError == null &&
             state.providerId != null
+    val systemInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val contentInsets = systemInsets.union(WindowInsets.ime)
 
     Scaffold(
         modifier = Modifier
             .testTag("nano_settings_screen")
-            .pointerOnBack(onBack = ::back)
-            .imePadding(),
+            .pointerOnBack(onBack = ::back),
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             ComponeTopBar(
@@ -291,7 +293,7 @@ fun AssistantSettingsScreen(
                         )
                     }
                 },
-                windowInsets = windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                windowInsets = systemInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
             )
         },
         bottomBar = {
@@ -302,7 +304,9 @@ fun AssistantSettingsScreen(
             ) {
                 EditorBottomBar(
                     state = state,
-                    windowInsets = windowInsets,
+                    windowInsets = contentInsets.only(
+                        WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+                    ),
                     onVerify = {
                         dispatch(
                             AssistantSettingsIntent.Verify(
@@ -327,7 +331,7 @@ fun AssistantSettingsScreen(
                 )
             }
         },
-        contentWindowInsets = windowInsets,
+        contentWindowInsets = contentInsets,
     ) { padding ->
         Box(
             modifier = Modifier

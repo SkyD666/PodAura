@@ -1,27 +1,32 @@
 package com.skyd.podaura.nano.ui.screen.chat
 
-import androidx.compose.foundation.layout.Column
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,6 +42,8 @@ import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionState
 import com.skyd.podaura.nano.model.bean.conversation.ConversationPosition
 import com.skyd.podaura.nano.model.bean.conversation.ConversationStorageState
+import com.skyd.podaura.nano.ui.screen.chat.history.ConversationHistoryPane
+import com.skyd.podaura.nano.ui.screen.chat.history.NanoHistoryScreen
 import kotlin.uuid.Uuid
 
 @Composable
@@ -47,7 +54,6 @@ fun NanoScreen(
     onSettings: () -> Unit,
     onAction: (conversationId: Uuid, action: AssistantAction) -> Unit,
     onSearch: () -> Unit,
-    windowInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
     val uiState by viewModel.viewState.collectAsStateWithLifecycle()
     val state = uiState.session
@@ -107,6 +113,7 @@ fun NanoScreen(
                 if (event.conversationId == state.id) onAction(event.conversationId, event.action)
             }
         }
+        Unit
     })
     MviEventListener(viewModel.singleEvent) { event -> onEvent(event) }
 
@@ -145,64 +152,86 @@ fun NanoScreen(
         error = error,
         onDismissError = { error = null },
     )
-    NanoChatLayout(
-        conversations = uiState.conversations,
-        canNewConversation = state.turns.isNotEmpty() || state.draft.isNotEmpty(),
-        dispatch = dispatch,
-        onBack = onBack?.let { ::back },
-        onOpenHistory = {
-            followLatest = !editor.list.canScrollForward
-            hideKeyboard()
-        },
-        windowInsets = windowInsets,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            ConversationStorageNotice(state = uiState, dispatch = dispatch)
-            if (uiState.conversations.storage in setOf(
-                    ConversationStorageState.READY,
-                    ConversationStorageState.SAVE_FAILED,
-                )
-            ) {
-                NanoMessageList(
-                    uiState = uiState,
-                    listState = editor.list,
-                    followLatest = followLatest,
-                    onFollowLatest = { followLatest = it },
-                    keyboardVisible = keyboardVisible,
-                    onHideKeyboard = ::hideKeyboard,
-                    formatDate = formatDate,
+    val systemInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val chatBaseInsets = systemInsets.union(WindowInsets.ime)
+    var historyVisible by remember { mutableStateOf(false) }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 900.dp
+        LaunchedEffect(wide) {
+            if (wide) {
+                historyVisible = false
+            }
+        }
+        val historyPaneInsets = systemInsets.only(
+            WindowInsetsSides.Vertical + WindowInsetsSides.Start
+        )
+        val chatPaneInsets = if (wide) {
+            chatBaseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+        } else {
+            chatBaseInsets
+        }
+        Crossfade(
+            targetState = !wide && historyVisible,
+            animationSpec = tween(durationMillis = 160),
+            label = "nano_history_page",
+        ) { showHistory ->
+            if (showHistory) {
+                NanoHistoryScreen(
+                    conversations = uiState.conversations,
                     dispatch = dispatch,
-                    modifier = Modifier.weight(1f),
+                    onBack = { historyVisible = false },
+                    windowInsets = systemInsets,
                 )
-                NanoInputArea(
-                    uiState = uiState,
-                    input = input,
-                    onInput = { next ->
-                        if (next.text.length <= AssistantLimits.INPUT_CHARS) {
-                            input = next
-                            inputRevision++
-                            dispatch(
-                                NanoIntent.UpdateDraft(
-                                    conversationId = state.id,
-                                    text = next.text,
-                                    editorId = editorId,
-                                    revision = inputRevision,
-                                    selectionStart = next.selection.start,
-                                    selectionEnd = next.selection.end,
+            } else {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (wide) {
+                        ConversationHistoryPane(
+                            state = uiState.conversations,
+                            dispatch = dispatch,
+                            contentWindowInsets = historyPaneInsets,
+                            contentWidth = 296.dp,
+                        )
+                    }
+                    NanoChatPane(
+                        uiState = uiState,
+                        listState = editor.list,
+                        followLatest = followLatest,
+                        onFollowLatest = { followLatest = it },
+                        input = input,
+                        onInput = { next ->
+                            if (next.text.length <= AssistantLimits.INPUT_CHARS) {
+                                input = next
+                                inputRevision++
+                                dispatch(
+                                    NanoIntent.UpdateDraft(
+                                        conversationId = state.id,
+                                        text = next.text,
+                                        editorId = editorId,
+                                        revision = inputRevision,
+                                        selectionStart = next.selection.start,
+                                        selectionEnd = next.selection.end,
+                                    )
                                 )
-                            )
-                        }
-                    },
-                    onSend = ::send,
-                    dispatch = dispatch,
-                )
+                            }
+                        },
+                        onSend = ::send,
+                        keyboardVisible = keyboardVisible,
+                        onHideKeyboard = ::hideKeyboard,
+                        canNewConversation = state.turns.isNotEmpty() || state.draft.isNotEmpty(),
+                        showHistoryAction = !wide,
+                        onOpenHistory = {
+                            followLatest = !editor.list.canScrollForward
+                            hideKeyboard()
+                            historyVisible = true
+                        },
+                        onBack = onBack?.let { ::back },
+                        formatDate = formatDate,
+                        dispatch = dispatch,
+                        windowInsets = chatPaneInsets,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
