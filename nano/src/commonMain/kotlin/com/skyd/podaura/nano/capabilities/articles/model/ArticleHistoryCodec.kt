@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.capabilities.articles.model
 
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContext
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchError
@@ -48,14 +47,6 @@ object ArticleHistoryCodec : AssistantHistoryCodec {
         } else null
 
     override fun encodeContent(content: AssistantContent): CapabilityRecord? {
-        if (content is ArticleReferences) {
-            return CapabilityRecord(
-                capabilityId = capabilityId,
-                version = 2,
-                payload = articleHistoryJson.encodeToString(content),
-                fallback = "",
-            )
-        }
         if (content !is ArticleSearchContent) return null
         val answer = content.answer
         return CapabilityRecord(
@@ -79,9 +70,6 @@ object ArticleHistoryCodec : AssistantHistoryCodec {
     }
 
     override fun decodeContent(record: CapabilityRecord): AssistantContent {
-        if (record.version == 2) {
-            return articleHistoryJson.decodeFromString<ArticleReferences>(record.payload)
-        }
         require(record.version == 1)
         val value = articleHistoryJson.decodeFromString<Content>(record.payload)
         return ArticleSearchContent.restore(

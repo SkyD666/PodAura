@@ -465,8 +465,8 @@ internal data class StreamedAssistantTurn(
 )
 
 /**
- * Streams an LLM turn over SSE, emitting plain-text replies or JSON `text` fields incrementally
- * while keeping tool calls, reasoning, and JSON card structures private until validated.
+ * Streams an LLM turn over SSE, emitting plain-text/Markdown reply deltas incrementally while
+ * keeping tool calls and reasoning private.
  */
 internal suspend fun streamAssistantTurn(
     executor: BudgetedExecutor,
@@ -477,8 +477,9 @@ internal suspend fun streamAssistantTurn(
     allowRepairOnTruncation: Boolean = false,
     event: suspend (AssistantRunEvent) -> Unit,
 ): StreamedAssistantTurn {
-    val rawText = StringBuilder()
     val segmentText = StringBuilder()
+    val emitted = StringBuilder()
+    var rawTextChars = 0
     var segmentHasDelta = false
     val orderedParts = mutableListOf<MessagePart.ResponsePart>()
     val pendingReasoning = StringBuilder()
@@ -487,9 +488,9 @@ internal suspend fun streamAssistantTurn(
     var finishReason: String? = null
     var metaInfo = ResponseMetaInfo.Empty
     var ended = false
-    val parser = StreamingReplyParser { chunk ->
-        event(AssistantRunEvent.ReplyDelta(chunk))
-    }
+
+    fun interruptedOr(fallback: AssistantError): AssistantError =
+        if (emitted.isNotEmpty()) AssistantError.STREAM_INTERRUPTED else fallback
 
     fun flushSegmentText() {
         if (segmentText.isNotEmpty()) {
@@ -511,8 +512,8 @@ internal suspend fun streamAssistantTurn(
     }
 
     suspend fun clearEmittedIfNeeded() {
-        if (parser.emittedText.isNotEmpty()) {
-            parser.reset()
+        if (emitted.isNotEmpty()) {
+            emitted.clear()
             event(AssistantRunEvent.ReplyReset)
         }
     }
@@ -522,29 +523,29 @@ internal suspend fun streamAssistantTurn(
             executor.executeStreaming(prompt = prompt, model = model, tools = tools)
                 .collectWithIdleTimeout(
                     idleMillis = timeouts.idleMillis,
-                    onIdleTimeout = {
-                        throw AssistantException(
-                            if (parser.emittedText.isNotEmpty()) {
-                                AssistantError.STREAM_INTERRUPTED
-                            } else {
-                                AssistantError.TIMEOUT
-                            }
-                        )
-                    },
+                    onIdleTimeout = { throw AssistantException(interruptedOr(AssistantError.TIMEOUT)) },
                 ) { frame ->
                     if (ended) throw AssistantException(AssistantError.STREAM_INTERRUPTED)
                     when (frame) {
                         is StreamFrame.TextDelta -> {
                             if (frame.text.isNotEmpty()) {
                                 flushPendingReasoning()
-                                rawText.append(frame.text)
+                                rawTextChars += frame.text.length
                                 segmentText.append(frame.text)
                                 segmentHasDelta = true
-                                if (rawText.length > AssistantLimits.PROMPT_BYTES) {
+                                if (rawTextChars > AssistantLimits.PROMPT_BYTES) {
                                     throw AssistantException(AssistantError.STREAM_INTERRUPTED)
                                 }
                                 if (!sawToolCalls) {
-                                    parser.feed(frame.text)
+                                    val remaining = AssistantLimits.REPLY_CHARS - emitted.length
+                                    val part = frame.text.take(remaining)
+                                    if (part.isNotEmpty()) {
+                                        emitted.append(part)
+                                        event(AssistantRunEvent.ReplyDelta(part))
+                                    }
+                                    if (part.length < frame.text.length) {
+                                        throw AssistantException(AssistantError.STREAM_INTERRUPTED)
+                                    }
                                 }
                             }
                         }
@@ -554,7 +555,7 @@ internal suspend fun streamAssistantTurn(
                             // TextDelta so it stays in the model replay without flickering in UI.
                             if (!segmentHasDelta && frame.text.isNotEmpty()) {
                                 flushPendingReasoning()
-                                rawText.append(frame.text)
+                                rawTextChars += frame.text.length
                                 segmentText.append(frame.text)
                                 flushSegmentText()
                             }
@@ -609,43 +610,21 @@ internal suspend fun streamAssistantTurn(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (parser.emittedText.isNotEmpty()) {
+            if (emitted.isNotEmpty()) {
                 throw AssistantException(AssistantError.STREAM_INTERRUPTED)
             }
             throw failure
         }
         true
     }
-    if (finished != true) {
-        throw AssistantException(
-            if (parser.emittedText.isNotEmpty()) {
-                AssistantError.STREAM_INTERRUPTED
-            } else {
-                AssistantError.TIMEOUT
-            }
-        )
-    }
-    if (!ended) {
-        throw AssistantException(
-            if (parser.emittedText.isNotEmpty()) {
-                AssistantError.STREAM_INTERRUPTED
-            } else {
-                AssistantError.INVALID_OUTPUT
-            }
-        )
-    }
+    if (finished != true) throw AssistantException(interruptedOr(AssistantError.TIMEOUT))
+    if (!ended) throw AssistantException(interruptedOr(AssistantError.INVALID_OUTPUT))
     if (finishReason in TRUNCATED_FINISH_REASONS) {
         if (allowRepairOnTruncation) {
             clearEmittedIfNeeded()
             throw AssistantException(AssistantError.INVALID_OUTPUT)
         }
-        throw AssistantException(
-            if (parser.emittedText.isNotEmpty()) {
-                AssistantError.STREAM_INTERRUPTED
-            } else {
-                AssistantError.INVALID_OUTPUT
-            }
-        )
+        throw AssistantException(interruptedOr(AssistantError.INVALID_OUTPUT))
     }
     flushPendingReasoning()
     flushSegmentText()
@@ -656,281 +635,38 @@ internal suspend fun streamAssistantTurn(
             metaInfo = metaInfo,
             finishReason = resolvedFinish,
         ),
-        emittedText = if (sawToolCalls) "" else parser.emittedText,
+        emittedText = if (sawToolCalls) "" else emitted.toString(),
     )
 }
 
-/**
- * Incrementally extracts user-visible text from either plain-text replies or top-level `"text"`
- * fields inside `AssistantOutput` JSON objects without leaking raw JSON syntax.
- */
-internal class StreamingReplyParser(
-    private val maxChars: Int = AssistantLimits.REPLY_CHARS,
-    private val onDelta: suspend (String) -> Unit,
-) {
-    private enum class Mode {
-        UNDECIDED,
-        PLAIN_TEXT,
-        JSON_SCAN,
-        JSON_KEY,
-        JSON_TEXT_VALUE,
-        JSON_SKIP_STRING,
-        DONE,
+/** Pre-decode tool call arguments before Koog parses them, enforcing a raw size cap. */
+internal inline fun <reified A> admitToolArgs(
+    expectedTool: String,
+    call: MessagePart.Tool.Call,
+    errorOutput: String = """{"error":"INVALID_ARGUMENT"}""",
+    maxLength: Int = 16_384,
+    validate: (A) -> Unit = {},
+): MessagePart.Tool.Result? {
+    if (call.tool != expectedTool) {
+        return MessagePart.Tool.Result(
+            id = call.id,
+            tool = call.tool,
+            output = """{"error":"UNKNOWN_TOOL"}""",
+            isError = true,
+        )
     }
-
-    private var mode = Mode.UNDECIDED
-    private val leadingWhitespace = StringBuilder()
-    private val emitted = StringBuilder()
-    private var depth = 0
-    private var expectingTopKey = false
-    private var lastTopKey: String? = null
-    private var awaitingTextValue = false
-    private val keyBuffer = StringBuilder()
-    private var escaping = false
-    private var unicodeDigits: StringBuilder? = null
-    private var pendingHighSurrogate: Char? = null
-
-    val emittedText: String get() = emitted.toString()
-
-    fun reset() {
-        mode = Mode.DONE
-        emitted.clear()
-        leadingWhitespace.clear()
-        pendingHighSurrogate = null
-        unicodeDigits = null
-        escaping = false
-    }
-
-    suspend fun feed(chunk: String) {
-        if (chunk.isEmpty() || mode == Mode.DONE) return
-        val out = StringBuilder()
-        var overflow = false
-        for (index in chunk.indices) {
-            val ch = chunk[index]
-            when (mode) {
-                Mode.UNDECIDED -> {
-                    if (ch.isWhitespace()) {
-                        leadingWhitespace.append(ch)
-                    } else if (ch == '{') {
-                        leadingWhitespace.clear()
-                        mode = Mode.JSON_SCAN
-                        depth = 1
-                        expectingTopKey = true
-                    } else {
-                        mode = Mode.PLAIN_TEXT
-                        val combined = leadingWhitespace.toString() + ch
-                        leadingWhitespace.clear()
-                        if (!appendVisible(out, combined)) {
-                            overflow = true
-                            break
-                        }
-                    }
-                }
-
-                Mode.PLAIN_TEXT -> {
-                    if (!appendVisibleChar(out, ch)) {
-                        overflow = true
-                        break
-                    }
-                }
-
-                Mode.JSON_SCAN -> {
-                    if (ch.isWhitespace()) continue
-                    when (ch) {
-                        '"' -> {
-                            escaping = false
-                            unicodeDigits = null
-                            when (depth) {
-                                1 if expectingTopKey -> {
-                                    keyBuffer.clear()
-                                    mode = Mode.JSON_KEY
-                                }
-                                1 if awaitingTextValue -> {
-                                    awaitingTextValue = false
-                                    mode = Mode.JSON_TEXT_VALUE
-                                }
-                                else -> {
-                                    awaitingTextValue = false
-                                    mode = Mode.JSON_SKIP_STRING
-                                }
-                            }
-                        }
-
-                        ':' -> if (depth == 1) {
-                            expectingTopKey = false
-                            awaitingTextValue = lastTopKey == "text"
-                        }
-
-                        ',' -> if (depth == 1) {
-                            expectingTopKey = true
-                            lastTopKey = null
-                            awaitingTextValue = false
-                        }
-
-                        '{', '[' -> {
-                            depth++
-                            awaitingTextValue = false
-                        }
-
-                        '}', ']' -> {
-                            depth--
-                            awaitingTextValue = false
-                            if (depth <= 0) mode = Mode.DONE
-                        }
-
-                        else -> awaitingTextValue = false
-                    }
-                }
-
-                Mode.JSON_KEY -> {
-                    val decoded = decodeJsonStringChar(ch)
-                    if (decoded == END_OF_STRING) {
-                        lastTopKey = keyBuffer.toString()
-                        keyBuffer.clear()
-                        expectingTopKey = false
-                        mode = Mode.JSON_SCAN
-                    } else if (decoded == INVALID_ESCAPE) {
-                        mode = Mode.DONE
-                    } else if (decoded >= 0) {
-                        keyBuffer.append(decoded.toChar())
-                    }
-                }
-
-                Mode.JSON_TEXT_VALUE -> {
-                    val decoded = decodeJsonStringChar(ch)
-                    if (decoded == END_OF_STRING) {
-                        pendingHighSurrogate?.let { orphan ->
-                            pendingHighSurrogate = null
-                            if (!appendVisibleChar(out, orphan)) {
-                                overflow = true
-                                break
-                            }
-                        }
-                        mode = Mode.JSON_SCAN
-                    } else if (decoded == INVALID_ESCAPE) {
-                        pendingHighSurrogate = null
-                        mode = Mode.DONE
-                    } else if (decoded >= 0) {
-                        val c = decoded.toChar()
-                        val high = pendingHighSurrogate
-                        if (high != null) {
-                            pendingHighSurrogate = null
-                            if (c.isLowSurrogate()) {
-                                if (!appendVisible(out, "$high$c")) {
-                                    overflow = true
-                                    break
-                                }
-                            } else {
-                                if (!appendVisibleChar(out, high)) {
-                                    overflow = true
-                                    break
-                                }
-                                if (c.isHighSurrogate()) {
-                                    pendingHighSurrogate = c
-                                } else if (!appendVisibleChar(out, c)) {
-                                    overflow = true
-                                    break
-                                }
-                            }
-                        } else if (c.isHighSurrogate()) {
-                            pendingHighSurrogate = c
-                        } else if (!appendVisibleChar(out, c)) {
-                            overflow = true
-                            break
-                        }
-                    }
-                }
-
-                Mode.JSON_SKIP_STRING -> {
-                    if (escaping) {
-                        escaping = false
-                    } else if (ch == '\\') {
-                        escaping = true
-                    } else if (ch == '"') {
-                        mode = Mode.JSON_SCAN
-                    }
-                }
-
-                Mode.DONE -> break
-            }
-        }
-        if (out.isNotEmpty()) {
-            onDelta(out.toString())
-        }
-        if (overflow) {
-            throw AssistantException(AssistantError.STREAM_INTERRUPTED)
-        }
-    }
-
-    private fun appendVisible(out: StringBuilder, value: String): Boolean {
-        val remaining = maxChars - emitted.length
-        if (value.length <= remaining) {
-            emitted.append(value)
-            out.append(value)
-            return true
-        }
-        if (remaining > 0) {
-            val part = value.take(remaining)
-            emitted.append(part)
-            out.append(part)
-        }
-        return false
-    }
-
-    private fun appendVisibleChar(out: StringBuilder, ch: Char): Boolean {
-        if (emitted.length >= maxChars) return false
-        emitted.append(ch)
-        out.append(ch)
-        return true
-    }
-
-    private fun decodeJsonStringChar(ch: Char): Int {
-        val hex = unicodeDigits
-        if (hex != null) {
-            if (!ch.isHexDigit()) {
-                unicodeDigits = null
-                return INVALID_ESCAPE
-            }
-            hex.append(ch)
-            if (hex.length < 4) return NEED_MORE
-            val code = hex.toString().toInt(16)
-            unicodeDigits = null
-            return code
-        }
-        if (escaping) {
-            escaping = false
-            return when (ch) {
-                '"', '\\', '/' -> ch.code
-                'b' -> '\b'.code
-                'f' -> '\u000C'.code
-                'n' -> '\n'.code
-                'r' -> '\r'.code
-                't' -> '\t'.code
-                'u' -> {
-                    unicodeDigits = StringBuilder(4)
-                    NEED_MORE
-                }
-
-                else -> INVALID_ESCAPE
-            }
-        }
-        return when (ch) {
-            '\\' -> {
-                escaping = true
-                NEED_MORE
-            }
-
-            '"' -> END_OF_STRING
-            else -> ch.code
-        }
-    }
-
-    private fun Char.isHexDigit(): Boolean =
-        this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
-
-    private companion object {
-        const val NEED_MORE = -1
-        const val END_OF_STRING = -2
-        const val INVALID_ESCAPE = -3
+    return try {
+        require(call.args.length <= maxLength)
+        validate(nanoJson.decodeFromString<A>(call.args))
+        null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        MessagePart.Tool.Result(
+            id = call.id,
+            tool = call.tool,
+            output = errorOutput,
+            isError = true,
+        )
     }
 }

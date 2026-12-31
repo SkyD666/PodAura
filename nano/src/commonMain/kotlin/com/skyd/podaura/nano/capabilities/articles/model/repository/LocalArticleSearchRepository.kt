@@ -29,11 +29,29 @@ class LocalArticleSearchRepository(
         ).any { it.articleId == articleId }
     }
 
-    suspend fun record(scope: ArticleSearchScope, articleId: String): ArticleRecord? = readLocally {
-        repository.query(
-            scope = scope,
-            query = ArticleQuery(withinArticleIds = listOf(articleId), limit = 1),
-        ).singleOrNull { it.articleId == articleId }
+    suspend fun records(
+        scope: ArticleSearchScope,
+        articleIds: List<String>,
+    ): List<ArticleRecord> = readLocally {
+        val restricted = scope as? ArticleSearchScope.Restricted
+        require(articleIds.size <= ArticleSearchLimits.CANDIDATES)
+        val ids = articleIds.distinct()
+        val permitted = if (restricted != null && restricted.feedUrls.isEmpty()) {
+            ids.filter { it in restricted.articleIds }
+        } else {
+            ids
+        }
+        if (permitted.isEmpty()) return@readLocally emptyList()
+        permitted.chunked(ArticleSearchLimits.SEARCH_RESULTS).flatMap { chunk ->
+            currentCoroutineContext().ensureActive()
+            repository.query(
+                scope = scope,
+                query = ArticleQuery(
+                    withinArticleIds = chunk,
+                    limit = chunk.size,
+                ),
+            ).filter { it.articleId in chunk }
+        }
     }
 
     suspend fun search(scope: ArticleSearchScope, query: ArticleQuery): ArticleSearchPage =
@@ -46,33 +64,6 @@ class LocalArticleSearchRepository(
                 hasMore = rows.size > query.limit,
             )
         }
-
-    /** Recheck IDs, scope and filters against current local data without marking articles as read. */
-    suspend fun resolve(
-        scope: ArticleSearchScope,
-        articleIds: List<String>,
-        query: ArticleQuery,
-    ): List<AssistantArticle> = readLocally {
-        validateQuery(query)
-        require(articleIds.size <= ArticleSearchLimits.CANDIDATES)
-        val withinArticleIds = query.withinArticleIds
-        val permitted =
-            articleIds.distinct().filter { withinArticleIds == null || it in withinArticleIds }
-        if (permitted.isEmpty()) return@readLocally emptyList()
-        // Do not rerun a text ranking here. Recheck the original scope and hard filters against
-        // current rows; changes to title/body after a search must not erase legitimate provenance.
-        permitted.chunked(ArticleSearchLimits.SEARCH_RESULTS).flatMap { ids ->
-            currentCoroutineContext().ensureActive()
-            repository.query(
-                scope, query.copy(
-                    keywords = emptyList(), withinArticleIds = ids,
-                    limit = ArticleSearchLimits.SEARCH_RESULTS
-                )
-            )
-                .filter { it.articleId in ids }
-                .map { it.toAssistantArticle(query.keywords) }
-        }
-    }
 
     private suspend fun ArticleRecord.toAssistantArticle(keywords: List<String>): AssistantArticle {
         currentCoroutineContext().ensureActive()

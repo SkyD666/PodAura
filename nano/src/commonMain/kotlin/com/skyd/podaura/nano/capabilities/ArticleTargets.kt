@@ -11,7 +11,6 @@ interface ArticleTargetContext : AssistantContext {
 internal interface ArticleTargetSource {
     val recentArticleIds: List<String> get() = emptyList()
     val rememberedArticles: Map<String, String> get() = emptyMap()
-    val focusedArticleId: String? get() = null
     fun currentArticles(): Map<String, String>
 }
 
@@ -23,11 +22,6 @@ internal class ArticleTargets(private val sources: List<ArticleTargetSource>) {
         .distinct()
         .singleOrNull()
         .orEmpty()
-    val focusedArticleId = sources
-        .mapNotNull { it.focusedArticleId }
-        .distinct()
-        .singleOrNull()
-        ?.takeIf { it in recentArticleIds }
     val rememberedArticles =
         agreedTargets(sources.map { it.rememberedArticles }).filterValuesNotNull()
 

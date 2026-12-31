@@ -77,25 +77,27 @@ class LocalArticleSearchRepositoryTest {
     }
 
     @Test
-    fun revalidationKeepsScopeAndHardFiltersButDoesNotRerunKeywordSearch() = runTest {
+    fun recordsBatchBySearchPageSizeAndRespectRestrictedArticleScope() = runTest {
         val catalog = RecordingCatalog { query ->
-            query.withinArticleIds.orEmpty().map { ArticleRecord(it, title = "Current title without the old keyword") } +
+            query.withinArticleIds.orEmpty().map { ArticleRecord(it, title = "Current $it") } +
                 ArticleRecord("unrequested")
         }
         val source = LocalArticleSearchRepository(catalog)
         val scope = ArticleSearchScope.Restricted(articleIds = (1..41).map { "a$it" }.toSet())
-        val query = ArticleQuery(keywords = listOf("previous title"), publishedFromMillis = 100,
-            publishedBeforeMillis = 300, read = false, favorite = true,
-            withinArticleIds = scope.articleIds.toList(), excludeArticleIds = listOf("excluded"), limit = 5)
-        val rows = source.resolve(scope, scope.articleIds.toList() + "a1" + "outside", query)
+        val rows = source.records(scope, scope.articleIds.toList() + "a1" + "outside")
         assertEquals(scope.articleIds.toList(), rows.map { it.articleId })
         assertEquals(listOf(20, 20, 1), catalog.calls.map { it.second.withinArticleIds!!.size })
         catalog.calls.forEach { (actualScope, actualQuery) ->
             assertEquals(scope, actualScope)
-            assertEquals(query.copy(keywords = emptyList(), withinArticleIds = actualQuery.withinArticleIds, limit = 20), actualQuery)
+            assertEquals(
+                ArticleQuery(
+                    withinArticleIds = actualQuery.withinArticleIds,
+                    limit = actualQuery.withinArticleIds!!.size,
+                ),
+                actualQuery,
+            )
         }
-        assertTrue(rows.all { it.title == "Current title without the old keyword" })
-        assertTrue(source.resolve(scope, listOf("outside"), query).isEmpty())
+        assertTrue(source.records(scope, listOf("outside")).isEmpty())
         assertEquals(3, catalog.calls.size)
     }
 
@@ -115,7 +117,7 @@ class LocalArticleSearchRepositoryTest {
             }.error)
         }
         assertEquals(ArticleSearchError.LOCAL_SEARCH, assertFailsWith<AssistantException> {
-            source.resolve(ArticleSearchScope.All, List(61) { "id" }, ArticleQuery())
+            source.records(ArticleSearchScope.All, List(61) { "id" })
         }.error)
         assertTrue(catalog.calls.isEmpty())
     }

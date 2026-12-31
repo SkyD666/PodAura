@@ -1,90 +1,86 @@
 package com.skyd.podaura.nano.capabilities.articles
 
+import ai.koog.agents.core.tools.Tool
+import ai.koog.agents.core.tools.fail
 import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.structure.json.JsonStructure
+import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleRecommendation
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContext
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
 import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.model.bean.forArticlePrompt
+import com.skyd.podaura.nano.capabilities.articles.model.bean.normalizeArticleTitle
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
+import com.skyd.podaura.nano.capabilities.plainFeedText
+import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantContext
+import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
-import com.skyd.podaura.nano.core.AssistantHistoryTurn
+import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
-import com.skyd.podaura.nano.runtime.CapabilityResult
+import com.skyd.podaura.nano.runtime.AdmittingTool
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogCapabilityFactory
+import com.skyd.podaura.nano.runtime.admitToolArgs
 import com.skyd.podaura.nano.runtime.nanoJson
+import kotlinx.datetime.TimeZone
 import kotlinx.datetime.TimeZoneContext
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
+import kotlin.time.Instant
+
+@Serializable
+internal data class ArticleDetailsRequest(
+    val articleIds: List<String>,
+)
+
+@Serializable
+internal data class ShowArticleCardsRequest(
+    val articles: List<ArticleRecommendation> = emptyList(),
+)
 
 internal class ArticleSearchCapability private constructor(
-    private val tool: SearchArticlesTool,
+    private val searchTool: SearchArticlesTool,
+    private val detailsTool: GetArticleDetailsTool,
+    private val showCardsTool: ShowArticleCardsTool,
     private val historyEvidence: ArticleHistoryEvidence,
-    private val lookupTool: ArticleFieldLookup,
 ) : KoogCapability, ArticleTargetSource {
     override val id = ArticleSearchContent.CAPABILITY_ID
-    override val tools = listOf(tool, lookupTool)
-    override fun replyReference(
-        kind: AssistantAnswerKind?,
-        displayed: AssistantContent?
-    ): ArticleReferences? {
-        val state = lookupTool.reference ?: return null
-        if (state.needsSelection && (kind == null || kind == AssistantAnswerKind.CLARIFICATION)) {
-            val shown = ArticleReferences.from(displayed?.historySnapshot()) ?: return state
-            return state.copy(
-                items = shown.items,
-                selectedId = null,
-                choiceIds = shown.items.map { it.id }
-            )
-        }
-        if (displayed != null) return null
-        return if (state.needsSelection) {
-            state.copy(pendingField = null, needsSelection = false, choiceIds = emptyList())
-        } else state
-    }
-
-    override suspend fun prepare() = lookupTool.prepare()
-    override val selectionSchema = JsonStructure.create<ArticleSelection>().schema.schema
-    override val instructions =
-        "Use search_articles for articles and episodes, including mentions of a person or topic."
-    override val selectionInstructions = """
-        Use this turn's search result IDs in display order. Snippets are excerpts. Optional reason per item (up to ${ArticleSearchLimits.REASON_CHARS} characters).
-        {"kind":"RESULTS","text":"","outputs":{"$id":{"articles":[{"articleId":"<articleId>"}]}}}
+    override val tools: List<Tool<*, *>> = listOf(searchTool, detailsTool, showCardsTool)
+    override val instructions = """
+        Use search_articles for articles and episodes, including mentions of a person or topic.
+        Use get_article_details to check current title, source name or publication date by articleId.
+        Use show_article_cards with articleIds from this turn's search_articles results (in display order, optional reason up to ${ArticleSearchLimits.REASON_CHARS} characters) to show clickable cards, or an empty list after a search with no matches.
     """.trimIndent()
-
-    override fun admit(call: MessagePart.Tool.Call) =
-        if (call.tool == lookupTool.name) lookupTool.admit(call) else tool.admit(call)
 
     override val recentArticleIds get() = historyEvidence.recentTitles.keys.toList()
     override val rememberedArticles get() = historyEvidence.rememberedTitles
-    override val focusedArticleId get() = historyEvidence.focusedId
 
     override fun currentArticles(): Map<String, String> =
-        tool.evidence.mapValues { it.value.title }
+        searchTool.evidence.mapValues { it.value.title }
+
+    override fun displayedContent(): List<AssistantContent> = listOfNotNull(showCardsTool.displayed)
 
     override fun snapshot(textLimit: Int) = buildJsonObject {
-        put("successfulSearches", tool.records.size)
-        put("queries", nanoJson.encodeToJsonElement(tool.records))
-        put("knownIds", nanoJson.encodeToJsonElement(tool.knownIds.toList()))
+        put("successfulSearches", searchTool.records.size)
+        put("queries", nanoJson.encodeToJsonElement(searchTool.records))
+        put("knownIds", nanoJson.encodeToJsonElement(searchTool.knownIds.toList()))
         put("candidates", buildJsonArray {
-            tool.evidence.values.forEach { evidence ->
+            searchTool.evidence.values.forEach { evidence ->
                 add(buildJsonObject {
                     val article = evidence.toModelArticle(textLimit)
                     val hit = if (textLimit == 0) {
@@ -98,50 +94,25 @@ internal class ArticleSearchCapability private constructor(
                     put("hit", nanoJson.encodeToJsonElement(hit))
                     put(
                         "queryIndex",
-                        tool.records.indexOfLast { evidence.articleId in it.resultIds }
+                        searchTool.records.indexOfLast { evidence.articleId in it.resultIds },
                     )
                 })
             }
         })
-    }
-
-    override fun toolSnapshot(textLimit: Int, lookupTitleLimit: Int) = buildJsonObject {
-        snapshot(textLimit).forEach { (key, value) -> put(key, value) }
-        put("lookup", lookupTool.snapshot(lookupTitleLimit))
+        detailsTool.snapshot(textLimit)?.let { put("articleDetails", it) }
+        showCardsTool.displayed?.answer?.let { answer ->
+            put("shownKind", answer.kind.name)
+            put(
+                "shownArticleIds",
+                nanoJson.encodeToJsonElement(answer.articles.map { it.article.articleId }),
+            )
+        }
     }
 
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) =
-        if (snapshot.payload.startsWith("{")) {
-            ArticleReferences.from(snapshot)?.let { nanoJson.encodeToJsonElement(it.forPrompt()) }
-        } else {
-            nanoJson.encodeToJsonElement(
-                articleSearchHistory(
-                    listOf(AssistantHistoryTurn(question = "", reply = "", content = snapshot))
-                ).single().articles.map { it.copy(article = it.article.toModelArticle(textLimit)) }
-            )
-        }
-
-    override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
-        val selection = nanoJson.decodeFromJsonElement<ArticleSelection>(output)
-        if (kind == AssistantAnswerKind.NO_MATCH) {
-            require(tool.records.isNotEmpty())
-        }
-        val articles = selection.articles.distinctBy { it.articleId }.map { choice ->
-            require(choice.reason.length <= ArticleSearchLimits.REASON_CHARS)
-            RecommendedArticle(
-                article = tool.evidence.getValue(choice.articleId),
-                reason = choice.reason
-            )
-        }
-        val answer = ValidatedAssistantAnswer(
-            kind = kind, text = "", articles = articles, hadCandidates = tool.evidence.isNotEmpty(),
+        nanoJson.encodeToJsonElement(
+            boundedHistoryArticles(snapshot = snapshot, snippetChars = textLimit)
         )
-        val content = ArticleSearchContent.recommendations(answer)
-        return CapabilityResult(
-            content = content,
-            itemCount = answer.articles.size,
-        )
-    }
 
     companion object {
         fun create(
@@ -153,29 +124,186 @@ internal class ArticleSearchCapability private constructor(
                 is ArticleSearchContext -> context.snapshot().scope
                 else -> return null
             }
+            val timeZone = TimeZoneContext.System.currentTimeZone()
             val history = articleSearchHistory(request.history)
             val knownIds = history.flatMap { it.articles }.map { it.article.articleId }.toSet()
-            val references = latestArticleReferences(request)
+            val searchTool = SearchArticlesTool(
+                source = source,
+                scope = scope,
+                timeZone = timeZone,
+                historyIds = knownIds,
+            )
             return ArticleSearchCapability(
-                tool = SearchArticlesTool(
+                searchTool = searchTool,
+                detailsTool = GetArticleDetailsTool(
                     source = source,
                     scope = scope,
-                    timeZone = TimeZoneContext.System.currentTimeZone(),
-                    historyIds = knownIds,
+                    timeZone = timeZone,
                 ),
-                historyEvidence = articleHistoryEvidence(latest = references, history = history),
-                lookupTool = ArticleFieldLookup(
-                    source = source,
-                    scope = scope,
-                    references = references ?: ArticleReferences(items = emptyList()),
-                ),
+                showCardsTool = ShowArticleCardsTool(searchTool = searchTool),
+                historyEvidence = articleHistoryEvidence(request = request, history = history),
             )
         }
     }
 }
 
-@Serializable
-private data class ArticleSelection(val articles: List<ArticleRecommendation>)
+/** Stateless batch read of current title, sanitized source name and local publication date. */
+internal class GetArticleDetailsTool(
+    private val source: LocalArticleSearchRepository,
+    private val scope: ArticleSearchScope,
+    private val timeZone: TimeZone = TimeZoneContext.System.currentTimeZone(),
+) : Tool<ArticleDetailsRequest, JsonObject>(
+    argsType = typeToken<ArticleDetailsRequest>(),
+    resultType = typeToken<JsonObject>(),
+    name = "get_article_details",
+    description = "Read current title, source name and publication date (YYYY-MM-DD) for 1..${ArticleSearchLimits.RECOMMENDATIONS} articleIds in scope.",
+), AdmittingTool {
+    private data class Detail(
+        val articleId: String,
+        val found: Boolean,
+        val title: String? = null,
+        val source: String? = null,
+        val date: String? = null,
+    ) {
+        fun toJson(titleLimit: Int, sourceLimit: Int): JsonObject = buildJsonObject {
+            put("articleId", articleId)
+            put("status", if (found) "FOUND" else "ARTICLE_UNAVAILABLE")
+            title?.let { put("title", it.forArticlePrompt(titleLimit)) }
+            source?.let { put("source", it.forArticlePrompt(sourceLimit)) }
+            date?.let { put("date", it) }
+        }
+    }
+
+    private val fetched = linkedMapOf<String, Detail>()
+
+    override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? =
+        admitToolArgs<ArticleDetailsRequest>(
+            expectedTool = name,
+            call = call,
+            validate = ::validateArgs,
+        )
+
+    override suspend fun execute(args: ArticleDetailsRequest): JsonObject {
+        try {
+            validateArgs(args)
+        } catch (_: IllegalArgumentException) {
+            fail("INVALID_ARGUMENT")
+        }
+        val ids = args.articleIds.distinct()
+        val rows = try {
+            source.records(scope = scope, articleIds = ids).associateBy { it.articleId }
+        } catch (error: AssistantException) {
+            fail(error.error.toString())
+        }
+        val results = ids.map { id ->
+            val row = rows[id]
+            val detail = if (row == null) {
+                Detail(articleId = id, found = false)
+            } else {
+                val title = row.title
+                    ?.takeIf(String::isNotBlank)
+                    ?.forArticlePrompt(ArticleSearchLimits.TITLE_INPUT_CHARS)
+                    ?.let(::normalizeArticleTitle)
+                    ?.takeIf(String::isNotBlank)
+                val sourceName = row.sourceNickname?.takeIf(String::isNotBlank) ?: row.sourceTitle
+                val sanitizedSource = sourceName
+                    ?.plainFeedText()
+                    ?.toModelFeedText(limit = AssistantLimits.REPLY_CHARS)
+                    ?.takeIf(String::isNotBlank)
+                val date = row.dateMillis?.let { millis ->
+                    Instant.fromEpochMilliseconds(millis)
+                        .toLocalDateTime(timeZone).date.toString()
+                }
+                Detail(
+                    articleId = id,
+                    found = true,
+                    title = title,
+                    source = sanitizedSource,
+                    date = date,
+                )
+            }
+            fetched.remove(id)
+            fetched[id] = detail
+            if (fetched.size > ArticleSearchLimits.CANDIDATES) {
+                fetched.remove(fetched.keys.first())
+            }
+            detail.toJson(
+                titleLimit = AssistantLimits.REPLY_CHARS,
+                sourceLimit = AssistantLimits.REPLY_CHARS,
+            )
+        }
+        return buildJsonObject {
+            put("articles", JsonArray(results))
+        }
+    }
+
+    fun snapshot(textLimit: Int): JsonArray? {
+        if (fetched.isEmpty()) return null
+        val limit = if (textLimit == 0) {
+            ArticleSearchLimits.RECOMMENDATIONS
+        } else {
+            ArticleSearchLimits.CANDIDATES
+        }
+        val titleLimit = if (textLimit == 0) 80 else textLimit
+        val sourceLimit = if (textLimit == 0) 40 else textLimit
+        return JsonArray(
+            fetched.values.toList().takeLast(limit).map {
+                it.toJson(titleLimit = titleLimit, sourceLimit = sourceLimit)
+            }
+        )
+    }
+
+    private fun validateArgs(args: ArticleDetailsRequest) {
+        require(args.articleIds.isNotEmpty() && args.articleIds.size <= ArticleSearchLimits.RECOMMENDATIONS)
+        require(args.articleIds.all { it.isNotBlank() && it.length <= 256 })
+    }
+}
+
+private class ShowArticleCardsTool(
+    private val searchTool: SearchArticlesTool,
+) : Tool<ShowArticleCardsRequest, JsonObject>(
+    argsType = typeToken<ShowArticleCardsRequest>(),
+    resultType = typeToken<JsonObject>(),
+    name = "show_article_cards",
+    description = "Display clickable article cards from this turn's search_articles results (up to ${ArticleSearchLimits.RECOMMENDATIONS} items, optional reason up to ${ArticleSearchLimits.REASON_CHARS} characters). Pass an empty list only after a completed search with no matches.",
+), AdmittingTool {
+    var displayed: ArticleSearchContent? = null
+        private set
+
+    override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? =
+        admitToolArgs<ShowArticleCardsRequest>(expectedTool = name, call = call)
+
+    override suspend fun execute(args: ShowArticleCardsRequest): JsonObject {
+        val selected = args.articles.distinctBy { it.articleId }
+        if (selected.size > ArticleSearchLimits.RECOMMENDATIONS) fail("TOO_MANY_ITEMS")
+        if (selected.any { it.reason.length > ArticleSearchLimits.REASON_CHARS }) {
+            fail("REASON_TOO_LONG")
+        }
+        if (selected.isEmpty() && searchTool.records.isEmpty()) fail("SEARCH_REQUIRED")
+        val recommended = selected.map { choice ->
+            val article = searchTool.evidence[choice.articleId] ?: fail("UNKNOWN_ARTICLE_ID")
+            RecommendedArticle(article = article, reason = choice.reason)
+        }
+        val kind = if (recommended.isEmpty()) {
+            AssistantAnswerKind.NO_MATCH
+        } else {
+            AssistantAnswerKind.RESULTS
+        }
+        displayed = ArticleSearchContent.recommendations(
+            ValidatedAssistantAnswer(
+                kind = kind,
+                text = "",
+                articles = recommended,
+                hadCandidates = searchTool.evidence.isNotEmpty(),
+            )
+        )
+        return buildJsonObject {
+            put("status", "SHOWN")
+            if (recommended.isEmpty()) put("kind", kind.name)
+            put("count", recommended.size)
+        }
+    }
+}
 
 internal actual val articleSearchRuntimeModule = module {
     single<KoogCapabilityFactory>(named(ArticleSearchContent.CAPABILITY_ID)) {
@@ -183,7 +311,7 @@ internal actual val articleSearchRuntimeModule = module {
         KoogCapabilityFactory { request ->
             ArticleSearchCapability.create(
                 source = source,
-                request = request
+                request = request,
             )
         }
     }

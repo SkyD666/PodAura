@@ -2,25 +2,20 @@ package com.skyd.podaura.nano.capabilities.feeds
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.agents.core.tools.fail
-import ai.koog.prompt.message.MessagePart
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.api.model.repository.IFeedGroupRepository
 import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.nano.capabilities.SubscriptionTargetSource
 import com.skyd.podaura.nano.capabilities.agreedTargets
-import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantException
-import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.runtime.AppActionTool
 import com.skyd.podaura.nano.runtime.CapabilityGuide
-import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
@@ -82,25 +77,14 @@ private class FeedManagementCapability(
         Use outcome and fieldErrors. For clearing, omitted options inherit current preferences. Overrides apply once.
         Use preview_feed_removal to preview CLEAR_ARTICLES, DELETE_FEED or DELETE_GROUP. CONFIRMATION_REQUIRED is a preview; explain its target, effects and counts. Deleting feeds bypasses article protections.
         Use respond_to_feed_removal with the preview reference only for the user's later confirmation or cancellation.
+        Report these operations in plain text.
     """.trimIndent()
-    override val selectionInstructions = "Report these operations in plain text. Omit $id from outputs."
-    override val selectionSchema = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-    }
 
-    override fun admit(call: MessagePart.Tool.Call) = null
     override fun snapshot(textLimit: Int) = buildJsonObject {
         evidence.snapshot(textLimit).forEach { (key, value) -> put(key, value) }
         reads.groups?.let { put("groupPage", it) }
         reads.protection?.let { put("articleProtection", it) }
         reads.failures?.let { put("refreshFailures", it) }
-    }
-    override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) = null
-
-    override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
-        require(output.isEmpty())
-        return CapabilityResult(itemCount = 0)
     }
 }
 

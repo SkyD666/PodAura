@@ -44,7 +44,7 @@ class FeedSearchRuntimeTest {
     fun displaysTheSearchSnapshotWithoutSendingSubscriptionUrls() = runTest { withContext(Dispatchers.Default) {
         val catalog = Feeds()
         val articles = RecordingCatalog()
-        val script = HttpScript(feedCall(), chatCompletion(""), selection())
+        val script = HttpScript(feedCall(), showFeedCardsCall("show-1"), chatCompletion(""))
         val events = runtime(script, catalog, articles).run(AssistantTurnRequest("找一下我添加的音乐订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertTrue(articles.queries.isEmpty())
@@ -74,11 +74,12 @@ class FeedSearchRuntimeTest {
         assertFalse(script.requests.toString().contains("private-token"))
         assertFalse(content.historySnapshot().payload.contains(URL))
         val tools = script.requests.first().getValue("tools").jsonArray
-        assertEquals(setOf("search_articles", "lookup_article_field", "search_feeds"), tools.map {
-            it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
-        }.toSet())
+        assertEquals(
+            setOf("search_articles", "get_article_details", "show_article_cards", "search_feeds", "show_feed_cards"),
+            tools.map { it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content }.toSet(),
+        )
 
-        val followup = HttpScript(feedCall(), chatCompletion(""), selection())
+        val followup = HttpScript(feedCall(), showFeedCardsCall("show-2"), chatCompletion(""))
         val spoken = "我找到了每周更新的音乐订阅。"
         val request = ConversationGeneration().request(
             turns = listOf(restore(content, spoken)),
@@ -114,8 +115,8 @@ class FeedSearchRuntimeTest {
             val cards = (1..20).joinToString { """{"feedId":"feed-$it"}""" }
             val script = HttpScript(
                 feedCall(),
+                chatToolCalls("show_feed_cards", "show" to """{"feeds":[$cards]}"""),
                 chatCompletion(""),
-                chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"feeds":{"feeds":[$cards]}}}"""),
             )
             val events = runtime(script, catalog)
                 .run(request = AssistantTurnRequest("音乐订阅"), connection = testConnection()).toList()
@@ -151,37 +152,62 @@ class FeedSearchRuntimeTest {
         val articles = RecordingCatalog()
         val script = HttpScript(
             chatToolCalls("search_articles", "a" to "{}"),
-            chatToolCalls("search_feeds", *(1..AssistantLimits.MODEL_CALLS).map { "feed-$it" to "{}" }.toTypedArray()),
-            chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matches"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}}}"""),
+            chatToolCalls("search_feeds", "f" to "{}"),
+            chatToolCalls("show_article_cards", "sa" to """{"articles":[{"articleId":"a","reason":"Matches"}]}"""),
+            chatToolCalls("show_feed_cards", "sf" to """{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}"""),
+            chatCompletion("Found both."),
         )
         val events = runtime(script, feeds, articles).run(AssistantTurnRequest("查找文章和订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertEquals(1, articles.queries.size)
-        assertEquals(AssistantLimits.MODEL_CALLS - 1, feeds.queries.size)
+        assertEquals(1, feeds.queries.size)
         val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as AssistantReplyContent
         assertEquals(2, content.parts.size)
         assertFalse(content.historySnapshot().payload.contains(URL))
+
+        // Shared budget across search_articles and search_feeds caps total calls at MODEL_CALLS.
+        val budgetedFeeds = Feeds()
+        val budgetedArticles = RecordingCatalog()
+        val budgetScript = HttpScript(
+            chatToolCalls("search_articles", "a" to "{}"),
+            chatToolCalls("search_feeds", *(1..AssistantLimits.MODEL_CALLS).map { "feed-$it" to "{}" }.toTypedArray()),
+            chatCompletion("Done."),
+        )
+        val budgetEvents = runtime(budgetScript, budgetedFeeds, budgetedArticles)
+            .run(AssistantTurnRequest("查找文章和订阅"), testConnection()).toList()
+        assertEquals(AssistantRunEvent.Completed, budgetEvents.last())
+        assertEquals(1, budgetedArticles.queries.size)
+        assertEquals(AssistantLimits.MODEL_CALLS - 1, budgetedFeeds.queries.size)
     } }
 
     @Test
     fun aQuestionCanShowAVerifiedFeedCardAfterAnInvalidReference() = runTest {
         withContext(Dispatchers.Default) {
-            val kind = "CLARIFICATION"
-            fun ask(id: String) = chatCompletion("""{"kind":"$kind","text":"Which feed?","outputs":{"feeds":{"feeds":[{"feedId":"$id"}]}}}""")
-            val phantomArticleCard = chatCompletion("""{"kind":"$kind","text":"Unverified empty card","outputs":{"feeds":{"feeds":[{"feedId":"feed-1"}]},"articles":{"articles":[]}}}""")
-            val script = HttpScript(feedCall(), ask("unknown"), phantomArticleCard, ask("feed-1"))
+            val script = HttpScript(
+                feedCall(),
+                showFeedCardsCall("bad-feed", "unknown"),
+                chatToolCalls("show_article_cards", "phantom-article" to """{"articles":[]}"""),
+                showFeedCardsCall("ok-feed", "feed-1"),
+                chatCompletion("Which feed?"),
+            )
             val events = runtime(script, Feeds()).run(request = AssistantTurnRequest("Which one?"), connection = testConnection()).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
-            val reply = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as AssistantReplyContent
-            assertEquals(AssistantAnswerKind.CLARIFICATION, reply.kind)
-            assertEquals("Which feed?", reply.text)
-            assertEquals("feed-1", (reply.parts.single() as FeedSearchContent).feeds.single().feed.feedId)
+            assertTrue("UNKNOWN_FEED_ID" in script.requests[2].toString())
+            assertTrue("SEARCH_REQUIRED" in script.requests[3].toString())
+            assertEquals("Which feed?", events.filterIsInstance<AssistantRunEvent.ReplyDelta>().joinToString("") { it.text })
+            val feedCard = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as FeedSearchContent
+            assertEquals("feed-1", feedCard.feeds.single().feed.feedId)
         }
     }
 
     @Test
     fun invalidCardIdsCanBeDroppedInFavorOfAPlainReply() = runTest { withContext(Dispatchers.Default) {
-        val script = HttpScript(feedCall(), selection("not-found"), selection("also-invalid"), chatCompletion("Which feed?"))
+        val script = HttpScript(
+            feedCall(),
+            showFeedCardsCall("bad-1", "not-found"),
+            showFeedCardsCall("bad-2", "also-invalid"),
+            chatCompletion("Which feed?"),
+        )
         val events = runtime(script, Feeds()).run(request = AssistantTurnRequest("订阅"), connection = testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         val answer = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as AssistantReplyContent
@@ -191,8 +217,11 @@ class FeedSearchRuntimeTest {
 
     @Test
     fun emptySearchesAreNoMatchAndDatabaseFailuresRemainErrors() = runTest { withContext(Dispatchers.Default) {
-        val emptyScript = HttpScript(chatToolCalls("search_feeds", "1" to "{}", "2" to "{}", "3" to "{}"),
-            chatCompletion("""{"kind":"NO_MATCH","text":"","outputs":{"feeds":{"feeds":[]}}}"""))
+        val emptyScript = HttpScript(
+            chatToolCalls("search_feeds", "1" to "{}", "2" to "{}", "3" to "{}"),
+            chatToolCalls("show_feed_cards", "show" to """{"feeds":[]}"""),
+            chatCompletion(""),
+        )
         val events = runtime(emptyScript, Feeds(empty = true)).run(AssistantTurnRequest("订阅"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, events.last())
         val empty = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as FeedSearchContent
@@ -205,6 +234,27 @@ class FeedSearchRuntimeTest {
         assertTrue(FeedSearchError.LOCAL_SEARCH.name in failureScript.requests.last().toString())
         assertEquals(AssistantRunEvent.Completed, failed.last())
 
+        val tooMany = (1..21).joinToString { """{"feedId":"feed-$it"}""" }
+        val longReason = "r".repeat(121)
+        val boundsScript = HttpScript(
+            chatToolCalls("show_feed_cards", "before-search" to """{"feeds":[]}"""),
+            feedCall(),
+            chatToolCalls(
+                "show_feed_cards",
+                "malformed" to "{",
+                "too-many" to """{"feeds":[$tooMany]}""",
+                "long-reason" to """{"feeds":[{"feedId":"feed-1","reason":"$longReason"}]}""",
+            ),
+            chatCompletion("Done."),
+        )
+        val boundsEvents = runtime(boundsScript, Feeds())
+            .run(AssistantTurnRequest("订阅"), testConnection()).toList()
+        assertEquals(AssistantRunEvent.Completed, boundsEvents.last())
+        assertTrue("SEARCH_REQUIRED" in boundsScript.requests[1].toString())
+        val lastPrompt = boundsScript.requests[3].toString()
+        assertTrue("INVALID_ARGUMENT" in lastPrompt)
+        assertTrue("TOO_MANY_ITEMS" in lastPrompt)
+        assertTrue("REASON_TOO_LONG" in lastPrompt)
     } }
 
     @Test
@@ -239,8 +289,8 @@ class FeedSearchRuntimeTest {
     fun feedToolAlsoWorksThroughResponsesEndpoint() = runTest { withContext(Dispatchers.Default) {
         val script = HttpScript(
             responsesReply(responsesCall("f", name = "search_feeds")),
-            responsesReply(responsesMessage("")),
-            responsesReply(responsesMessage("""{"kind":"RESULTS","text":"","outputs":{"feeds":{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}}}""")),
+            responsesReply(responsesCall("s", """{"feeds":[{"feedId":"feed-1","reason":"Matches"}]}""", "show_feed_cards")),
+            responsesReply(responsesMessage("Found your music feed.")),
         )
         val runtime = KoogAssistantRuntime(testCapabilities(LocalArticleSearchRepository(RecordingCatalog()),
             LocalFeedSearchRepository(Feeds())), script::client)
@@ -248,6 +298,8 @@ class FeedSearchRuntimeTest {
         assertEquals(AssistantRunEvent.Completed, events.last())
         assertTrue(script.paths.all { it == "/v1/responses" })
         assertFalse(script.requests.toString().contains(URL))
+        val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as FeedSearchContent
+        assertEquals("feed-1", content.feeds.single().feed.feedId)
     } }
 
     private fun restore(content: FeedSearchContent, reply: String): AssistantSessionTurn {
@@ -269,8 +321,9 @@ class FeedSearchRuntimeTest {
             script::client)
 
     private fun feedCall() = chatToolCalls("search_feeds", "f" to "{\"keywords\":[\"music\"]}")
-    private fun selection(id: String = "feed-1") = chatCompletion(
-        """{"kind":"RESULTS","text":"","outputs":{"feeds":{"feeds":[{"feedId":"$id","reason":"Music discussions"}]}}}"""
+    private fun showFeedCardsCall(callId: String, id: String = "feed-1") = chatToolCalls(
+        "show_feed_cards",
+        callId to """{"feeds":[{"feedId":"$id","reason":"Music discussions"}]}""",
     )
 
     private class Feeds(val empty: Boolean = false, val fail: Boolean = false) : StubFeedRepository() {

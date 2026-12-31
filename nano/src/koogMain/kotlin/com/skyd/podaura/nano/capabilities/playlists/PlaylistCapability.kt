@@ -1,8 +1,6 @@
 package com.skyd.podaura.nano.capabilities.playlists
 
 import ai.koog.agents.core.tools.Tool
-import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.structure.json.JsonStructure
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.repository.IPlayerController
 import com.skyd.podaura.api.model.repository.IPlaylistRepository
@@ -10,27 +8,20 @@ import com.skyd.podaura.api.model.repository.PlaylistPlayResult
 import com.skyd.podaura.nano.capabilities.ArticleTargetContext
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.capabilities.ArticleTargets
-import com.skyd.podaura.nano.core.AssistantAnswerKind
+import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.runtime.CapabilityGuide
-import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
-import com.skyd.podaura.nano.runtime.nanoJson
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
-
-@Serializable
-private data class PlaylistOutput(val reference: String? = null)
 
 internal class PlaylistCapability(
     repository: IPlaylistRepository,
@@ -75,26 +66,20 @@ internal class PlaylistCapability(
         },
         initiallyLoaded = evidence != null && evidence.currentTurnId in evidence.recent,
     )
-    override val selectionSchema = JsonStructure.create<PlaylistOutput>().schema.schema
     override val instructions = if (actionTools.isNotEmpty()) {
         """
         Use edit_playlist_items with action=CREATE to create and fill a playlist in one call. If unnamed, you may infer a short title in the user's language.
         Include all requested episodes. Match recommendationPositions to playlists.recommendations. For titles alone, use search_articles if available to recover articleIds. Clarify uncertain matches.
         Use manage_playlist for RENAME, PLAY, SORT_LISTS and MOVE_LIST.
         Use preview_playlist_removal for DELETE and CLEAR. Call respond_to_playlist_removal with confirm=true only after explicit user consent in a later message, or confirm=false to cancel.
-        ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may have succeeded. Retry only on a new user request.
+        Distinguish added, existing and skipped episodes. Only ${PlaylistPlayResult.STARTED.name} confirms playback; ${PlaylistPlayResult.UNAVAILABLE.name} and ${PlaylistPlayResult.ENDED_BEFORE_START.name} indicate failure. Playback may still start after ${PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name}; ${PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name} means the track was missing. ${PlaylistOutcome.EDIT_OUTCOME_UNKNOWN.name} means creation may have succeeded; retry only on a new user request.
+        Edit and confirmation tools show an openable card automatically; pass showCard=true to read_playlists when showing a list or queue card.
         """.trimIndent()
     } else {
-        "Use read_playlists to inspect saved lists, the queue or earlier cards."
+        "Use read_playlists to inspect saved lists, the queue or earlier cards; pass showCard=true to display a clickable card."
     }
-    override val selectionInstructions = """
-        Distinguish added, existing and skipped episodes.
-        Only ${PlaylistPlayResult.STARTED.name} confirms playback. ${PlaylistPlayResult.UNAVAILABLE.name} and ${PlaylistPlayResult.ENDED_BEFORE_START.name} indicate failure. Playback may still start after ${PlaylistOutcome.PLAYBACK_OUTCOME_UNKNOWN.name}. ${PlaylistOutcome.REQUESTED_START_UNAVAILABLE.name} means the track was missing.
-        After creation, use the receipt's reference for an openable card. Reads and confirmations also use reference. Omit cards with displayError. For NO_MATCH use {}.
-        {"kind":"RESULTS","text":"","outputs":{"$id":{"reference":"<reference>"}}}
-    """.trimIndent()
 
-    override fun admit(call: MessagePart.Tool.Call) = null
+    override fun displayedContent(): List<AssistantContent> = tool.displayedCards()
 
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) =
         JsonPrimitive(snapshot.summary.take(AssistantLimits.HISTORY_REPLY_CHARS))
@@ -152,19 +137,6 @@ internal class PlaylistCapability(
                 })
             }
         })
-    }
-
-    override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
-        val reference = nanoJson.decodeFromJsonElement<PlaylistOutput>(output).reference
-        if (kind == AssistantAnswerKind.NO_MATCH) {
-            require(reference == null)
-            return CapabilityResult(itemCount = 0)
-        }
-        val card = checkNotNull(tool.display(checkNotNull(reference)))
-        return CapabilityResult(
-            content = card,
-            itemCount = 1,
-        )
     }
 }
 

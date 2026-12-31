@@ -88,6 +88,6 @@ internal class CapabilityCatalog(val all: List<KoogCapability>) {
         val owner = owners[call.tool] ?: return null
         // A model that already knows an installed tool can use it without a discovery round trip.
         load(owner)
-        return owner.admit(call)
+        return (toolsByName[call.tool] as? AdmittingTool)?.admit(call)
     }
 }

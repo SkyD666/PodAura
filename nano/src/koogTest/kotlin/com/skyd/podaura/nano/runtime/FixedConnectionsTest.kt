@@ -21,7 +21,7 @@ class FixedConnectionsTest {
     fun parallelRunsUseExplicitConnectionsWithoutReadingTheVerificationConfiguration() = runTest {
         withContext(Dispatchers.Default) {
             val scripts = List(2) {
-                HttpScript(chatCompletion("""{"kind":"CLARIFICATION","text":"What topic?","outputs":{}}"""))
+                HttpScript(chatCompletion("What topic?"))
             }
             val connections = listOf(
                 AssistantConnection("https://first.example/one/", "first-model", TEST_KEY),

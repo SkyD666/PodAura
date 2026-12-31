@@ -60,8 +60,11 @@ class KoogArticleSearchRuntimeTest {
     @Test
     fun chatCompletionsPresentsTheSelectedSearchSnapshot() = runTest { withContext(Dispatchers.Default) {
         val catalog = RecordingCatalog()
-        val script = HttpScript(toolCalls("s1" to "{}"), completion(""),
-            selection("a", text = "Found one."))
+        val script = HttpScript(
+            toolCalls("s1" to "{}"),
+            showCardsCall("c1", "a"),
+            completion("Found one."),
+        )
         val events = script.assistant(catalog).run(AssistantTurnRequest("Find local articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(1, catalog.queries.size)
         assertEquals(ArticleSearchScope.All, catalog.scope)
@@ -69,7 +72,7 @@ class KoogArticleSearchRuntimeTest {
         assertTrue(catalog.queries.last().keywords.isEmpty())
         assertEquals(3, script.requests.size)
         assertTrue(script.paths.all { it == "/gateway/v1/chat/completions" })
-        assertTrue(script.requests.all { it["response_format"] == null }) // Manual schema; no unverified native capability.
+        assertTrue(script.requests.all { it["response_format"] == null })
         assertTrue(script.requests.first().containsKey("tools"))
         assertTrue(script.requests.last().getValue("tools").jsonArray.isNotEmpty())
         val toolResult = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
@@ -102,8 +105,11 @@ class KoogArticleSearchRuntimeTest {
             )).historySnapshot()!!
             val foreign = AssistantHistorySnapshot("other-capability", "Other summary", "foreign private payload")
             val scope = ArticleSearchScope.Restricted(feedUrls = setOf("authorized"))
-            val script = HttpScript(toolCalls("1" to "{\"withinArticleIds\":[\"a\"]}"), completion(""),
-                selection("a", text = "Found one."))
+            val script = HttpScript(
+                toolCalls("1" to "{\"withinArticleIds\":[\"a\"]}"),
+                showCardsCall("2", "a"),
+                completion("Found one."),
+            )
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest(
                 "Search these articles again", context = ArticleSearchContext(scope), history = listOf(
@@ -150,14 +156,14 @@ class KoogArticleSearchRuntimeTest {
     }
 
     @Test
-    fun cardOnlyReplyUsesTheToolSnapshotWithoutAnotherRequest() = runTest { withContext(Dispatchers.Default) {
+    fun cardOnlyReplyAcceptsEmptyProseAfterShowArticleCards() = runTest { withContext(Dispatchers.Default) {
         val catalog = RecordingCatalog()
-        val script = HttpScript(toolCalls("1" to "{}"), selection("a"))
+        val script = HttpScript(toolCalls("1" to "{}"), showCardsCall("2", "a"), completion(""))
         val events = script.assistant(catalog).run(AssistantTurnRequest("Show the card"), testConnection()).toList()
         val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as ArticleSearchContent
         assertEquals("Local title", content.answer!!.articles.single().article.title)
         assertEquals(1, catalog.queries.size)
-        assertEquals(2, script.requests.size)
+        assertEquals(3, script.requests.size)
         assertTrue(events.none { it is AssistantRunEvent.ReplyDelta })
         assertEquals(AssistantRunEvent.Completed, events.last())
     } }
@@ -165,8 +171,12 @@ class KoogArticleSearchRuntimeTest {
     @Test
     fun reasoningIsRetainedInToolExchangeButExcludedFromFinalPromptsAndUi() = runTest { withContext(Dispatchers.Default) {
         val reasoning = "Internal reasoning required by the compatible service"
-        val script = HttpScript(toolCalls("s1" to "{}", reasoning = reasoning), completion(""),
-            selection("a", text = "Found one."))
+        val script = HttpScript(
+            toolCalls("s1" to "{}", reasoning = reasoning),
+            completion(""),
+            showCardsCall("c1", "a"),
+            completion("Found one."),
+        )
         val events = script.assistant(RecordingCatalog()).run(AssistantTurnRequest("Find local articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         val assistantMessage = script.requests[1].getValue("messages").jsonArray.map { it.jsonObject }
             .single { it["role"] == JsonPrimitive("assistant") }
@@ -184,7 +194,7 @@ class KoogArticleSearchRuntimeTest {
         val catalog = RecordingCatalog()
         val script = HttpScript(
             toolCalls(*((1 until AssistantLimits.MODEL_CALLS).map { "bad-$it" to "{" } + listOf("valid" to "{}", "excess" to "{}")).toTypedArray()),
-            selection("a", text = "Found one."),
+            completion("Found one."),
         )
         val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(1, catalog.queries.size)
@@ -212,15 +222,26 @@ class KoogArticleSearchRuntimeTest {
     } }
 
     @Test
-    fun invalidSelectionsAllowAnotherSearchOrAReply() = runTest { withContext(Dispatchers.Default) {
-        val repaired = HttpScript(toolCalls("1" to "{}"), completion(""), selection("invented"), selection("a", text = "Found one."))
+    fun invalidCardSelectionReturnsToolErrorAndAllowsAnotherSearchOrRetry() = runTest { withContext(Dispatchers.Default) {
+        val repaired = HttpScript(
+            toolCalls("1" to "{}"),
+            showCardsCall("2", "invented"),
+            showCardsCall("3", "a"),
+            completion("Found one."),
+        )
         val good = repaired.assistant(RecordingCatalog()).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.testConnection()).toList()
         assertEquals(AssistantRunEvent.Completed, good.last())
         assertEquals(4, repaired.requests.size)
-        assertTrue(repaired.requests[3].getValue("tools").jsonArray.isNotEmpty())
+        assertTrue("UNKNOWN_ARTICLE_ID" in repaired.requests[2].toString())
+        val content = good.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as ArticleSearchContent
+        assertEquals("a", content.answer!!.articles.single().article.articleId)
+
         val retry = HttpScript(
-            toolCalls("1" to "{}"), selection("invented"), selection("another-invented"),
-            toolCalls("2" to "{}"), selection("a", text = "Checked again."),
+            toolCalls("1" to "{}"),
+            showCardsCall("2", "invented"),
+            toolCalls("3" to "{}"),
+            showCardsCall("4", "a"),
+            completion("Checked again."),
         )
         val catalog = RecordingCatalog()
         val result = retry.assistant(catalog).run(request = AssistantTurnRequest("Find articles"), connection = testConnection()).toList()
@@ -228,6 +249,37 @@ class KoogArticleSearchRuntimeTest {
         assertEquals("Checked again.", result.filterIsInstance<AssistantRunEvent.ReplyDelta>().single().text)
         assertEquals(AssistantRunEvent.Completed, result.last())
     } }
+
+    @Test
+    fun showArticleCardsEnforcesBoundsAndSupportsNoMatchAfterSearch() = runTest {
+        withContext(Dispatchers.Default) {
+            val tooMany = (1..21).joinToString { """{"articleId":"a$it"}""" }
+            val longReason = "r".repeat(121)
+            val script = HttpScript(
+                toolCalls("search" to "{}"),
+                chatToolCalls(
+                    "show_article_cards",
+                    "malformed" to "{",
+                    "too-many" to """{"articles":[$tooMany]}""",
+                    "long-reason" to """{"articles":[{"articleId":"a","reason":"$longReason"}]}""",
+                    "no-match" to """{"articles":[]}""",
+                ),
+                completion("No matching episodes found."),
+            )
+            val events = script.assistant(RecordingCatalog())
+                .run(AssistantTurnRequest("Find non-existent topic"), testConnection())
+                .toList()
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            val toolResults = script.requests[2].toString()
+            assertTrue("INVALID_ARGUMENT" in toolResults)
+            assertTrue("TOO_MANY_ITEMS" in toolResults)
+            assertTrue("REASON_TOO_LONG" in toolResults)
+            val card = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as ArticleSearchContent
+            assertEquals(AssistantAnswerKind.NO_MATCH, card.answer?.kind)
+            assertTrue(card.answer?.articles.orEmpty().isEmpty())
+            assertTrue(card.answer?.hadCandidates == true)
+        }
+    }
 
     @Test
     fun authenticationErrorIsSanitizedAndNeverRetried() = runTest { withContext(Dispatchers.Default) {
@@ -311,10 +363,17 @@ internal fun HttpScript.assistant(catalog: RecordingCatalog) =
 private fun toolCalls(vararg calls: Pair<String, String>, reasoning: String? = null) =
     chatToolCalls("search_articles", *calls, reasoning = reasoning)
 
-private fun selection(id: String, text: String = "") = completion(buildJsonObject {
-    put("kind", "RESULTS"); put("text", text)
-    put("outputs", buildJsonObject { put("articles", buildJsonObject {
-        put("articles", buildJsonArray { add(buildJsonObject { put("articleId", id); put("reason", "Matches the request.") }) })
-    }) })
-}.toString())
+private fun showCardsCall(callId: String, vararg ids: String) = chatToolCalls(
+    "show_article_cards",
+    callId to buildJsonObject {
+        put("articles", buildJsonArray {
+            ids.forEach { id ->
+                add(buildJsonObject {
+                    put("articleId", id)
+                    put("reason", "Matches the request.")
+                })
+            }
+        })
+    }.toString(),
+)
 

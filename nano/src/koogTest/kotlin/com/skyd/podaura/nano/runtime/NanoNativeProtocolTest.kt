@@ -89,8 +89,7 @@ class NanoNativeProtocolTest {
 
     @Test
     fun geminiReturnsAnExplanationInOneRequestAndKeepsThoughtsPrivate() = nativeTest {
-        val answer = """{"kind":"UNSUPPORTED","text":"I can help you find podcasts.","outputs":{}}"""
-        val parts = """[{"text":"private","thought":true},{"text":${nanoJson.encodeToString(answer)}}]"""
+        val parts = """[{"text":"private","thought":true},{"text":"I can help you find podcasts."}]"""
         val script = NativeScript(
             protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
             replies = listOf(HttpReply(gemini(parts))),
@@ -110,7 +109,6 @@ class NanoNativeProtocolTest {
 
     @Test
     fun nativeRunsUseIndependentFixedConnectionsAndTheSameTransportAsProbes() = nativeTest {
-        val clarification = """{"kind":"CLARIFICATION","text":"What topic?","outputs":{}}"""
         val scripts = listOf(
             NativeScript(
                 protocol = AssistantProtocol.ANTHROPIC_MESSAGES,
@@ -118,7 +116,7 @@ class NanoNativeProtocolTest {
             ),
             NativeScript(
                 protocol = AssistantProtocol.GEMINI_GENERATE_CONTENT,
-                replies = listOf(HttpReply(geminiText(clarification))),
+                replies = listOf(HttpReply(geminiText("What topic?"))),
             ),
         )
         coroutineScope {

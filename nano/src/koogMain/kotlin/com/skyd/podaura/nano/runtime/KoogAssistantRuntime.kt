@@ -7,6 +7,7 @@ import ai.koog.agents.core.dsl.builder.strategy
 import ai.koog.agents.core.tools.ToolRegistry
 import ai.koog.prompt.dsl.emptyPrompt
 import ai.koog.prompt.message.MessagePart
+import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantConnection
 import com.skyd.podaura.nano.core.AssistantConnectionResult
 import com.skyd.podaura.nano.core.AssistantError
@@ -16,6 +17,7 @@ import com.skyd.podaura.nano.core.AssistantPhase
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantRuntime
 import com.skyd.podaura.nano.core.AssistantTurnRequest
+import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -70,8 +72,8 @@ internal class KoogAssistantRuntime(
         val result: MessagePart.Tool.Result,
     )
 
-    private data class StreamedValidatedReply(
-        val reply: ValidatedAssistantReply,
+    private data class StreamedFinalReply(
+        val text: String,
         val emittedText: String,
     )
 
@@ -101,8 +103,23 @@ internal class KoogAssistantRuntime(
             )
             var attempts = 0
             var repairGeneration = 0
-            val graph = strategy<String, StreamedValidatedReply>("nano") {
-                val useTools by node<String, StreamedValidatedReply?> {
+
+            fun acceptedReply(streamed: StreamedAssistantTurn): StreamedFinalReply? {
+                val response = streamed.message
+                val finished = response.finishReason == "stop" ||
+                        response.finishReason.equals("completed", ignoreCase = true)
+                val raw = response.textContent()
+                val hasDisplayedCards = catalog.loaded.any { it.displayedContent().isNotEmpty() }
+                if (!finished || raw.length > AssistantLimits.REPLY_CHARS) return null
+                if (raw.isBlank() && !hasDisplayedCards) return null
+                return StreamedFinalReply(
+                    text = raw.takeIf { it.isNotBlank() }.orEmpty(),
+                    emittedText = streamed.emittedText,
+                )
+            }
+
+            val graph = strategy<String, StreamedFinalReply>("nano") {
+                val useTools by node<String, StreamedFinalReply?> {
                     // Build initial and repair snapshots inside the same budget guard as requests.
                     var rebuild = true
                     while (attempts < AssistantLimits.MODEL_CALLS && executor.calls < AssistantLimits.MODEL_CALLS - 1) {
@@ -161,27 +178,7 @@ internal class KoogAssistantRuntime(
                         val response = streamed.message
                         val calls = response.parts.filterIsInstance<MessagePart.Tool.Call>()
                         if (calls.isEmpty()) {
-                            val finished = response.finishReason == "stop" ||
-                                    response.finishReason.equals("completed", ignoreCase = true)
-                            val raw = response.textContent()
-                            if (finished && raw.isNotBlank()) {
-                                try {
-                                    return@node StreamedValidatedReply(
-                                        reply = modelReply(raw = raw, active = catalog.loaded),
-                                        emittedText = streamed.emittedText,
-                                    )
-                                } catch (failure: AssistantException) {
-                                    if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
-                                    if (streamed.emittedText.isNotEmpty()) {
-                                        event(AssistantRunEvent.ReplyReset)
-                                    }
-                                    repairGeneration++
-                                    llm.writeSession {
-                                        appendPrompt { user("Invalid display reference or reply format. Tools remain available.") }
-                                    }
-                                    continue
-                                }
-                            }
+                            acceptedReply(streamed)?.let { return@node it }
                             if (streamed.emittedText.isNotEmpty()) {
                                 event(AssistantRunEvent.ReplyReset)
                             }
@@ -235,14 +232,13 @@ internal class KoogAssistantRuntime(
                                     current = it,
                                     results = results,
                                     refresh = catalog.revision != revision,
-                                    repair = repairGeneration > 0,
                                 )
                             }
                         }
                     }
                     null
                 }
-                val buildReply by node<StreamedValidatedReply?, StreamedValidatedReply> { directReply ->
+                val buildReply by node<StreamedFinalReply?, StreamedFinalReply> { directReply ->
                     if (directReply != null) return@node directReply
                     event(AssistantRunEvent.Progress(AssistantPhase.PROCESSING))
                     repeat(2) { attempt ->
@@ -276,22 +272,8 @@ internal class KoogAssistantRuntime(
                             }
                             throw failure
                         }
-                        val response = streamed.message
-                        val finished = response.finishReason == "stop" ||
-                                response.finishReason.equals("completed", ignoreCase = true)
-                        val raw = response.textContent()
-                        if (finished && raw.isNotBlank() && response.parts.none { it is MessagePart.Tool.Call }) {
-                            try {
-                                return@node StreamedValidatedReply(
-                                    reply = modelReply(
-                                        raw = raw,
-                                        active = catalog.loaded
-                                    ),
-                                    emittedText = streamed.emittedText,
-                                )
-                            } catch (failure: AssistantException) {
-                                if (failure.error != AssistantError.INVALID_OUTPUT) throw failure
-                            }
+                        if (streamed.message.parts.none { it is MessagePart.Tool.Call }) {
+                            acceptedReply(streamed)?.let { return@node it }
                         }
                         if (streamed.emittedText.isNotEmpty()) {
                             event(AssistantRunEvent.ReplyReset)
@@ -322,19 +304,18 @@ internal class KoogAssistantRuntime(
             } finally {
                 agent.close()
             }
-            val reply = validated.reply
-            val reference = catalog.loaded.firstNotNullOfOrNull { capability ->
-                capability.replyReference(
-                    kind = reply.kind,
-                    displayed = reply.results[capability.id]?.content
-                )
-            }
-            val finalText = reply.text.takeIf { it.isNotBlank() }.orEmpty()
+            val finalText = validated.text
             if (validated.emittedText != finalText) {
                 if (validated.emittedText.isNotEmpty()) event(AssistantRunEvent.ReplyReset)
                 if (finalText.isNotEmpty()) event(AssistantRunEvent.ReplyDelta(finalText))
             }
-            event(AssistantRunEvent.ContentReady(reply.content(reference)))
+            val parts = catalog.loaded.flatMap { it.displayedContent() }
+            val content = parts.singleOrNull() ?: AssistantReplyContent(
+                parts = parts,
+                kind = AssistantAnswerKind.RESULTS,
+                text = finalText,
+            )
+            event(AssistantRunEvent.ContentReady(content))
         }
     }
 }

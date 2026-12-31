@@ -24,6 +24,7 @@ internal data class PlaylistLookup(
     val cardId: String? = null,
     val reference: String? = null,
     val offset: Int? = null,
+    val showCard: Boolean = false,
 )
 
 internal class ReadPlaylistsTool(
@@ -37,12 +38,18 @@ internal class ReadPlaylistsTool(
     description = """
         List saved playlists, read one by exact name or playlistId, or read the queue (queue=true).
         Open an earlier turn's card by turnId (and optional cardId). Page a read or edit receipt by reference and offset=nextOffset.
+        Set showCard=true to display a clickable playlist or queue card in this reply.
     """.trimIndent(),
 ) {
     val dataByRef = mutableMapOf<String, PlaylistDataForAssistant>()
     val verifiedArticles = evidence?.verifiedArticles ?: mutableMapOf()
     private val listings = mutableMapOf<String, PlaylistCard>()
     private val displayCards = mutableMapOf<String, PlaylistCard>()
+    private val displayedEdits = linkedMapOf<String, PlaylistCard>()
+    private var explicitReadCard: PlaylistCard? = null
+
+    fun displayedCards(): List<PlaylistCard> =
+        explicitReadCard?.let(::listOf) ?: displayedEdits.values.toList()
 
     private suspend fun readContents(id: String) = read { repository.contents(id) }
     private suspend fun readQueue() = read { player.currentQueue() }
@@ -65,6 +72,8 @@ internal class ReadPlaylistsTool(
         val ref = "edit-${dataByRef.size + 1}"
         dataByRef[ref] = data.copy(turn = evidence?.currentTurnId)
         displayCards[ref] = card
+        explicitReadCard = null
+        displayedEdits[card.resultId ?: ref] = card
         return ref
     }
 
@@ -89,6 +98,9 @@ internal class ReadPlaylistsTool(
                     .copy(cardId = card.resultId ?: (index + 1).toString())
                 if (card.retainedBytes <= AssistantLimits.CONTENT_BYTES) {
                     displayCards[ref] = card
+                    if (turn == evidence.currentTurnId) {
+                        displayedEdits[card.resultId ?: ref] = card
+                    }
                 }
             }
         }
@@ -119,6 +131,9 @@ internal class ReadPlaylistsTool(
                     put("error", "OFFSET_OUT_OF_RANGE")
                     put("total", previous.total)
                 }.toString()
+            }
+            if (args.showCard) {
+                displayCards[args.reference]?.let { explicitReadCard = it }
             }
             return previous.copy(
                 lists = previous.lists.fromOffset(offset),
@@ -202,6 +217,9 @@ internal class ReadPlaylistsTool(
         val displayFits = displayCard.retainedBytes <= AssistantLimits.CONTENT_BYTES
         if (displayFits) {
             displayCards[ref] = displayCard
+            if (args.showCard) {
+                explicitReadCard = displayCard
+            }
         }
         if (turn == null && (!args.queue || source.queue != null)) {
             listings[ref] = source

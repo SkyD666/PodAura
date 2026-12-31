@@ -29,7 +29,6 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
         val kind: AssistantAnswerKind,
         val text: String,
         val parts: List<String>,
-        val reference: String? = null,
         val savedResults: List<String> = emptyList(),
     )
 
@@ -45,7 +44,6 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
                         kind = value.kind,
                         text = value.text,
                         parts = value.parts.mapNotNull { content(it) },
-                        reference = content(value.reference),
                         savedResults = value.savedResults.mapNotNull { content(it) },
                     )
                 ),
@@ -68,7 +66,6 @@ class ConversationRecordCodec(private val capabilities: List<AssistantHistoryCod
                     parts = aggregate.parts.mapNotNull { content(it) },
                     kind = aggregate.kind,
                     text = aggregate.text,
-                    reference = content(aggregate.reference),
                     savedResults = aggregate.savedResults.mapNotNull { content(it) },
                 )
             } else {

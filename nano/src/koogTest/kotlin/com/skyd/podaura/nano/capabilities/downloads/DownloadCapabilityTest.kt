@@ -16,11 +16,14 @@ import com.skyd.podaura.api.model.repository.IFeedRepository
 import com.skyd.podaura.nano.capabilities.ArticleTargetSource
 import com.skyd.podaura.nano.capabilities.ArticleTargets
 import com.skyd.podaura.nano.capabilities.articles.articleSearchModule
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
+import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContext
+import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantArticle
+import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
+import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.feeds.StubFeedRepository
 import com.skyd.podaura.nano.capabilities.feeds.feedSearchModule
+import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
@@ -116,6 +119,7 @@ class DownloadCapabilityTest {
         assertTrue("list_feed_episodes" in loaded.toString())
         assertTrue("list_download_attachments" in loaded.toString())
         assertFalse("read_download_history" in loaded.toString())
+        assertTrue(events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content is DownloadContent)
         assertEquals(AssistantRunEvent.Completed, events.last())
     }
 
@@ -123,7 +127,18 @@ class DownloadCapabilityTest {
     fun recommendationPositionsQueueEpisodeAndRejectOutOfRangePositions() = runTest {
         val ids = listOf("local-a", "local-b")
         val repository = Downloads(ids.map { episode(it, audio(it)) })
-        val references = ArticleReferences(items = ids.map { ArticleReference(id = it, title = it) })
+        val recommendations = ArticleSearchContent.recommendations(
+            ValidatedAssistantAnswer(
+                kind = AssistantAnswerKind.RESULTS,
+                text = "",
+                articles = ids.map { id ->
+                    RecommendedArticle(
+                        article = AssistantArticle(articleId = id, title = id, sourceName = "", snippet = ""),
+                        reason = "",
+                    )
+                },
+            )
+        )
         val script = HttpScript(
             submitCall(SubmitDownloadArgs(recommendationPositions = listOf(9)), id = "submit-bad"),
             submitCall(SubmitDownloadArgs(recommendationPositions = listOf(2)), id = "submit-ok"),
@@ -132,7 +147,7 @@ class DownloadCapabilityTest {
         val result = scriptedRun(
             request = AssistantTurnRequest(
                 question = "下载刚才推荐的第二期",
-                latestLocalSnapshot = references.historySnapshot(),
+                latestLocalSnapshot = recommendations.historySnapshot(),
             ),
             repository = repository,
             script = script,
@@ -145,7 +160,6 @@ class DownloadCapabilityTest {
     fun conflictingDisplaysCannotAuthorizeAnOrdinalInEitherPluginOrder() {
         fun source(vararg ids: String) = object : ArticleTargetSource {
             override val recentArticleIds = ids.toList()
-            override val focusedArticleId = ids.singleOrNull()
             override val rememberedArticles = ids.associateWith { it }
             override fun currentArticles() = mapOf("A" to ids.first())
         }
@@ -153,7 +167,6 @@ class DownloadCapabilityTest {
         for (order in listOf(sources, sources.reversed())) {
             val targets = ArticleTargets(order)
             assertTrue(targets.recentArticleIds.isEmpty())
-            assertEquals(null, targets.focusedArticleId)
             assertEquals(setOf("A", "B", "C"), targets.rememberedArticles.keys)
             val candidates = targets.candidates(context = mapOf("A" to "context"))
             assertFalse("A" in candidates)

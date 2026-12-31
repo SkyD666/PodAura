@@ -658,6 +658,80 @@ class PlaylistDataForAssistantTest {
         assertTrue(compactedCard.media.isEmpty())
     }
 
+    @Test
+    fun readPlaylistsStagesDisplayCardOnlyWhenRequestedWhileEditsAndResumedCardsStageAutomatically() = runTest {
+        val playlist = Playlist(
+            id = "p1",
+            name = "Tech",
+            count = 1,
+            createdAt = 0,
+            mediaSort = PlaylistMediaSort.MANUAL,
+        )
+        val library = object : IPlaylistRepository by UnusedLibrary {
+            override suspend fun playlists() = listOf(playlist)
+        }
+        val readTool = ReadPlaylistsTool(
+            repository = library,
+            player = UnusedPlayer,
+            evidence = null,
+        )
+        readTool.execute(PlaylistLookup())
+        assertTrue(readTool.displayedCards().isEmpty())
+
+        readTool.execute(PlaylistLookup(showCard = true))
+        assertEquals(listOf(playlist), readTool.displayedCards().single().lists)
+
+        val editCard1 = PlaylistCard(playlist = playlist, resultId = "slot-1")
+        val editCard2 = PlaylistCard(playlist = playlist.copy(id = "p2", name = "News"), resultId = "slot-2")
+        val editRef = readTool.recordEdit(
+            data = editCard1.toAssistantData(),
+            card = editCard1,
+            articles = emptyMap(),
+        )
+        readTool.recordEdit(
+            data = editCard2.toAssistantData(),
+            card = editCard2,
+            articles = emptyMap(),
+        )
+        assertEquals(listOf(editCard1, editCard2), readTool.displayedCards())
+
+        // Paging an earlier edit reference with showCard=true selects that card explicitly.
+        readTool.execute(PlaylistLookup(reference = editRef, offset = 0, showCard = true))
+        assertEquals(listOf(editCard1), readTool.displayedCards())
+
+        // Oversized read cards (BUDGET_EXHAUSTED) must not replace displayedCards.
+        val oversized = PlaylistCard(
+            text = "x".repeat(AssistantLimits.CONTENT_BYTES + 128),
+            total = 1,
+        )
+        val oversizedTurn = AssistantSessionTurn(id = 3, question = "Big", content = oversized)
+        val oversizedTool = ReadPlaylistsTool(
+            repository = UnusedLibrary,
+            player = UnusedPlayer,
+            evidence = History(turns = listOf(oversizedTurn)).playlistEvidence(
+                history = listOf(oversizedTurn),
+                currentTurnId = 4,
+            ),
+        )
+        val oversizedReply = PlaylistHistoryCodec.json.parseToJsonElement(
+            oversizedTool.execute(PlaylistLookup(turnId = 3, showCard = true))
+        ).jsonObject
+        assertEquals(JsonPrimitive("BUDGET_EXHAUSTED"), oversizedReply["displayError"])
+        assertTrue(oversizedTool.displayedCards().isEmpty())
+
+        val resumedTurn = AssistantSessionTurn(id = 4, question = "Create", content = editCard1)
+        val resumedTool = ReadPlaylistsTool(
+            repository = UnusedLibrary,
+            player = UnusedPlayer,
+            evidence = History(turns = listOf(resumedTurn)).playlistEvidence(
+                history = emptyList(),
+                currentTurnId = 4,
+                currentCards = listOf(editCard1),
+            ),
+        )
+        assertEquals(listOf(editCard1), resumedTool.displayedCards())
+    }
+
     private class History(
         private val turns: List<AssistantSessionTurn>,
         private val recent: List<AssistantSessionTurn> = emptyList(),

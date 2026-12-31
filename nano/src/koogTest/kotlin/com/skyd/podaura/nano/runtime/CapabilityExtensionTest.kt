@@ -2,13 +2,9 @@ package com.skyd.podaura.nano.runtime
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.prompt.message.MessagePart
-import ai.koog.prompt.structure.json.JsonStructure
 import ai.koog.serialization.typeToken
 import com.skyd.podaura.nano.core.AssistantAction
-import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContent
-import com.skyd.podaura.nano.core.AssistantError
-import com.skyd.podaura.nano.core.AssistantException
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantRunEvent
 import com.skyd.podaura.nano.core.AssistantTurnRequest
@@ -19,14 +15,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -81,10 +75,12 @@ class CapabilityExtensionTest {
                 val proposal = VolumeProposalCapability()
                 val capability = object : KoogCapability by proposal {
                     override val instructions = "Guide for tool calls. ".repeat(600)
-                    override fun toolSnapshot(textLimit: Int, lookupTitleLimit: Int): JsonObject {
-                        val snapshot = proposal.snapshot(textLimit)
-                        return if (snapshot.isEmpty()) snapshot else receipt
+                    override fun snapshot(textLimit: Int): JsonObject {
+                        val base = proposal.snapshot(textLimit)
+                        return if (base.isEmpty()) base else receipt
                     }
+
+                    override fun displayedContent(): List<AssistantContent> = emptyList()
                 }
                 val script = if (resume) {
                     HttpScript(chatCompletion("Done"))
@@ -126,8 +122,7 @@ class CapabilityExtensionTest {
                 chatToolCalls("load_capabilities", "basic" to """{"ids":["volume","volume"]}"""),
                 chatToolCalls("load_capabilities", "advanced" to """{"ids":["volume"],"details":true}"""),
                 chatToolCalls("prepare_volume", "proposal" to """{"level":40}"""),
-                chatCompletion(""),
-                chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"volume":{"level":40}}}"""),
+                chatCompletion("Prepared volume 40."),
                 chatCompletion("Hello"),
             )
             var preparations = 0
@@ -158,8 +153,8 @@ class CapabilityExtensionTest {
             assertEquals(AssistantRunEvent.Completed, second.last())
             assertEquals(1, preparations)
             val requests = script.requests
-            assertEquals(8, requests.size)
-            for (index in listOf(0, 1, 2, 7)) {
+            assertEquals(7, requests.size)
+            for (index in listOf(0, 1, 2, 6)) {
                 assertTrue("Propose a volume change." in requests[index].toString())
                 assertFalse("prepare_volume" in requests[index].toString())
             }
@@ -167,11 +162,10 @@ class CapabilityExtensionTest {
             val basic = requests[3]
             assertTrue("prepare_volume" in basic.getValue("tools").toString())
             val system = basic.getValue("messages").jsonArray.first().jsonObject.getValue("content").jsonPrimitive.content
-            assertTrue("App card reply schema" in system && "\"level\"" in system)
+            assertTrue("Prepare the requested volume" in system)
             assertFalse("Detailed volume guide." in system)
             assertTrue("Detailed volume guide." in requests[4].toString())
-            assertTrue("Detailed volume guide." in requests[6].toString())
-            assertTrue("preparedLevel" in requests[6].toString())
+            assertTrue("Detailed volume guide." in requests[5].toString())
         }
     }
 
@@ -219,7 +213,7 @@ class CapabilityExtensionTest {
                 }
             }
             val capability = object : KoogCapability by VolumeProposalCapability() {
-                override val tools = listOf(action)
+                override val tools: List<Tool<*, *>> = listOf(action)
             }
             val args = """{"level":40}"""
             val truncated = chatCompletion("unfinished").body.replace("\"finish_reason\":\"stop\"", "\"finish_reason\":\"length\"")
@@ -238,37 +232,38 @@ class CapabilityExtensionTest {
     }
 
     @Test
-    fun addingAnActionProposalNeedsNoSearchFieldsOrRuntimeBranches() = runTest { withContext(Dispatchers.Default) {
-        val capability = VolumeProposalCapability()
-        val script = HttpScript(
-            chatToolCalls("prepare_volume", "v" to "{\"level\":40}"), chatCompletion(""),
-            chatCompletion("""{"kind":"RESULTS","text":"","outputs":{"volume":{"level":40}}}"""),
-        )
-        val runtime = KoogAssistantRuntime({ listOf(capability) }, script::client)
-        val events = runtime.run(AssistantTurnRequest("Set volume to 40"), com.skyd.podaura.nano.runtime.testConnection()).toList()
-        assertEquals(AssistantRunEvent.Completed, events.last())
-        val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as VolumeProposal
-        assertEquals(40, content.action.level)
-        // The model can only prepare a proposal. The host decides how a user confirms and executes it.
-        assertEquals(10, capability.currentVolume)
-        assertTrue(script.requests[2].toString().contains("level"))
-        assertFalse(script.requests.toString().contains("search_articles"))
-        assertFalse(script.requests.toString().contains("search_feeds"))
-        assertEquals(3, script.requests.size)
-        val tool = script.requests.first().getValue("tools").jsonArray.single().jsonObject
-        assertEquals("prepare_volume", tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content)
-    } }
+    fun addingAnActionProposalNeedsNoSearchFieldsOrRuntimeBranches() = runTest {
+        withContext(Dispatchers.Default) {
+            val capability = VolumeProposalCapability()
+            val script = HttpScript(
+                chatToolCalls("prepare_volume", "bad" to """{"level":150}"""),
+                chatToolCalls("prepare_volume", "v" to """{"level":40}"""),
+                chatCompletion("Ready to set volume to 40."),
+            )
+            val runtime = KoogAssistantRuntime({ listOf(capability) }, script::client)
+            val events = runtime.run(AssistantTurnRequest("Set volume to 40"), testConnection()).toList()
+            assertEquals(AssistantRunEvent.Completed, events.last())
+            assertTrue("INVALID_ARGUMENT" in script.requests[1].toString())
+            val content = events.filterIsInstance<AssistantRunEvent.ContentReady>().single().content as VolumeProposal
+            assertEquals(40, content.action.level)
+            // The model can only prepare a proposal. The host decides how a user confirms and executes it.
+            assertEquals(10, capability.currentVolume)
+            assertFalse(script.requests.toString().contains("search_articles"))
+            assertFalse(script.requests.toString().contains("search_feeds"))
+            assertEquals(3, script.requests.size)
+            val tool = script.requests.first().getValue("tools").jsonArray.single().jsonObject
+            assertEquals("prepare_volume", tool.getValue("function").jsonObject.getValue("name").jsonPrimitive.content)
+        }
+    }
 
     @Test
-    fun outputRequiresARegisteredCapabilityAndItsCheckedEvidence() = runTest {
+    fun invalidToolArgumentsNeverStageDisplayedContent() = runTest {
         val capability = VolumeProposalCapability()
-        val output = buildJsonObject { put("level", 80) }
-        assertEquals(AssistantError.INVALID_OUTPUT, assertFailsWith<AssistantException> {
-            validateOutput(AssistantOutput(AssistantAnswerKind.RESULTS, "", mapOf("unknown" to output)), listOf(capability))
-        }.error)
-        assertEquals(AssistantError.INVALID_OUTPUT, assertFailsWith<AssistantException> {
-            validateOutput(AssistantOutput(AssistantAnswerKind.RESULTS, "", mapOf("volume" to output)), listOf(capability))
-        }.error)
+        val catalog = CapabilityCatalog(listOf(capability))
+        catalog.prepare()
+        val rejected = catalog.admit(MessagePart.Tool.Call("bad", "prepare_volume", """{"level":150}"""))
+        assertTrue(rejected?.isError == true)
+        assertTrue(capability.displayedContent().isEmpty())
         assertEquals(10, capability.currentVolume)
     }
 
@@ -276,37 +271,41 @@ class CapabilityExtensionTest {
         val currentVolume = 10
         private var prepared: Int? = null
         private val tool = object : Tool<VolumeSelection, VolumeSelection>(
-            typeToken<VolumeSelection>(), typeToken<VolumeSelection>(), "prepare_volume", "Prepare a volume change for user confirmation."
-        ) {
+            typeToken<VolumeSelection>(),
+            typeToken<VolumeSelection>(),
+            "prepare_volume",
+            "Prepare a volume change for user confirmation.",
+        ), AdmittingTool {
+            override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? =
+                admitToolArgs<VolumeSelection>(
+                    expectedTool = name,
+                    call = call,
+                    errorOutput = "INVALID_ARGUMENT",
+                ) { args ->
+                    require(args.level in 0..100)
+                }
+
             override suspend fun execute(args: VolumeSelection): VolumeSelection {
                 prepared = args.level
                 return args
             }
         }
         override val id = "volume"
-        override val tools = listOf(tool)
+        override val tools: List<Tool<*, *>> = listOf(tool)
         override val instructions = "Prepare the requested volume; do not change playback."
-        override val selectionInstructions = "Return the prepared level. This is a proposal, not an executed operation."
-        override val selectionSchema = JsonStructure.create<VolumeSelection>().schema.schema
-        override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? {
-            val args = runCatching { nanoJson.decodeFromString<VolumeSelection>(call.args) }.getOrNull()
-            return if (args != null && args.level in 0..100) null else
-                MessagePart.Tool.Result(call.id, call.tool, "INVALID_ARGUMENT", isError = true)
-        }
         override fun snapshot(textLimit: Int) = buildJsonObject { prepared?.let { put("preparedLevel", it) } }
-        override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) = null
-        override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
-            val result = nanoJson.decodeFromJsonElement<VolumeSelection>(output)
-            if (kind != AssistantAnswerKind.RESULTS || result.level != prepared) throw AssistantException(AssistantError.INVALID_OUTPUT)
-            return CapabilityResult(content = VolumeProposal(ConfirmVolume(result.level)), itemCount = 1)
-        }
+        override fun displayedContent(): List<AssistantContent> =
+            listOfNotNull(prepared?.let { VolumeProposal(ConfirmVolume(it)) })
     }
 
     private data class ConfirmVolume(val level: Int) : AssistantAction
     private data class VolumeProposal(val action: ConfirmVolume) : AssistantContent {
         override val retainedBytes = 64
-        override fun historySnapshot() = AssistantHistorySnapshot("volume", "Awaiting confirmation",
-            nanoJson.encodeToString(VolumeSelection(action.level)))
+        override fun historySnapshot() = AssistantHistorySnapshot(
+            "volume",
+            "Awaiting confirmation",
+            nanoJson.encodeToString(VolumeSelection(action.level)),
+        )
     }
 }
 

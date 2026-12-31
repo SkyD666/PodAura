@@ -149,55 +149,17 @@ class NanoStreamingTest {
     }
 
     @Test
-    fun streamingReplyParserStreamsPlainTextAndJsonTextWithoutLeakingJsonSyntax() = runTest {
-        val plainChunks = mutableListOf<String>()
-        val plainParser = StreamingReplyParser { plainChunks += it }
-        listOf("  ", "Hello ", "world!").forEach { plainParser.feed(it) }
-        assertEquals(listOf("  Hello ", "world!"), plainChunks)
-        assertEquals("  Hello world!", plainParser.emittedText)
-
-        // Feed JSON with escapes, surrogate pair split across chunks, and nested "text" key.
-        val json = """{"kind":"RESULTS","text":"你好\n\"世界\"\uD83D\uDE00","outputs":{"articles":{"items":[{"id":"1","text":"nested"}]}}}"""
-        val jsonChunks = mutableListOf<String>()
-        val jsonParser = StreamingReplyParser { jsonChunks += it }
-        json.chunked(3).forEach { jsonParser.feed(it) }
-        assertTrue(jsonChunks.size > 1)
-        assertEquals("你好\n\"世界\"\uD83D\uDE00", jsonChunks.joinToString(""))
-        assertEquals("你好\n\"世界\"\uD83D\uDE00", jsonParser.emittedText)
-        assertFalse(jsonChunks.any { "{" in it || "nested" in it || "RESULTS" in it })
-
-        // Reordered keys where outputs comes before text.
-        val reordered = """{"outputs":{"articles":{"items":[]}},"kind":"NO_MATCH","text":"没有找到匹配项"}"""
-        val reorderedChunks = mutableListOf<String>()
-        val reorderedParser = StreamingReplyParser { reorderedChunks += it }
-        reordered.chunked(4).forEach { reorderedParser.feed(it) }
-        assertEquals("没有找到匹配项", reorderedChunks.joinToString(""))
-
-        // Empty text in JSON produces zero deltas.
-        val emptyTextChunks = mutableListOf<String>()
-        val emptyTextParser = StreamingReplyParser { emptyTextChunks += it }
-        emptyTextParser.feed("""{"kind":"RESULTS","text":"","outputs":{}}""")
-        assertTrue(emptyTextChunks.isEmpty())
-
-        // Non-JSON text starting with '{' emits nothing during JSON scan so modelReply falls back cleanly.
-        val braceChunks = mutableListOf<String>()
-        val braceParser = StreamingReplyParser { braceChunks += it }
-        braceParser.feed("{note} hello")
-        assertTrue(braceChunks.isEmpty())
-    }
-
-    @Test
-    fun runtimeStreamsMultiChunkPlainAndJsonCardRepliesAcrossAllProtocols() = runTest {
+    fun runtimeStreamsMultiChunkPlainAndToolCardRepliesAcrossAllProtocols() = runTest {
         withContext(Dispatchers.Default) {
             val catalog = RecordingCatalog()
 
-            // 1. OpenAI Chat Completions: tool call + multi-chunk JSON card reply streams text before ContentReady.
-            val cardJson = """{"kind":"RESULTS","text":"为你找到 1 篇 Kotlin 播客。","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
-            val jsonChunks = cardJson.chunked(12).map { chatStreamChunk(content = it) } +
+            // 1. OpenAI Chat Completions: search + show_article_cards + multi-chunk plain reply streams text before ContentReady.
+            val textChunks = "为你找到 1 篇 Kotlin 播客。".chunked(4).map { chatStreamChunk(content = it) } +
                     listOf(chatStreamChunk(finishReason = "stop"), "[DONE]")
             val openAiScript = HttpScript(
                 chatToolCalls("search_articles", "call-1" to """{"keywords":["kotlin"]}"""),
-                sseReply(*jsonChunks.toTypedArray()),
+                chatToolCalls("show_article_cards", "call-2" to """{"articles":[{"articleId":"a","reason":"Matched"}]}"""),
+                sseReply(*textChunks.toTypedArray()),
             )
             val openAiRuntime = KoogAssistantRuntime(
                 capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
@@ -351,20 +313,22 @@ class NanoStreamingTest {
                 assertEquals(AssistantRunEvent.Failed(AssistantError.STREAM_INTERRUPTED), brokenEvents.last())
             }
 
-            // 3. Invalid JSON card streams its "text", then triggers ReplyReset and repairs cleanly.
-            val badCard = """{"kind":"RESULTS","text":"Bad card","outputs":{"articles":{"articles":[{"articleId":"missing","reason":"Wrong"}]}}}"""
-            val goodCard = """{"kind":"RESULTS","text":"Fixed card","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
+            // 3. Invalid show_article_cards returns a tool error and recovers cleanly without ReplyReset.
             val repairCardScript = HttpScript(
                 chatToolCalls("search_articles", "c1" to "{}"),
-                sseReply(chatStreamChunk(content = badCard), chatStreamChunk(finishReason = "stop"), "[DONE]"),
-                sseReply(chatStreamChunk(content = goodCard), chatStreamChunk(finishReason = "stop"), "[DONE]"),
+                chatToolCalls("show_article_cards", "c2" to """{"articles":[{"articleId":"missing","reason":"Wrong"}]}"""),
+                chatToolCalls("show_article_cards", "c3" to """{"articles":[{"articleId":"a","reason":"Matched"}]}"""),
+                sseReply(chatStreamChunk(content = "Fixed card"), chatStreamChunk(finishReason = "stop"), "[DONE]"),
             )
             val repairCardEvents = KoogAssistantRuntime(
                 capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
                 httpClient = repairCardScript::client,
             ).run(request = AssistantTurnRequest("Find"), connection = testConnection()).toList()
-            assertTrue(AssistantRunEvent.ReplyReset in repairCardEvents)
+            assertFalse(AssistantRunEvent.ReplyReset in repairCardEvents)
             assertEquals("Fixed card", replayVisibleText(repairCardEvents))
+            assertIs<ArticleSearchContent>(
+                repairCardEvents.filterIsInstance<AssistantRunEvent.ContentReady>().single().content
+            )
             assertEquals(AssistantRunEvent.Completed, repairCardEvents.last())
 
             // 4. Mid-stream corrupt SSE JSON after emitting ReplyDelta fails STREAM_INTERRUPTED without silent retry.
@@ -380,11 +344,11 @@ class NanoStreamingTest {
             assertEquals("Hello ", replayVisibleText(corruptEvents))
             assertEquals(AssistantRunEvent.Failed(AssistantError.STREAM_INTERRUPTED), corruptEvents.last())
 
-            // 5. Whitespace-only JSON card text reconciles to blank before ContentReady.
-            val blankCard = """{"kind":"RESULTS","text":"   ","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
+            // 5. Whitespace-only reply after staging cards reconciles to blank before ContentReady.
             val blankCardScript = HttpScript(
                 chatToolCalls("search_articles", "c1" to "{}"),
-                sseReply(chatStreamChunk(content = blankCard), chatStreamChunk(finishReason = "stop"), "[DONE]"),
+                chatToolCalls("show_article_cards", "c2" to """{"articles":[{"articleId":"a","reason":"Matched"}]}"""),
+                sseReply(chatStreamChunk(content = "   "), chatStreamChunk(finishReason = "stop"), "[DONE]"),
             )
             val blankCardEvents = KoogAssistantRuntime(
                 capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
@@ -394,6 +358,9 @@ class NanoStreamingTest {
             val resetIdx = blankCardEvents.lastIndexOf(AssistantRunEvent.ReplyReset)
             val readyIdx = blankCardEvents.indexOfFirst { it is AssistantRunEvent.ContentReady }
             assertTrue(resetIdx in 0 until readyIdx)
+            assertIs<ArticleSearchContent>(
+                (blankCardEvents[readyIdx] as AssistantRunEvent.ContentReady).content
+            )
             assertEquals(AssistantRunEvent.Completed, blankCardEvents.last())
         }
     }
@@ -654,22 +621,22 @@ class NanoStreamingTest {
     }
 
     @Test
-    fun responsesCommentaryDoesNotLeakIntoFinalJsonCardAndSupportsMultipleToolSegments() = runTest {
+    fun responsesCommentaryDoesNotLeakIntoFinalAnswerAndSupportsMultipleToolSegments() = runTest {
         withContext(Dispatchers.Default) {
             val catalog = RecordingCatalog()
 
-            // 1. commentary + final_answer JSON card (no tool calls) does not leak or corrupt JSON.
-            val cardJson = """{"kind":"RESULTS","text":"Card answer","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
-            val commentaryThenCard = sseReply(
+            // 1. commentary + final_answer after show_article_cards does not leak commentary.
+            val commentaryThenAnswer = sseReply(
                 """{"type":"response.output_item.added","sequence_number":0,"output_index":0,"item":{"id":"m0","type":"message","role":"assistant","phase":"commentary","status":"in_progress","content":[]}}""",
                 """{"type":"response.output_text.delta","sequence_number":1,"item_id":"m0","output_index":0,"content_index":0,"delta":"Thinking aloud..."}""",
                 """{"type":"response.output_item.added","sequence_number":2,"output_index":1,"item":{"id":"m1","type":"message","role":"assistant","phase":"final_answer","status":"in_progress","content":[]}}""",
-                """{"type":"response.output_text.delta","sequence_number":3,"item_id":"m1","output_index":1,"content_index":0,"delta":${nanoJson.encodeToString(cardJson)}}""",
-                """{"type":"response.completed","sequence_number":4,"response":${responsesObject(responsesMessage("Thinking aloud...", phase = "commentary"), responsesMessage(cardJson, phase = "final_answer"))}}""",
+                """{"type":"response.output_text.delta","sequence_number":3,"item_id":"m1","output_index":1,"content_index":0,"delta":"Card answer"}""",
+                """{"type":"response.completed","sequence_number":4,"response":${responsesObject(responsesMessage("Thinking aloud...", phase = "commentary"), responsesMessage("Card answer", phase = "final_answer"))}}""",
             )
             val cardScript = HttpScript(
                 responsesReply(responsesCall("s1", "{}", "search_articles")),
-                commentaryThenCard,
+                responsesReply(responsesCall("s2", """{"articles":[{"articleId":"a","reason":"Matched"}]}""", "show_article_cards")),
+                commentaryThenAnswer,
             )
             val cardEvents = KoogAssistantRuntime(
                 capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
@@ -720,23 +687,26 @@ class NanoStreamingTest {
                 """{"id":"hy-1","object":"chat.completion.chunk","created":0,"model":"hy4-flash","usage":{"prompt_tokens":10,"completion_tokens":15,"total_tokens":25}}""",
                 "[DONE]",
             )
-            val cardJson = """{"kind":"RESULTS","text":"找到文章","outputs":{"articles":{"articles":[{"articleId":"a","reason":"Matched"}]}}}"""
-            val turn2 = sseReply(
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"组织回复"},"finish_reason":""}]}""",
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":${nanoJson.encodeToString(cardJson.take(28))}},"finish_reason":null}]}""",
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":${nanoJson.encodeToString(cardJson.drop(28))}},"finish_reason":null}]}""",
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":""}]}""",
-                """{"id":"hy-2","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":null,"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}}""",
+            val turn2 = chatToolCalls(
+                name = "show_article_cards",
+                "call_hy_2" to """{"articles":[{"articleId":"a","reason":"Matched"}]}""",
+            )
+            val turn3 = sseReply(
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning_content":"组织回复"},"finish_reason":""}]}""",
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"找到"},"finish_reason":null}]}""",
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{"content":"文章"},"finish_reason":null}]}""",
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":[{"index":0,"delta":{},"finish_reason":""}]}""",
+                """{"id":"hy-3","object":"chat.completion.chunk","created":0,"model":"hy4-flash","choices":null,"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30}}""",
                 "[DONE]",
             )
-            val script = HttpScript(turn1, turn2)
+            val script = HttpScript(turn1, turn2, turn3)
             val events = KoogAssistantRuntime(
                 capabilities = testCapabilities(LocalArticleSearchRepository(catalog), emptyFeedSource()),
                 httpClient = script::client,
             ).run(request = AssistantTurnRequest("找文章"), connection = hunyuan).toList()
 
-            assertEquals(listOf("/v1/chat/completions", "/v1/chat/completions"), script.paths)
+            assertEquals(listOf("/v1/chat/completions", "/v1/chat/completions", "/v1/chat/completions"), script.paths)
             assertEquals(JsonPrimitive("hy4-flash"), script.requests[0]["model"])
             val replayedAssistant = (script.requests[1]["messages"] as JsonArray)
                 .map { it.jsonObject }

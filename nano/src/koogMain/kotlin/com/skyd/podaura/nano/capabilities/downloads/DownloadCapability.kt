@@ -1,7 +1,6 @@
 package com.skyd.podaura.nano.capabilities.downloads
 
 import ai.koog.agents.core.tools.Tool
-import ai.koog.prompt.message.MessagePart
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.bean.feed.FeedQuery
 import com.skyd.podaura.api.model.repository.IDownloadQueueRepository
@@ -15,18 +14,16 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimit
 import com.skyd.podaura.nano.capabilities.displayTitle
 import com.skyd.podaura.nano.capabilities.filterValuesNotNull
 import com.skyd.podaura.nano.capabilities.toModelFeedText
-import com.skyd.podaura.nano.core.AssistantAnswerKind
+import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantContext
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import com.skyd.podaura.nano.runtime.CapabilityGuide
-import com.skyd.podaura.nano.runtime.CapabilityResult
 import com.skyd.podaura.nano.runtime.KoogCapability
 import com.skyd.podaura.nano.runtime.KoogPlanFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.TimeZoneContext
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -72,18 +69,11 @@ internal class DownloadCapability(
 
     override val tools: List<Tool<*, *>> = downloadTools.allTools()
 
-    override val selectionSchema = buildJsonObject {
-        put("type", "object")
-        put("additionalProperties", false)
-    }
-
     override val instructions =
-        "Use list_feed_episodes or list_download_attachments to inspect or filter episodes and files. Use submit_download to queue downloads. When targets or ranges are unclear, ask the user in your reply."
+        "Use list_feed_episodes or list_download_attachments to inspect or filter episodes and files. Use submit_download to queue downloads (submitted receipts show a clickable card automatically). Distinguish queued files, existing downloads, issues, and any episodes needing file selection. When targets or ranges are unclear, ask the user in your reply."
 
-    override val selectionInstructions = """
-        Distinguish queued files, existing downloads, issues, and any episodes needing file selection. Show only saved receipts.
-        {"kind":"RESULTS","text":"","outputs":{"$id":{}}}
-    """.trimIndent()
+    override fun displayedContent(): List<AssistantContent> =
+        listOfNotNull(submitted.reduceOrNull(DownloadContent::merge))
 
     override suspend fun prepare() {
         val restricted = scope as? ArticleSearchScope.Restricted
@@ -91,8 +81,7 @@ internal class DownloadCapability(
             .orEmpty()
             .take(ArticleSearchLimits.CANDIDATES)
             .toSet()
-        val recentIds =
-            articleTargets.focusedArticleId?.let(::listOf) ?: articleTargets.recentArticleIds
+        val recentIds = articleTargets.recentArticleIds
         val articles = availableEvidence {
             if (contextIds.isEmpty() && recentIds.isEmpty()) {
                 emptyList()
@@ -131,11 +120,9 @@ internal class DownloadCapability(
                     } +
                     feedCandidates().toList()
         return identifying
-            .filter { (_, feed) -> restricted == null || feed.feedUrl in restricted.feedUrls }
+            .filter { [_, feed] -> restricted == null || feed.feedUrl in restricted.feedUrls }
             .toMap()
     }
-
-    override fun admit(call: MessagePart.Tool.Call) = null
 
     override fun history(snapshot: AssistantHistorySnapshot, textLimit: Int) =
         JsonPrimitive(snapshot.summary.take(AssistantLimits.HISTORY_REPLY_CHARS))
@@ -159,7 +146,6 @@ internal class DownloadCapability(
         downloadTools.attachmentsSnapshot(labelLimit = labelChars, maxEntries = entries)
             .takeIf { it.isNotEmpty() }
             ?.let { put("listedAttachments", it) }
-        articleTargets.focusedArticleId?.let { put("focusedArticleId", it) }
         put("recommendations", buildJsonArray {
             articleTargets.recentArticleIds.take(entries).forEachIndexed { index, id ->
                 add(buildJsonObject {
@@ -192,15 +178,6 @@ internal class DownloadCapability(
                 })
             }
         }
-
-    override fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult {
-        require(kind == AssistantAnswerKind.RESULTS && output.isEmpty() && submitted.isNotEmpty())
-        val card = submitted.reduce(DownloadContent::merge)
-        return CapabilityResult(
-            content = card,
-            itemCount = 1,
-        )
-    }
 }
 
 internal actual val downloadRuntimeModule = module {

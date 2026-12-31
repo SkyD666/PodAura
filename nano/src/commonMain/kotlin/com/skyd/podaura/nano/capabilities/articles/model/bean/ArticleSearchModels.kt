@@ -89,3 +89,11 @@ object ArticleSearchLimits {
 
 internal fun normalizeArticleTitle(title: String?): String =
     Ksoup.parse(html = title.orEmpty().take(ArticleSearchLimits.TITLE_INPUT_CHARS)).text()
+
+internal fun String.forArticlePrompt(maxChars: Int): String {
+    if (length <= maxChars) return this
+    val startChars = maxChars / 2
+    val prefix = take(startChars).dropLastWhile(Char::isHighSurrogate)
+    val suffix = takeLast(maxChars - startChars - 1).dropWhile(Char::isLowSurrogate)
+    return "$prefix…$suffix"
+}

@@ -150,7 +150,6 @@ class NanoPluginTest {
                 val question = if (enabled) "Download $link" else "Find local articles and subscriptions. Download $link"
                 val requests = mutableListOf<String>()
                 val download = """{"directLinks":["$link"]}"""
-                val found = """{"kind":"RESULTS","text":"","outputs":{"articles":{"articles":[{"articleId":"local-id","reason":"Found"}]},"feeds":{"feeds":[{"feedId":"feed-1","reason":"Found"}]}}}"""
                 val replies = if (enabled) {
                     val load = JsonPrimitive("""{"ids":["downloads"]}""")
                     listOf(
@@ -165,13 +164,19 @@ class NanoPluginTest {
                         textReply("Download handed off."),
                     )
                 } else {
-                    val calls = listOf("search_articles", "search_feeds").mapIndexed { index, name ->
+                    val searchCalls = listOf("search_articles", "search_feeds").mapIndexed { index, name ->
                         """{"id":"call-$index","type":"function","function":{"name":"$name","arguments":"{}"}}"""
                     }
+                    val articleArgs = JsonPrimitive("""{"articles":[{"articleId":"local-id","reason":"Found"}]}""")
+                    val feedArgs = JsonPrimitive("""{"feeds":[{"feedId":"feed-1","reason":"Found"}]}""")
+                    val showCalls = listOf(
+                        """{"id":"show-0","type":"function","function":{"name":"show_article_cards","arguments":$articleArgs}}""",
+                        """{"id":"show-1","type":"function","function":{"name":"show_feed_cards","arguments":$feedArgs}}""",
+                    )
                     listOf(
-                        completion(message = """{"role":"assistant","tool_calls":[${calls.joinToString(",")}]}""", finishReason = "tool_calls"),
-                        textReply(""),
-                        textReply(found),
+                        completion(message = """{"role":"assistant","tool_calls":[${searchCalls.joinToString(",")}]}""", finishReason = "tool_calls"),
+                        completion(message = """{"role":"assistant","tool_calls":[${showCalls.joinToString(",")}]}""", finishReason = "tool_calls"),
+                        textReply("Found local articles and feeds."),
                     )
                 }
                 server.createContext("/v1/chat/completions") { exchange ->

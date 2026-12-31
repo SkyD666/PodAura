@@ -15,6 +15,8 @@ import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantArticle
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.capabilities.toModelFeedText
 import com.skyd.podaura.nano.core.AssistantException
+import com.skyd.podaura.nano.runtime.AdmittingTool
+import com.skyd.podaura.nano.runtime.admitToolArgs
 import com.skyd.podaura.nano.runtime.nanoJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.LocalDate
@@ -49,25 +51,20 @@ internal class SearchArticlesTool(
         Local dates (YYYY-MM-DD) include publishedFrom and exclude publishedBefore. dateMillis is Unix time in milliseconds or null.
         withinArticleIds and excludeArticleIds take up to ${ArticleSearchLimits.CANDIDATES} IDs each. Empty withinArticleIds matches nothing.
     """.trimIndent(),
-) {
+), AdmittingTool {
     private val logger = Logger.withTag("com.skyd.podaura.nano.SearchArticlesTool")
     val evidence = linkedMapOf<String, AssistantArticle>()
     val records = mutableListOf<QueryRecord>()
     val knownIds = historyIds.toMutableSet()
 
     /** Returns a sanitized protocol error, or a fully checked call safe to pass to Koog. */
-    fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? {
-        if (call.tool != name) return error(call, "UNKNOWN_TOOL")
-        return try {
-            require(call.args.length <= 16_384)
-            resolve(nanoJson.decodeFromString<ArticleSearchQuery>(call.args))
-            null
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            error(call, "INVALID_ARGUMENT")
-        }
-    }
+    override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? =
+        admitToolArgs<ArticleSearchQuery>(
+            expectedTool = name,
+            call = call,
+            errorOutput = nanoJson.encodeToString(SearchToolReply(error = "INVALID_ARGUMENT")),
+            validate = ::resolve,
+        )
 
     override suspend fun execute(args: ArticleSearchQuery): SearchToolReply {
         val query = resolve(args)
@@ -136,13 +133,6 @@ internal class SearchArticlesTool(
         require(from == null || before == null || from < before)
         return query
     }
-
-    private fun error(call: MessagePart.Tool.Call, code: String) = MessagePart.Tool.Result(
-        id = call.id,
-        tool = call.tool,
-        output = nanoJson.encodeToString(SearchToolReply(error = code)),
-        isError = true,
-    )
 }
 
 /** Project local card data for tool replies, rebuilt prompts and history. */

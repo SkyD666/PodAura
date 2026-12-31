@@ -53,8 +53,6 @@ import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.parseMarkdown
 import com.skyd.compone.ext.getText
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.ui.ArticleSearchUi
@@ -177,9 +175,6 @@ class NanoMarkdownTest {
                                         parts = emptyList(),
                                         kind = AssistantAnswerKind.CLARIFICATION,
                                         text = "**Selectable**",
-                                        reference = ArticleReferences(
-                                            items = listOf(ArticleReference(id = "episode", title = "Episode"))
-                                        ),
                                     ),
                                     showFallbackText = true,
                                     formatDate = { "" },

@@ -3,14 +3,18 @@ package com.skyd.podaura.nano.ui
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -18,6 +22,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_content_unreadable
+import com.skyd.nano.resources.nano_ok
 import com.skyd.nano.resources.nano_preparing
 import com.skyd.nano.resources.nano_processing
 import com.skyd.nano.resources.nano_reply_streaming
@@ -30,7 +35,9 @@ import com.skyd.podaura.nano.core.AssistantProgress
 import com.skyd.podaura.nano.core.UnreadableContent
 import com.skyd.podaura.nano.model.bean.AssistantReplyContent
 import com.skyd.podaura.nano.model.bean.contentPartKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 internal val LocalCapabilityUis = staticCompositionLocalOf { emptyList<AssistantCapabilityUi>() }
@@ -177,4 +184,56 @@ internal fun rememberSyncedTextFieldState(
     }
 
     return state
+}
+
+private enum class HistoryOpenError { MISSING, FAILED }
+
+/** Opening an old card checks local existence only; viewing history never re-runs a search. */
+@Composable
+internal fun rememberVerifiedHistoryOpener(
+    key: Any,
+    exists: suspend (String) -> Boolean,
+    missingText: String,
+    failureText: String,
+    onOpen: (String) -> Unit,
+): (String) -> Unit {
+    val scope = rememberCoroutineScope()
+    val currentOpen by rememberUpdatedState(onOpen)
+    val currentExists by rememberUpdatedState(exists)
+    var error by remember { mutableStateOf<HistoryOpenError?>(null) }
+    error?.let { kind ->
+        AlertDialog(
+            onDismissRequest = { error = null },
+            text = {
+                Text(
+                    when (kind) {
+                        HistoryOpenError.MISSING -> missingText
+                        HistoryOpenError.FAILED -> failureText
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { error = null }) {
+                    Text(stringResource(Res.string.nano_ok))
+                }
+            },
+        )
+    }
+    return remember(key, scope) {
+        { id ->
+            scope.launch {
+                try {
+                    if (currentExists(id)) {
+                        currentOpen(id)
+                    } else {
+                        error = HistoryOpenError.MISSING
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error = HistoryOpenError.FAILED
+                }
+            }
+        }
+    }
 }

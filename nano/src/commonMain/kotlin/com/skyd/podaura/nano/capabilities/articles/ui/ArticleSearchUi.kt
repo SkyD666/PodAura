@@ -4,22 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_missing_articles
-import com.skyd.nano.resources.nano_ok
 import com.skyd.nano.resources.nano_recommendations
 import com.skyd.nano.resources.nano_unranked
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchAction
@@ -34,8 +25,7 @@ import com.skyd.podaura.nano.core.AssistantFailure
 import com.skyd.podaura.nano.core.AssistantProgress
 import com.skyd.podaura.nano.ui.AssistantCapabilityUi
 import com.skyd.podaura.nano.ui.NanoMarkdown
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import com.skyd.podaura.nano.ui.rememberVerifiedHistoryOpener
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -152,39 +142,11 @@ internal object ArticleSearchUi : AssistantCapabilityUi {
 @Composable
 fun rememberArticleHistoryOpener(
     onOpen: (String) -> Unit,
-    repository: LocalArticleSearchRepository = koinInject()
-): (String) -> Unit {
-    val scope = rememberCoroutineScope()
-    val currentOpen by rememberUpdatedState(onOpen)
-    var missing by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    if (missing || failed) {
-        AlertDialog(
-            onDismissRequest = { missing = false; failed = false },
-            text = {
-                Text(
-                    if (missing) stringResource(Res.string.nano_missing_articles)
-                    else articleSearchErrorText(ArticleSearchError.LOCAL_SEARCH)
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { missing = false; failed = false }) {
-                    Text(stringResource(Res.string.nano_ok))
-                }
-            },
-        )
-    }
-    return remember(repository, scope) {
-        { id ->
-            scope.launch {
-                try {
-                    if (repository.exists(id)) currentOpen(id) else missing = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    failed = true
-                }
-            }
-        }
-    }
-}
+    repository: LocalArticleSearchRepository = koinInject(),
+): (String) -> Unit = rememberVerifiedHistoryOpener(
+    key = repository,
+    exists = repository::exists,
+    missingText = stringResource(Res.string.nano_missing_articles),
+    failureText = articleSearchErrorText(ArticleSearchError.LOCAL_SEARCH),
+    onOpen = onOpen,
+)

@@ -13,7 +13,8 @@ import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchLimits
 import com.skyd.podaura.nano.capabilities.feeds.model.bean.FeedSearchQuery
 import com.skyd.podaura.nano.capabilities.feeds.model.repository.LocalFeedSearchRepository
 import com.skyd.podaura.nano.capabilities.takeFeedText
-import com.skyd.podaura.nano.runtime.nanoJson
+import com.skyd.podaura.nano.runtime.AdmittingTool
+import com.skyd.podaura.nano.runtime.admitToolArgs
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -68,24 +69,17 @@ internal class SearchFeedsTool(
     description = "Search saved subscriptions by title, nickname or description. Up to 6 keywords of " +
             "80 characters each, limit 1..${FeedSearchLimits.SEARCH_RESULTS}. Empty keywords list saved feeds. " +
             "Filter by muted or groupId. Set includeSettings=true for editable settings. Use offset for more. Feed IDs last one turn.",
-) {
+), AdmittingTool {
     val evidence = linkedMapOf<String, FeedSearchEvidence>()
     val records = mutableListOf<FeedQueryRecord>()
 
-    fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? = try {
-        require(call.args.length <= 16_384)
-        resolve(nanoJson.decodeFromString<FeedSearchQuery>(call.args))
-        null
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        MessagePart.Tool.Result(
-            id = call.id,
-            tool = call.tool,
-            output = feedToolJson.encodeToString(FeedToolReply(error = "INVALID_ARGUMENT")),
-            isError = true,
+    override fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result? =
+        admitToolArgs<FeedSearchQuery>(
+            expectedTool = name,
+            call = call,
+            errorOutput = feedToolJson.encodeToString(FeedToolReply(error = "INVALID_ARGUMENT")),
+            validate = ::resolve,
         )
-    }
 
     override suspend fun execute(args: FeedSearchQuery): JsonObject {
         val query = resolve(args)

@@ -222,10 +222,7 @@ class NanoPlaylistChatTest {
                             val outcome = (fact?.get("playback") ?: fact?.get("outcome"))?.jsonPrimitive?.content
                             val text = script?.let { Json.parseToJsonElement(it).jsonObject.getValue("text").jsonPrimitive.content }
                                 ?: outcome?.let { "模型回执 · $it" }.orEmpty()
-                            val reference = receipt["reference"]
-                            if (reference == null) reply(text) else {
-                                reply("""{"kind":"RESULTS","text":${JsonPrimitive(text)},"outputs":{"playlists":{"reference":$reference}}}""")
-                            }
+                            reply(text)
                         }
                     } else {
                         replies.poll() ?: reply("Unexpected planning call")
@@ -247,10 +244,16 @@ class NanoPlaylistChatTest {
                 exchange.close()
                 return@createContext
             }
-            val reason = if ("tool_calls" in message) "tool_calls" else "stop"
+            val truncated = message == "TRUNCATED"
+            val actualMessage = if (truncated) reply("cut off") else message
+            val reason = when {
+                truncated -> "length"
+                "tool_calls" in actualMessage -> "tool_calls"
+                else -> "stop"
+            }
             val streaming = request["stream"]?.jsonPrimitive?.content == "true"
             val payload = if (streaming) {
-                val msg = Json.parseToJsonElement(message).jsonObject
+                val msg = Json.parseToJsonElement(actualMessage).jsonObject
                 val chunks = mutableListOf<String>()
                 val content = msg["content"]?.jsonPrimitive?.content
                 if (content != null) {
@@ -267,7 +270,7 @@ class NanoPlaylistChatTest {
                 chunks += "[DONE]"
                 chunks.joinToString(separator = "\n\n", postfix = "\n\n") { "data: $it" }
             } else {
-                """{"id":"test","object":"chat.completion","created":0,"model":"test","choices":[{"index":0,"finish_reason":"$reason","message":$message}]}"""
+                """{"id":"test","object":"chat.completion","created":0,"model":"test","choices":[{"index":0,"finish_reason":"$reason","message":$actualMessage}]}"""
             }
             val body = payload.toByteArray()
             exchange.responseHeaders.add("Content-Type", if (streaming) "text/event-stream" else "application/json")
@@ -549,7 +552,13 @@ class NanoPlaylistChatTest {
             if (tool != null) {
                 replies.add("""{"role":"assistant","tool_calls":[{"id":"fixture-edit","type":"function","function":{"name":"$tool","arguments":${JsonPrimitive(selection)}}}]}""")
             } else {
-                replies.add(reply("""{"kind":"$kind","text":"","outputs":{"$capabilityId":$selection}}"""))
+                val showTool = when (capabilityId) {
+                    "articles" -> "show_article_cards"
+                    "feeds" -> "show_feed_cards"
+                    else -> error("Unsupported card tool for $capabilityId")
+                }
+                replies.add(tools(call(id = "fixture-show", name = showTool, arguments = selection)))
+                replies.add(reply(""))
             }
         }
         chat.updateDraft(id = session.id, text = question, editorId = "test", revision = session.draftRevision + 1)
@@ -566,11 +575,12 @@ class NanoPlaylistChatTest {
         return done
     }
     private suspend fun showPlaylists(question: String, lookup: String, kind: String = "RESULTS"): AssistantSessionTurn {
-        replies.add(tools(call(id = "display", name = "read_playlists", arguments = lookup)))
+        val args = JsonObject(Json.parseToJsonElement(lookup).jsonObject + ("showCard" to JsonPrimitive(true))).toString()
+        replies.add(tools(call(id = "display", name = "read_playlists", arguments = args)))
         answerTool { message ->
             val data = toolData(message)
             queryReports.add(data)
-            reply("""{"kind":"$kind","text":"查询完成","outputs":{"playlists":{"reference":${data.getValue("reference")}}}}""")
+            reply("查询完成")
         }
         return try {
             send(question = question, selection = null)
@@ -850,7 +860,7 @@ class NanoPlaylistChatTest {
         answerTool { message ->
             reports += toolData(message)
             when (reports.size) {
-                1 -> reply("")
+                1 -> "TRUNCATED"
                 2 -> create("additional")
                 else -> reply("Both copies were created.")
             }
@@ -873,11 +883,13 @@ class NanoPlaylistChatTest {
         answerTools.set { results ->
             if (results.singleOrNull()?.get("tool_call_id") == JsonPrimitive("library")) {
                 tools(
-                    call(id = "title", name = "lookup_article_field", arguments = """{"articleId":"three","articleField":"TITLE"}"""),
+                    call(id = "title", name = "get_article_details", arguments = """{"articleIds":["three"]}"""),
                     call(id = "save", name = "edit_playlist_items", arguments = """{"action":"CREATE","newName":"Field test","articleIds":["three"],"format":"AUDIO"}"""),
                 )
             } else {
-                val title = toolData(results.first()).getValue("value").jsonPrimitive.content
+                val title = toolData(results.first())
+                    .getValue("articles").jsonArray.single().jsonObject
+                    .getValue("title").jsonPrimitive.content
                 check(toolData(results.last()).getValue("facts").jsonArray.isNotEmpty())
                 reply("已把 $title 加入 Field test。")
             }
@@ -922,10 +934,9 @@ class NanoPlaylistChatTest {
                 when (step++) {
                     0 -> tools(next)
                     1 -> tools(next)
-                    else -> reply(if (downloadFirst) "" else "已保存并加入下载队列。")
+                    else -> if (downloadFirst) "HTTP 503" else reply("已保存并加入下载队列。")
                 }
             }
-            if (downloadFirst) actionReplies.add("HTTP 503")
             val original = send(
                 question = "保存 three 的音频并下载，以前一步成功为条件。",
                 selection = null,
@@ -940,7 +951,9 @@ class NanoPlaylistChatTest {
                 retryReply(original)
             } else original
             assertEquals("已保存并加入下载队列。", done.reply)
-            assertEquals(listOf("downloads", "playlists"), savedRecords(store.turn(metadata.id, done.id)).map { it.capabilityId }.sorted())
+            val savedTurn = store.turn(metadata.id, done.id)
+            val turnRecords = if (downloadFirst) savedRecords(savedTurn) else visibleRecords(savedTurn)
+            assertEquals(listOf("downloads", "playlists"), turnRecords.map { it.capabilityId }.sorted())
             assertEquals(before + 1, submissions.size)
             assertEquals("https://media.test/three.mp3", submissions.last().single().url)
         }
@@ -960,7 +973,7 @@ class NanoPlaylistChatTest {
         val pending = send(question = "删除 A，同时把 B 改名为 B1。", selection = null)
         assertNotNull(playlistRepository.playlist("a"))
         assertEquals("B1", playlistRepository.playlist("b")?.name)
-        val cards = savedRecords(store.turn(metadata.id, pending.id))
+        val cards = visibleRecords(store.turn(metadata.id, pending.id))
         assertEquals(2, cards.size)
         val reference = "turn-${pending.id}-1"
         val choose = call(id = "confirm", name = "respond_to_playlist_removal", arguments = """{"reference":"$reference","confirm":true}""")
@@ -974,7 +987,7 @@ class NanoPlaylistChatTest {
         send(question = "确认删除，再把 B1 改为 B2。", selection = null)
         assertNull(playlistRepository.playlist("a"))
         assertEquals("B2", playlistRepository.playlist("b")?.name)
-        assertTrue(savedRecords(store.turn(metadata.id, pending.id)).none { "confirmation" in Json.parseToJsonElement(it.payload).jsonObject })
+        assertTrue(visibleRecords(store.turn(metadata.id, pending.id)).none { "confirmation" in Json.parseToJsonElement(it.payload).jsonObject })
 
         replies.add(tools(choose))
         answerTool { message ->
@@ -1046,7 +1059,7 @@ class NanoPlaylistChatTest {
             }
             assertEquals(readsBefore + 1, submissions.size)
             assertEquals(2, submissions.last().size)
-            assertEquals(1, savedRecords(store.turn(metadata.id, finalTurn.id)).count { it.capabilityId == "downloads" })
+            assertEquals(1, visibleRecords(store.turn(metadata.id, finalTurn.id)).count { it.capabilityId == "downloads" })
         }
     }
 
@@ -1061,9 +1074,7 @@ class NanoPlaylistChatTest {
         ))
         answerTools.set { reply("已提交下载，确认删除 A 吗？") }
         val turn = send(question = "下载 one 音频，删除 A，再告诉我下载结果。", selection = null)
-        answerTool {
-            reply("""{"kind":"RESULTS","text":"下载已提交。","outputs":{"downloads":{}}}""")
-        }
+        answerTool { reply("已删除 A，下载已提交。") }
         send(
             question = "确认删除 A，再告诉我下载结果。",
             tool = "respond_to_playlist_removal",
@@ -1071,7 +1082,7 @@ class NanoPlaylistChatTest {
         )
         assertNull(playlistRepository.playlist("a"))
         assertEquals(1, submissions.size)
-        assertEquals(1, savedRecords(store.turn(metadata.id, turn.id)).count { it.capabilityId == "downloads" })
+        assertEquals(1, visibleRecords(store.turn(metadata.id, turn.id)).count { it.capabilityId == "downloads" })
     }
 
     @Test
@@ -1079,10 +1090,7 @@ class NanoPlaylistChatTest {
         open(downloadPlugin)
         val args = """{"articleIds":["three","one"],"mediaKind":"AUDIO"}"""
         replies.add(tools(call(id = "download", name = "submit_download", arguments = args)))
-        answerTool {
-            reply("""{"kind":"RESULTS","text":"","outputs":{"downloads":{"articleIds":["one","three"],"mediaKind":"AUDIO"}}}""")
-        }
-        replies.add(reply("""{"kind":"RESULTS","text":"下载已提交。","outputs":{"downloads":{}}}"""))
+        answerTool { reply("下载已提交。") }
         val done = send(question = "下载 three 和 one 的音频。", selection = null)
         assertEquals(1, submissions.size)
         assertEquals(2, submissions.single().size)
@@ -1095,15 +1103,21 @@ class NanoPlaylistChatTest {
         playlistRepository.create(id = "a", name = "A", episodes = emptyList())
         replies.add(tools(call(id = "library", name = "read_playlists", arguments = "{}")))
         answerTool { message ->
-            if (message["tool_call_id"] == JsonPrimitive("library")) {
-                runBlocking { playlistRepository.create(id = "b", name = "A", episodes = emptyList()) }
-                tools(call(id = "rename", name = "manage_playlist", arguments = """{"action":"RENAME","name":"A","newName":"B"}"""))
-            } else {
-                check(toolData(message).getValue("facts").jsonArray.last().jsonObject["outcome"] == JsonPrimitive("MULTIPLE_MATCHES"))
-                reply("""{"kind":"RESULTS","text":"见下表。","outputs":{"playlists":{"reference":"unknown"}}}""")
+            when (message["tool_call_id"]) {
+                JsonPrimitive("library") -> {
+                    runBlocking { playlistRepository.create(id = "b", name = "A", episodes = emptyList()) }
+                    tools(call(id = "rename", name = "manage_playlist", arguments = """{"action":"RENAME","name":"A","newName":"B"}"""))
+                }
+                JsonPrimitive("rename") -> {
+                    check(toolData(message).getValue("facts").jsonArray.last().jsonObject["outcome"] == JsonPrimitive("MULTIPLE_MATCHES"))
+                    tools(call(id = "bad-ref", name = "read_playlists", arguments = """{"reference":"unknown","showCard":true}"""))
+                }
+                else -> {
+                    check(toolData(message)["error"] == JsonPrimitive("UNAVAILABLE"))
+                    reply("有两个同名列表，请选择。")
+                }
             }
         }
-        actionReplies.add("""{"text":"有两个同名列表，请选择。"}""")
         val turn = send(question = "把 A 改为 B。", selection = null)
         assertEquals("有两个同名列表，请选择。", turn.reply)
         assertEquals(2, playlistRepository.playlists().count { it.name == "A" })
@@ -1116,10 +1130,9 @@ class NanoPlaylistChatTest {
         replies.add(tools(call(id = "create", name = "edit_playlist_items", arguments = """{"action":"CREATE","newName":"Once"}""")))
         answerTool { message ->
             if (message["tool_call_id"] == JsonPrimitive("create")) {
-                tools(call(id = "read", name = "read_playlists", arguments = """{"name":"Once"}"""))
+                tools(call(id = "read", name = "read_playlists", arguments = """{"name":"Once","showCard":true}"""))
             } else {
-                val reference = toolData(message).getValue("reference")
-                reply("""{"kind":"RESULTS","text":"","outputs":{"playlists":{"reference":$reference}}}""")
+                reply("")
             }
         }
         val turn = send(question = "新建并显示 Once。", selection = null)
@@ -1347,7 +1360,14 @@ class NanoPlaylistChatTest {
         fun offeredTools(request: JsonObject) = request.getValue("tools").jsonArray.map {
             it.jsonObject.getValue("function").jsonObject.getValue("name").jsonPrimitive.content
         }.toSet()
-        val searchTools = setOf("search_articles", "lookup_article_field", "search_feeds", "load_capabilities")
+        val searchTools = setOf(
+            "search_articles",
+            "get_article_details",
+            "show_article_cards",
+            "search_feeds",
+            "show_feed_cards",
+            "load_capabilities",
+        )
         val ids = listOf("ep4", "ep2", "ep1", "ep6", "ep5", "ep3")
         for (id in ids) {
             db.articleDao().innerUpsertArticle(
@@ -1370,7 +1390,7 @@ class NanoPlaylistChatTest {
             selection = """{"articles":[$recommendations]}""",
             capabilityId = "articles",
         )
-        assertEquals(2, requests.size)
+        assertEquals(3, requests.size)
         assertTrue(requests.all { offeredTools(it) == searchTools })
         assertFalse("sourcePlaylistId" in requests.first().toString())
         requests.clear()
@@ -1394,10 +1414,7 @@ class NanoPlaylistChatTest {
                     check("RECOMMENDATION_POSITION_UNAVAILABLE" in message.getValue("content").jsonPrimitive.content)
                     create("create", """{"action":"CREATE","newName":"$name","recommendationPositions":[1,2,3,4,5,6]}""")
                 }
-                "create" -> {
-                    val reference = toolData(message).getValue("reference")
-                    reply("""{"kind":"RESULTS","text":"已加入 6 期节目。","outputs":{"playlists":{"reference":$reference}}}""")
-                }
+                "create" -> reply("已加入 6 期节目。")
                 else -> error("Unexpected tool result")
             }
         }
@@ -1782,10 +1799,16 @@ class NanoPlaylistChatTest {
             val article = """{"articles":[{"articleId":"one","reason":"Matches"}]}"""
             val readsBefore = contentReads.get()
             val libraryReadsBefore = libraryReads.get()
-            replies.add("""{"role":"assistant","tool_calls":[{"id":"p","type":"function","function":{"name":"read_playlists","arguments":"{\"playlistId\":\"near-limit\"}"}},{"id":"a","type":"function","function":{"name":"search_articles","arguments":"{}"}}]}""")
+            replies.add(tools(
+                call(id = "p", name = "read_playlists", arguments = """{"playlistId":"near-limit","showCard":true}"""),
+                call(id = "a", name = "search_articles", arguments = "{}"),
+            ))
             answerTools.set { messages ->
-                val reference = toolData(messages.first()).getValue("reference")
-                reply("""{"kind":"RESULTS","text":"","outputs":{"playlists":{"reference":$reference},"articles":$article}}""")
+                if (messages.any { it["tool_call_id"] == JsonPrimitive("show-a") }) {
+                    reply("")
+                } else {
+                    tools(call(id = "show-a", name = "show_article_cards", arguments = article))
+                }
             }
             val turn = try {
                 send(question = "查看此列表，也查找一篇文章", selection = null)
@@ -1814,9 +1837,8 @@ class NanoPlaylistChatTest {
 
         val finalEdit = """{"kind":"RESULTS","text":"","outputs":{"playlists":{"operation":"CREATE","newName":"Final output edit"}}}"""
         replies.add(reply(finalEdit))
-        replies.add(reply("尚未创建列表。"))
-        val corrected = send(question = "创建 Final output edit", selection = null)
-        assertEquals("尚未创建列表。", corrected.reply)
+        val literal = send(question = "创建 Final output edit", selection = null)
+        assertEquals(finalEdit, literal.reply)
         assertTrue(playlistRepository.playlists().none { it.name == "Final output edit" })
         val noRead = """{"action":"SORT","queue":true,"order":"OLDEST_ADDED"}"""
         replies.add(tools(call(id = "sort-current", name = "edit_playlist_items", arguments = noRead)))
@@ -2019,14 +2041,14 @@ class NanoPlaylistChatTest {
             add(first)
             add(second)
             add(keep)
-            replies.add(read(id = "preview-files", playlistId = id))
+            replies.add(tools(call(id = "preview-files", name = "read_playlists", arguments = """{"playlistId":"$id","showCard":true}""")))
             val positions = mutableListOf<Int>()
             answerTool { message ->
                 val data = toolData(message)
                 val rows = data.getValue("media").jsonArray.map { it.jsonObject }
                 positions += rows.filter { it.getValue("file").jsonPrimitive.content.startsWith("preview-") }
                     .map { it.getValue("position").jsonPrimitive.content.toInt() }
-                reply("""{"kind":"CLARIFICATION","text":"移除这两个 preview 文件吗？","outputs":{"playlists":{"reference":${data.getValue("reference")}}}}""")
+                reply("移除这两个 preview 文件吗？")
             }
             val proposal = try {
                 send(question = "找出 preview 开头的文件，先问我是否要移除。", selection = null)
@@ -2099,11 +2121,10 @@ class NanoPlaylistChatTest {
                 }
                 "add-b" -> tools(call(id = "add-a", name = "edit_playlist_items", arguments = addToA))
                 "after-a" -> read("after-b", b)
-                else -> reply("")
+                else -> "HTTP 503"
             }
         }
         val turn = try {
-            actionReplies.add("HTTP 503")
             send(question = "把推荐的视频加到 Tool A，再把这次首次进入 A 的前两集视频加到 Tool B，并检查两个列表。", selection = null, expectedStatus = AssistantTurnStatus.FAILED)
         } finally {
             answerTools.set(null)
@@ -2122,7 +2143,7 @@ class NanoPlaylistChatTest {
         assertEquals(listOf(JsonPrimitive("three")), firstEdit.getValue("existingArticleIds").jsonArray.toList())
         assertEquals(JsonPrimitive("NETWORK"), savedPlaylistReceipt(turn)["replyError"])
         val retried = retryReply(turn)
-        val receipts = savedRecords(retried).filter { it.capabilityId == "playlists" }
+        val receipts = (visibleRecords(retried) + savedRecords(retried)).filter { it.capabilityId == "playlists" }
         assertEquals(2, receipts.flatMap { Json.parseToJsonElement(it.payload).jsonObject.getValue("facts").jsonArray }.count { it.jsonObject["operation"] == JsonPrimitive("ADD") })
         assertEquals(2, edits.get() - editsBefore)
         // The following scenarios share a destination containing one episode.
@@ -2182,13 +2203,13 @@ class NanoPlaylistChatTest {
                     check(outcome == JsonPrimitive("PLAYLIST_MISSING"))
                     rename(id = "restore-name", from = "Draft B", to = "Tool B")
                 }
-                "restore-name" -> read("verify-name", b)
+                "restore-name" -> tools(call(id = "verify-name", name = "read_playlists", arguments = """{"playlistId":"$b","showCard":true}"""))
                 else -> {
                     val name = data.getValue("target").jsonObject.getValue("name").jsonPrimitive.content
                     val first = data.getValue("media").jsonArray.single().jsonObject
                     check(first["position"] == JsonPrimitive(1))
                     val title = first.getValue("title").jsonPrimitive.content
-                    reply("""{"kind":"RESULTS","text":${JsonPrimitive("$name 现在有一集《$title》。")},"outputs":{"playlists":{"reference":${data.getValue("reference")}}}}""")
+                    reply("$name 现在有一集《$title》。")
                 }
             }
         }
@@ -2361,18 +2382,26 @@ class NanoPlaylistChatTest {
             replies.add(read(id = "read-source", playlistId = a))
             answerTool { message ->
                 val data = toolData(message)
-                if (message.getValue("tool_call_id") == JsonPrimitive("read-source")) {
-                    check(data.getValue("media").jsonArray.size >= 2)
-                    reference = data.getValue("reference").jsonPrimitive.content
-                    tools(call(
-                        id = "missing-target",
-                        name = "edit_playlist_items",
-                        arguments = """{"action":"ADD","name":"Uncreated target","articleIds":["three"]}""",
-                    ))
-                } else {
-                    check("confirmationRequired" !in data)
-                    check(data.getValue("facts").jsonArray.last().jsonObject["outcome"] == JsonPrimitive("PLAYLIST_MISSING"))
-                    reply("""{"kind":"RESULTS","text":"见下面第2条","outputs":{"playlists":{"reference":${JsonPrimitive(reference)}}}}""")
+                when (message.getValue("tool_call_id").jsonPrimitive.content) {
+                    "read-source" -> {
+                        check(data.getValue("media").jsonArray.size >= 2)
+                        reference = data.getValue("reference").jsonPrimitive.content
+                        tools(call(
+                            id = "missing-target",
+                            name = "edit_playlist_items",
+                            arguments = """{"action":"ADD","name":"Uncreated target","articleIds":["three"]}""",
+                        ))
+                    }
+                    "missing-target" -> {
+                        check("confirmationRequired" !in data)
+                        check(data.getValue("facts").jsonArray.last().jsonObject["outcome"] == JsonPrimitive("PLAYLIST_MISSING"))
+                        tools(call(
+                            id = "show-source",
+                            name = "read_playlists",
+                            arguments = """{"reference":${JsonPrimitive(reference)},"showCard":true}""",
+                        ))
+                    }
+                    else -> reply("见下面第2条")
                 }
             }
             val turn = try {
@@ -2439,7 +2468,7 @@ class NanoPlaylistChatTest {
             reply("清空 B 需要确认。B 现有一项。")
         }
         val pending = try { send(question = "清空 B，同时查看 B。", selection = null) } finally { answerTools.set(null) }
-        val confirmation = savedRecords(pending).mapNotNull { Json.parseToJsonElement(it.payload).jsonObject["confirmation"] }.single().jsonObject
+        val confirmation = visibleRecords(pending).mapNotNull { Json.parseToJsonElement(it.payload).jsonObject["confirmation"] }.single().jsonObject
         assertEquals(JsonPrimitive("CLEAR"), confirmation.getValue("plan").jsonObject["operation"])
         assertEquals(listOf("one"), playlistRepository.contents(b)!!.media.map { it.articleId })
         assertEquals(6, edits.get() - editsBefore)
@@ -2805,10 +2834,9 @@ class NanoPlaylistChatTest {
         )))
         answerTool { message ->
             if (message.getValue("tool_call_id").jsonPrimitive.content == "create") {
-                tools(call(id = "show", name = "read_playlists", arguments = """{"playlistId":"pages","offset":20}"""))
+                tools(call(id = "show", name = "read_playlists", arguments = """{"playlistId":"pages","offset":20,"showCard":true}"""))
             } else {
-                val reference = toolData(message).getValue("reference")
-                reply("""{"kind":"RESULTS","text":"查询完成","outputs":{"playlists":{"reference":$reference}}}""")
+                reply("查询完成")
             }
         }
         val shown = send(question = "创建一个空列表，再显示 Pages。", selection = null)

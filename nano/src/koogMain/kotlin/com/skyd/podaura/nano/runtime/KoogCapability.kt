@@ -2,17 +2,14 @@ package com.skyd.podaura.nano.runtime
 
 import ai.koog.agents.core.tools.Tool
 import ai.koog.prompt.message.MessagePart
-import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantContent
 import com.skyd.podaura.nano.core.AssistantHistorySnapshot
 import com.skyd.podaura.nano.core.AssistantTurnRequest
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 
 /**
- * One capability instance per turn. It owns its tools, evidence and output schema.
+ * One capability instance per turn. It owns its tools, evidence and any staged UI cards.
  * Tools that change app state execute through the conversation that owns the turn.
- * validate() only checks the model's final output.
  */
 internal interface KoogCapability {
     val id: String
@@ -21,33 +18,23 @@ internal interface KoogCapability {
     val guide: CapabilityGuide? get() = null
     val tools: List<Tool<*, *>>
     val instructions: String
-    val selectionInstructions: String
-    val selectionSchema: JsonObject
-
-    fun replyReference(
-        kind: AssistantAnswerKind?,
-        displayed: AssistantContent?
-    ): AssistantContent? = null
 
     suspend fun prepare() = Unit
 
-    /** Check raw arguments before Koog decodes them. The runtime owns the shared call budget. */
-    fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result?
     fun snapshot(textLimit: Int): JsonElement
-    fun toolSnapshot(textLimit: Int, lookupTitleLimit: Int): JsonElement = snapshot(textLimit)
-    fun history(snapshot: AssistantHistorySnapshot, textLimit: Int): JsonElement?
+    fun history(snapshot: AssistantHistorySnapshot, textLimit: Int): JsonElement? = null
 
-    /** Check model output against this turn's evidence; produce trusted UI data and reply facts. */
-    fun validate(kind: AssistantAnswerKind, output: JsonObject): CapabilityResult
+    /** Trusted UI cards staged by this capability's validated tool calls during this turn. */
+    fun displayedContent(): List<AssistantContent> = emptyList()
+}
+
+/** Optional pre-decode argument gate checked before Koog deserializes tool parameters. */
+internal interface AdmittingTool {
+    fun admit(call: MessagePart.Tool.Call): MessagePart.Tool.Result?
 }
 
 /** Retain this tool's receipt when the provider repeats a call ID in the same turn. */
 internal interface AppActionTool
-
-internal data class CapabilityResult(
-    val content: AssistantContent? = null,
-    val itemCount: Int,
-)
 
 internal fun interface KoogCapabilityFactory {
     fun create(request: AssistantTurnRequest): KoogCapability?

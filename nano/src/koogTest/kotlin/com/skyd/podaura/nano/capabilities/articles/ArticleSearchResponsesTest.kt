@@ -5,12 +5,14 @@ import com.skyd.podaura.api.model.bean.article.ArticleRecord
 import com.skyd.podaura.api.model.bean.article.ArticleSearchScope
 import com.skyd.podaura.api.model.repository.IArticleRepository
 import com.skyd.podaura.nano.capabilities.articles.model.ArticleHistoryCodec
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReference
-import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleReferences
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchContent
 import com.skyd.podaura.nano.capabilities.articles.model.bean.ArticleSearchLimits
+import com.skyd.podaura.nano.capabilities.articles.model.bean.AssistantArticle
+import com.skyd.podaura.nano.capabilities.articles.model.bean.RecommendedArticle
+import com.skyd.podaura.nano.capabilities.articles.model.bean.ValidatedAssistantAnswer
 import com.skyd.podaura.nano.capabilities.articles.model.repository.LocalArticleSearchRepository
 import com.skyd.podaura.nano.runtime.emptyFeedSource
+import com.skyd.podaura.nano.core.AssistantAnswerKind
 import com.skyd.podaura.nano.core.AssistantLimits
 import com.skyd.podaura.nano.core.AssistantError
 import com.skyd.podaura.nano.core.AssistantHistoryTurn
@@ -61,32 +63,31 @@ import kotlinx.serialization.json.put
 
 class ArticleSearchResponsesTest {
     @Test
-    fun identityQuestionsAcceptBothPlainAndStructuredAnswers() = runTest {
+    fun identityQuestionsAnswerDirectlyInPlainText() = runTest {
         withContext(Dispatchers.Default) {
             val introduction = "我是 Nano，PodAura 的播客助手。"
-            val reply = response(message("""{"kind":"UNSUPPORTED","text":"$introduction","outputs":{}}"""))
-            for (answer in listOf(response(message(introduction)), reply)) {
-                val script = HttpScript(answer)
-                val catalog = RecordingCatalog()
-                val events = script.assistant(catalog)
-                    .run(request = AssistantTurnRequest("你是谁？"), connection = astra()).toList()
+            val script = HttpScript(response(message(introduction)))
+            val catalog = RecordingCatalog()
+            val events = script.assistant(catalog)
+                .run(request = AssistantTurnRequest("你是谁？"), connection = astra()).toList()
 
-                assertEquals(1, script.requests.size)
-                assertTrue(catalog.queries.isEmpty())
-                for (request in script.requests) {
-                    assertTrue("You are Nano," in request.developerInstructions())
-                }
-                assertEquals(listOf(AssistantRunEvent.ReplyDelta(introduction)), events.filterIsInstance<AssistantRunEvent.ReplyDelta>())
-                assertEquals(AssistantRunEvent.Completed, events.last())
+            assertEquals(1, script.requests.size)
+            assertTrue(catalog.queries.isEmpty())
+            for (request in script.requests) {
+                assertTrue("You are Nano," in request.developerInstructions())
             }
+            assertEquals(
+                listOf(AssistantRunEvent.ReplyDelta(introduction)),
+                events.filterIsInstance<AssistantRunEvent.ReplyDelta>(),
+            )
+            assertEquals(AssistantRunEvent.Completed, events.last())
         }
     }
 
     @Test
     fun responsesReturnsTheFirstClarificationWithoutPublishingReasoning() = runTest {
         withContext(Dispatchers.Default) {
-            val reply = """{"kind":"CLARIFICATION","text":"Which topic?","outputs":{}}"""
-            val script = HttpScript(response(reasoning(), message(reply)))
+            val script = HttpScript(response(reasoning(), message("Which topic?")))
             val events = script.assistant(RecordingCatalog())
                 .run(request = AssistantTurnRequest("Find articles"), connection = astra()).toList()
 
@@ -99,8 +100,7 @@ class ArticleSearchResponsesTest {
     @Test
     fun aClarificationAfterSearchingUsesTheCheckedTextWithoutAnotherRequest() = runTest {
         withContext(Dispatchers.Default) {
-            val clarification = """{"kind":"CLARIFICATION","text":"Which subscription?","outputs":{}}"""
-            val script = HttpScript(response(call("s1")), response(message("")), response(message(clarification)))
+            val script = HttpScript(response(call("s1")), response(message("")), response(message("Which subscription?")))
             val events = script.assistant(RecordingCatalog())
                 .run(request = AssistantTurnRequest("Find articles"), connection = astra()).toList()
             assertEquals(3, script.requests.size)
@@ -110,7 +110,7 @@ class ArticleSearchResponsesTest {
     }
 
     @Test
-    fun sourceLinksStayOnLocalCardsAcrossSearchLookupAndHistory() = runTest {
+    fun sourceLinksStayOnLocalCardsAcrossSearchDetailsAndHistory() = runTest {
         withContext(Dispatchers.Default) {
             val link = "https://feed.test/rss?key=private-token&amp;lang=zh"
             val article = ArticleRecord(
@@ -124,12 +124,18 @@ class ArticleSearchResponsesTest {
                 override suspend fun query(scope: ArticleSearchScope, query: ArticleQuery) =
                     listOf(if (query.withinArticleIds == null) article else article.copy(sourceNickname = null))
             })
-            val lookup = responsesCall(
-                id = "source",
-                name = "lookup_article_field",
-                arguments = """{"articleId":"a","articleField":"SOURCE"}""",
+            val details = responsesCall(
+                id = "details",
+                name = "get_article_details",
+                arguments = """{"articleIds":["a"]}""",
             )
-            val script = HttpScript(response(call("search")), response(lookup), selection(), response(message("Done")))
+            val script = HttpScript(
+                response(call("search")),
+                response(details),
+                response(showCardsCall("show", "a")),
+                response(message("Done")),
+                response(message("More info")),
+            )
             val runtime = KoogAssistantRuntime(
                 capabilities = testCapabilities(articles = source, feeds = emptyFeedSource()),
                 httpClient = script::client,
@@ -158,7 +164,7 @@ class ArticleSearchResponsesTest {
     }
 
     @Test
-    fun compactPromptKeepsCandidatesAndTheLookupAvailable() = runTest {
+    fun compactPromptKeepsCandidatesAndFetchedDetailsAvailable() = runTest {
         withContext(Dispatchers.Default) {
             val batches = (1..3).associate { batch ->
                 batch.toString() to List(ArticleSearchLimits.SEARCH_RESULTS) { index ->
@@ -166,6 +172,7 @@ class ArticleSearchResponsesTest {
                         articleId = "new-$batch-$index",
                         title = "候".repeat(200),
                         sourceTitle = "源".repeat(20) + " https://feed.test?token=private-token",
+                        content = "内".repeat(120),
                     )
                 }
             }
@@ -175,13 +182,30 @@ class ArticleSearchResponsesTest {
                     return batches.values.flatten().filter { it.articleId in ids }.take(query.limit)
                 }
             })
-            val previous = ArticleReferences(
-                items = List(ArticleSearchLimits.RECOMMENDATIONS) { index ->
-                    ArticleReference(id = "old-$index", title = "旧".repeat(200))
-                }
+            val previous = ArticleSearchContent.recommendations(
+                ValidatedAssistantAnswer(
+                    kind = AssistantAnswerKind.RESULTS,
+                    text = "",
+                    articles = List(ArticleSearchLimits.RECOMMENDATIONS) { index ->
+                        RecommendedArticle(
+                            article = AssistantArticle(
+                                articleId = "old-$index",
+                                title = "旧".repeat(200),
+                                sourceName = "源",
+                                snippet = "",
+                            ),
+                            reason = "",
+                        )
+                    },
+                )
             )
-            val calls = batches.keys.map { batch -> call(id = "s$batch", arguments = """{"keywords":["$batch"]}""") }
-            val script = HttpScript(response(*calls.toTypedArray()), selection(id = "new-1-0"))
+            val calls = batches.keys.map { batch -> call(id = "s$batch", arguments = """{"keywords":["$batch"]}""") } +
+                responsesCall(id = "d1", name = "get_article_details", arguments = """{"articleIds":["new-1-0"]}""")
+            val script = HttpScript(
+                response(*calls.toTypedArray()),
+                response(showCardsCall("show", "new-1-0")),
+                response(message("Done")),
+            )
             val runtime = KoogAssistantRuntime(
                 capabilities = testCapabilities(articles = source, feeds = emptyFeedSource()),
                 httpClient = script::client,
@@ -195,13 +219,11 @@ class ArticleSearchResponsesTest {
             ).toList()
 
             assertEquals(AssistantRunEvent.Completed, events.last(), "requests: ${script.paths}")
-            assertEquals(2, script.requests.size)
+            assertEquals(3, script.requests.size)
 
-            val tools = articleSnapshot(script.requests.first())
             val ranking = articleSnapshot(script.requests[1])
             assertFalse("private-token" in ranking.toString())
-            assertEquals(ArticleSearchLimits.RECOMMENDATIONS, tools.getValue("lookup").jsonObject.getValue("items").jsonArray.size)
-            assertTrue("lookup" in ranking)
+            assertTrue("articleDetails" in ranking)
             assertEquals(ArticleSearchLimits.CANDIDATES, ranking.getValue("candidates").jsonArray.size)
         }
     }
@@ -223,16 +245,19 @@ class ArticleSearchResponsesTest {
 
     private fun verifyToolExchangeAndCard(connection: AssistantConnection) = runTest {
         withContext(Dispatchers.Default) {
-            val explanation = """{"kind":"CLARIFICATION","text":"Which topic?","outputs":{}}"""
-            val original = listOf(reasoning(), message(text = explanation, phase = "commentary"), call("s1"))
+            val original = listOf(reasoning(), message(text = "Searching...", phase = "commentary"), call("s1"))
             val finalText = "Found one."
-            val script = HttpScript(response(*original.toTypedArray()), response(message("")),
-                selection(text = finalText))
+            val script = HttpScript(
+                response(*original.toTypedArray()),
+                response(message("")),
+                response(showCardsCall("show", "a")),
+                response(message(finalText)),
+            )
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog = catalog)
                 .run(AssistantTurnRequest("Find articles"), connection).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
-            assertEquals(3, script.requests.size)
+            assertEquals(4, script.requests.size)
             assertTrue(script.paths.all { it == "/v1/responses" })
             script.requests.forEach {
                 assertEquals(JsonPrimitive(connection.modelId), it["model"])
@@ -263,7 +288,7 @@ class ArticleSearchResponsesTest {
         withContext(Dispatchers.Default) {
             val calls = (1..AssistantLimits.MODEL_CALLS - 2).map { call("bad-$it", "not JSON") } +
                     listOf(call("good"), call("last"), call("excess"))
-            val script = HttpScript(response(*calls.toTypedArray()), selection())
+            val script = HttpScript(response(*calls.toTypedArray()), response(message("Done.")))
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
@@ -299,7 +324,7 @@ class ArticleSearchResponsesTest {
         withContext(Dispatchers.Default) {
             // SDK conversion omits this field; exact item replay must still respect the byte limit.
             val large = JsonObject(call("1") + ("provider_metadata" to JsonPrimitive("x".repeat(65_536))))
-            val script = HttpScript(response(large), selection())
+            val script = HttpScript(response(large), response(message("Done.")))
             val catalog = RecordingCatalog()
             val events = script.assistant(catalog).run(AssistantTurnRequest("Find articles"), com.skyd.podaura.nano.runtime.astra()).toList()
             assertEquals(AssistantRunEvent.Completed, events.last())
@@ -352,10 +377,16 @@ private fun JsonObject.developerInstructions(): String = getValue("input").jsonA
 
 private fun call(id: String, arguments: String = "{}") = responsesCall(id, arguments, "search_articles")
 
-private fun selection(id: String = "a", text: String = "") = response(message(buildJsonObject {
-    put("kind", "RESULTS"); put("text", text)
-    put("outputs", buildJsonObject { put("articles", buildJsonObject {
-        put("articles", buildJsonArray { add(buildJsonObject { put("articleId", id); put("reason", "Matches the request.") }) })
-    }) })
-}.toString()))
+private fun showCardsCall(id: String, articleId: String = "a") = responsesCall(
+    id = id,
+    name = "show_article_cards",
+    arguments = buildJsonObject {
+        put("articles", buildJsonArray {
+            add(buildJsonObject {
+                put("articleId", articleId)
+                put("reason", "Matches the request.")
+            })
+        })
+    }.toString(),
+)
 

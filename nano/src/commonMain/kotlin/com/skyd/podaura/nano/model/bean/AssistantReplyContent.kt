@@ -8,8 +8,6 @@ import com.skyd.podaura.nano.model.bean.conversation.AssistantSessionTurn
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
-internal const val REFERENCE_KIND_PREFIX = "reference-kind:"
-
 /** A saved tool result can be replayed after an interrupted model turn. */
 internal interface SavedToolContent : AssistantContent {
     val toolSlot: String? get() = null
@@ -41,20 +39,17 @@ data class AssistantReplyContent(
     val parts: List<AssistantContent>,
     val kind: AssistantAnswerKind,
     val text: String,
-    /** Remember a verified reference without rendering its recommendation cards. */
-    val reference: AssistantContent? = null,
     /** Saved tool results are available for recovery without forcing a visible card. */
     val savedResults: List<AssistantContent> = emptyList(),
 ) : AssistantContent {
     override val keepsPreviousLocalSnapshot: Boolean
-        get() = reference == null && (parts.isNotEmpty() || savedResults.isNotEmpty()) &&
-                parts.all { it.keepsPreviousLocalSnapshot } &&
+        get() = parts.all { it.keepsPreviousLocalSnapshot } &&
                 savedResults.all { it.keepsPreviousLocalSnapshot }
 
     override val retainedBytes =
         parts.sumOf { it.retainedBytes } +
                 savedResults.sumOf { it.retainedBytes } +
-                (reference?.retainedBytes ?: 0) + text.encodeToByteArray().size + 128
+                text.encodeToByteArray().size + 128
 
     override fun historySnapshot() = snapshot(AssistantContent::historySnapshot)
     override fun promptHistorySnapshot() = snapshot(AssistantContent::promptHistorySnapshot)
@@ -63,14 +58,7 @@ data class AssistantReplyContent(
         AssistantHistorySnapshot(
             capabilityId = "assistant",
             summary = text.ifBlank { kind.name }.take(AssistantLimits.HISTORY_REPLY_CHARS),
-            payload = Json.encodeToString(
-                allParts().mapNotNull(project) + listOfNotNull(
-                    reference?.let(project)?.let { snapshot ->
-                        if (kind == AssistantAnswerKind.RESULTS) snapshot
-                        else snapshot.copy(summary = "$REFERENCE_KIND_PREFIX${kind.name}")
-                    }
-                )
-            )
+            payload = Json.encodeToString(allParts().mapNotNull(project)),
         )
 }
 
