@@ -1,16 +1,17 @@
 package com.skyd.podaura.ui.player.media
 
-import com.skyd.fundation.jna.windows.WindowsMediaPlayer
-import com.skyd.fundation.jna.windows.WindowsMediaPlayerSession
-import com.skyd.fundation.jna.windows.WindowsMediaType
-import com.skyd.fundation.jna.windows.WindowsMediaWindowRegistration
-import com.skyd.fundation.jna.windows.WindowsNowPlayingInfo
-import com.skyd.fundation.jna.windows.WindowsPlaybackState
-import com.skyd.fundation.jna.windows.WindowsRemoteCommand
-import com.skyd.fundation.jna.windows.WindowsRemoteCommandAvailability
-import com.skyd.fundation.jna.windows.WindowsTaskbarTooltips
+import com.skyd.fundation.jna.DesktopMediaBridge
+import com.skyd.fundation.jna.NativeCommandAvailability
+import com.skyd.fundation.jna.NativeMediaCommand
+import com.skyd.fundation.jna.NativeMediaSession
+import com.skyd.fundation.jna.NativeMediaType
+import com.skyd.fundation.jna.NativeMediaWindowRegistration
+import com.skyd.fundation.jna.NativeNowPlayingInfo
+import com.skyd.fundation.jna.NativePlaybackState
+import com.skyd.fundation.jna.NativeTaskbarTooltips
 import com.skyd.podaura.ui.window.initWindowsAppIdentity
 import com.sun.jna.Native
+import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.Ole32
 import com.sun.jna.platform.win32.Shell32
@@ -77,7 +78,7 @@ class WindowsMediaPlayerIntegrationTest {
     fun loadsAndReopensTheRealWindowsNativeSession() {
         if (!isWindowsX64()) return
 
-        val session = WindowsMediaPlayer.openSession { true }
+        val session = DesktopMediaBridge.openSession { true }
         session.update(
             info = nowPlayingInfo(),
             commandAvailability = commandAvailability(),
@@ -85,7 +86,7 @@ class WindowsMediaPlayerIntegrationTest {
         session.clear()
         session.close()
 
-        WindowsMediaPlayer.openSession { true }.close()
+        DesktopMediaBridge.openSession { true }.close()
     }
 
     @Test
@@ -93,8 +94,8 @@ class WindowsMediaPlayerIntegrationTest {
         if (!isWindowsX64()) return
 
         var frame: Frame? = null
-        var session: WindowsMediaPlayerSession? = null
-        var registration: WindowsMediaWindowRegistration? = null
+        var session: NativeMediaSession? = null
+        var registration: NativeMediaWindowRegistration? = null
         try {
             SwingUtilities.invokeAndWait {
                 val child = Canvas()
@@ -105,7 +106,7 @@ class WindowsMediaPlayerIntegrationTest {
                     isVisible = true
                 }
                 frame = createdFrame
-                val createdSession = WindowsMediaPlayer.openSession { true }
+                val createdSession = DesktopMediaBridge.openSession { true }
                 session = createdSession
                 val childWindowHandle = PointerValue.of(Native.getComponentPointer(child))
 
@@ -139,9 +140,9 @@ class WindowsMediaPlayerIntegrationTest {
 
         var mainFrame: Frame? = null
         var secondaryFrame: Frame? = null
-        var session: WindowsMediaPlayerSession? = null
-        var mainRegistration: WindowsMediaWindowRegistration? = null
-        var secondaryRegistration: WindowsMediaWindowRegistration? = null
+        var session: NativeMediaSession? = null
+        var mainRegistration: NativeMediaWindowRegistration? = null
+        var secondaryRegistration: NativeMediaWindowRegistration? = null
         try {
             SwingUtilities.invokeAndWait {
                 val createdMainFrame = Frame("PodAura main window integration test").apply {
@@ -156,7 +157,7 @@ class WindowsMediaPlayerIntegrationTest {
                 }
                 mainFrame = createdMainFrame
                 secondaryFrame = createdSecondaryFrame
-                val createdSession = WindowsMediaPlayer.openSession { true }
+                val createdSession = DesktopMediaBridge.openSession { true }
                 session = createdSession
                 mainRegistration = createdSession.attachWindow(
                     windowHandle = PointerValue.of(Native.getWindowPointer(createdMainFrame)),
@@ -199,16 +200,16 @@ class WindowsMediaPlayerIntegrationTest {
 
         val expectedCommands = buildList {
             repeat(TASKBAR_CLICK_REPETITIONS) {
-                add(WindowsRemoteCommand.Previous)
-                add(WindowsRemoteCommand.TogglePlayPause)
-                add(WindowsRemoteCommand.Next)
+                add(NativeMediaCommand.Previous)
+                add(NativeMediaCommand.TogglePlayPause)
+                add(NativeMediaCommand.Next)
             }
         }
-        val commands = Collections.synchronizedList(mutableListOf<WindowsRemoteCommand>())
+        val commands = Collections.synchronizedList(mutableListOf<NativeMediaCommand>())
         val commandsArrived = CountDownLatch(expectedCommands.size)
         var frame: Frame? = null
-        var session: WindowsMediaPlayerSession? = null
-        var registration: WindowsMediaWindowRegistration? = null
+        var session: NativeMediaSession? = null
+        var registration: NativeMediaWindowRegistration? = null
         SwingUtilities.invokeAndWait {
             val createdFrame = Frame("PodAura Windows media integration test").apply {
                 setSize(320, 180)
@@ -216,7 +217,7 @@ class WindowsMediaPlayerIntegrationTest {
                 isVisible = true
             }
             frame = createdFrame
-            val createdSession = WindowsMediaPlayer.openSession { command ->
+            val createdSession = DesktopMediaBridge.openSession { command ->
                 commands += command
                 commandsArrived.countDown()
                 true
@@ -255,14 +256,14 @@ class WindowsMediaPlayerIntegrationTest {
         System.getProperty("os.name").contains("windows", ignoreCase = true) &&
                 System.getProperty("os.arch").lowercase() in setOf("amd64", "x86_64")
 
-    private fun tooltips() = WindowsTaskbarTooltips(
+    private fun tooltips() = NativeTaskbarTooltips(
         previous = "Previous",
         play = "Play",
         pause = "Pause",
         next = "Next",
     )
 
-    private fun nowPlayingInfo() = WindowsNowPlayingInfo(
+    private fun nowPlayingInfo() = NativeNowPlayingInfo(
         title = "PodAura media integration test",
         artist = "PodAura",
         album = "System media controls",
@@ -272,14 +273,14 @@ class WindowsMediaPlayerIntegrationTest {
         defaultPlaybackRate = 1.0,
         queueIndex = 0,
         queueCount = 1,
-        mediaType = WindowsMediaType.Audio,
-        playbackState = WindowsPlaybackState.Playing,
+        mediaType = NativeMediaType.Audio,
+        playbackState = NativePlaybackState.Playing,
         artwork = null,
     )
 
     private fun commandAvailability(
         enableQueueNavigation: Boolean = false,
-    ) = WindowsRemoteCommandAvailability(
+    ) = NativeCommandAvailability(
         canPlay = false,
         canPause = true,
         canTogglePlayPause = true,
@@ -300,7 +301,7 @@ class WindowsMediaPlayerIntegrationTest {
     }
 
     private object PointerValue {
-        fun of(pointer: com.sun.jna.Pointer): Long = com.sun.jna.Pointer.nativeValue(pointer)
+        fun of(pointer: Pointer): Long = Pointer.nativeValue(pointer)
     }
 
     private companion object {

@@ -11,6 +11,10 @@ import com.skyd.podaura.model.repository.player.IPlayerRepository
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
 import com.skyd.podaura.ui.player.coordinator.PlayerEngineState
 import com.skyd.podaura.ui.player.coordinator.isReady
+import com.skyd.podaura.ui.player.media.SystemMediaArtworkData
+import com.skyd.podaura.ui.player.media.SystemMediaCommand
+import com.skyd.podaura.ui.player.media.SystemMediaSessionController
+import com.skyd.podaura.ui.player.media.updateAppleSkipIntervals
 import com.skyd.podaura.ui.player.mpv.MPV
 import com.skyd.podaura.ui.player.service.PlayerState
 import io.ktor.client.HttpClient
@@ -18,9 +22,14 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.jetbrains.skia.Bitmap
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.core.qualifier.named
@@ -38,18 +47,26 @@ import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
 import platform.Foundation.timeIntervalSinceNow
 import platform.Foundation.writeToFile
+import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
 import platform.MediaPlayer.MPMediaItemPropertyArtist
 import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
+import platform.MediaPlayer.MPMediaItemPropertyPodcastTitle
 import platform.MediaPlayer.MPMediaItemPropertyTitle
 import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoMediaTypeAudio
 import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
 import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
+import platform.MediaPlayer.MPNowPlayingInfoPropertyMediaType
+import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackQueueCount
+import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackQueueIndex
 import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import platform.MediaPlayer.MPRemoteCommandCenter
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationProtectedDataDidBecomeAvailable
 import platform.UIKit.UIApplicationProtectedDataWillBecomeUnavailable
+import platform.UIKit.UIImage
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -189,15 +206,32 @@ class IosMediaSessionTest {
         )
         val playlist = listOf(media("first"), media("last"))
         val playing = PlayerState(
-            playlist = playlist, path = "first", playlistPosition = 0,
-            mediaStarted = true, paused = false, seekable = true,
-            duration = 120, position = 30, speed = 1.5f,
-            mediaTitle = "Embedded title", artist = "Embedded artist",
+            playlist = playlist,
+            path = "first",
+            playlistPosition = 0,
+            mediaStarted = true,
+            paused = false,
+            seekable = true,
+            duration = 120,
+            position = 30,
+            speed = 1.5f,
+            mediaTitle = "Embedded title",
+            artist = "Embedded artist",
+            album = "Podcast show",
             loop = LoopMode.LoopPlaylist,
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val adapter = createIosMediaSessionAdapter()
+        val controller = SystemMediaSessionController(
+            adapter = adapter,
+            artworkLoader = { null },
+            commandSink = {},
+            scope = scope,
+            requireMediaStarted = true,
         )
 
         fun publish(state: PlayerState, ready: Boolean = true) =
-            updateIosNowPlaying(state, ready, artwork = null)
+            controller.update(state = state, engineReady = ready)
 
         fun number(key: String?) =
             (assertNotNull(center.nowPlayingInfo)[key] as NSNumber).doubleValue
@@ -207,9 +241,25 @@ class IosMediaSessionTest {
             val info = assertNotNull(center.nowPlayingInfo)
             assertEquals("App title", info[MPMediaItemPropertyTitle])
             assertEquals("App artist", info[MPMediaItemPropertyArtist])
+            assertEquals("Podcast show", info[MPMediaItemPropertyAlbumTitle])
+            assertEquals("Podcast show", info[MPMediaItemPropertyPodcastTitle])
             assertEquals(120.0, number(MPMediaItemPropertyPlaybackDuration))
             assertEquals(30.0, number(MPNowPlayingInfoPropertyElapsedPlaybackTime))
             assertEquals(1.5, number(MPNowPlayingInfoPropertyPlaybackRate))
+            assertEquals(0.0, number(MPNowPlayingInfoPropertyPlaybackQueueIndex))
+            assertEquals(2.0, number(MPNowPlayingInfoPropertyPlaybackQueueCount))
+            assertEquals(
+                MPNowPlayingInfoMediaTypeAudio.toDouble(),
+                number(MPNowPlayingInfoPropertyMediaType),
+            )
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.Play))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.Pause))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.TogglePlayPause))
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.Previous))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.Next))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.ChangePlaybackPosition(10.0)))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.SkipBy(15.0)))
+            assertTrue(adapter.isCommandEnabled(SystemMediaCommand.SkipBy(-10.0)))
             assertFalse(remote.previousTrackCommand.enabled)
             assertTrue(remote.nextTrackCommand.enabled)
             assertTrue(remote.skipForwardCommand.enabled)
@@ -225,6 +275,9 @@ class IosMediaSessionTest {
 
             publish(playing.copy(loading = true, seekable = false))
             assertEquals(0.0, number(MPNowPlayingInfoPropertyPlaybackRate))
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.ChangePlaybackPosition(10.0)))
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.SkipBy(15.0)))
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.SkipBy(-10.0)))
             assertFalse(remote.changePlaybackPositionCommand.enabled)
             assertFalse(remote.skipForwardCommand.enabled)
             assertFalse(remote.skipBackwardCommand.enabled)
@@ -234,6 +287,8 @@ class IosMediaSessionTest {
 
             publish(playing, ready = false)
             assertTrue(commands.none { it.enabled })
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.Play))
+            assertFalse(adapter.isCommandEnabled(SystemMediaCommand.Pause))
             assertEquals(0.0, number(MPNowPlayingInfoPropertyPlaybackRate))
 
             publish(playing.copy(playlist = listOf(media("first", " ", ""))))
@@ -254,7 +309,66 @@ class IosMediaSessionTest {
             assertNotNull(center.nowPlayingInfo)
             assertTrue(remote.pauseCommand.enabled)
         } finally {
-            publish(PlayerState(), ready = false)
+            controller.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun iosAdapterPreservesArtworkCallbackAcrossEndFileAndClearsWhenQueueEmpties() = runTest {
+        val center = MPNowPlayingInfoCenter.defaultCenter()
+        val artworkUpdates = mutableListOf<UIImage?>()
+        val pngBytes = Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB" +
+                    "AScY42YAAAAASUVORK5CYII="
+        )
+        val adapter = createIosMediaSessionAdapter(onArtwork = { artworkUpdates += it })
+        val controller = SystemMediaSessionController(
+            adapter = adapter,
+            artworkLoader = {
+                SystemMediaArtworkData(pngBytes = pngBytes, width = 1, height = 1)
+            },
+            commandSink = {},
+            scope = this,
+            requireMediaStarted = true,
+        )
+        val path = "/audio/episode.mp3"
+        val playing = PlayerState(
+            playlist = listOf(media(path)),
+            path = path,
+            playlistPosition = 0,
+            mediaStarted = true,
+            paused = false,
+            duration = 120,
+            position = 10,
+        )
+        val fallbackCover = Bitmap().apply { allocN32Pixels(1, 1) }
+        try {
+            controller.update(state = playing, engineReady = true)
+            advanceUntilIdle()
+            assertEquals(1, artworkUpdates.size)
+            assertNotNull(artworkUpdates.last())
+            assertNotNull(center.nowPlayingInfo)
+
+            controller.update(
+                state = playing.copy(mediaThumbnail = fallbackCover),
+                engineReady = true,
+            )
+            advanceUntilIdle()
+            assertEquals(1, artworkUpdates.size)
+            assertNotNull(artworkUpdates.last())
+
+            controller.update(state = playing.copy(mediaStarted = false), engineReady = true)
+            assertNull(center.nowPlayingInfo)
+            assertEquals(1, artworkUpdates.size)
+            assertNotNull(artworkUpdates.last())
+
+            controller.update(state = PlayerState(), engineReady = true)
+            assertEquals(2, artworkUpdates.size)
+            assertNull(artworkUpdates.last())
+        } finally {
+            controller.close()
+            fallbackCover.close()
         }
     }
 
@@ -263,24 +377,36 @@ class IosMediaSessionTest {
         val path = "file:///media/episode.m4a"
         val item = media(path, title = null)
         val playing = PlayerState(
-            playlist = listOf(item), path = path,
-            mediaStarted = true, mediaTitle = "Embedded title",
+            playlist = listOf(item),
+            path = path,
+            mediaStarted = true,
+            mediaTitle = "Embedded title",
         )
         val center = MPNowPlayingInfoCenter.defaultCenter()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controller = SystemMediaSessionController(
+            adapter = createIosMediaSessionAdapter(),
+            artworkLoader = { null },
+            commandSink = {},
+            scope = scope,
+            requireMediaStarted = true,
+        )
         try {
             // The bean's display title already includes the filename fallback.
             assertEquals("episode.m4a", item.title)
-            updateIosNowPlaying(playing, engineReady = true, artwork = null)
+            controller.update(state = playing, engineReady = true)
             assertEquals("Embedded title", center.nowPlayingInfo?.get(MPMediaItemPropertyTitle))
 
             for (embeddedTitle in listOf(null, "", " ")) {
-                updateIosNowPlaying(
-                    playing.copy(mediaTitle = embeddedTitle), engineReady = true, artwork = null,
+                controller.update(
+                    state = playing.copy(mediaTitle = embeddedTitle),
+                    engineReady = true,
                 )
                 assertEquals("episode.m4a", center.nowPlayingInfo?.get(MPMediaItemPropertyTitle))
             }
         } finally {
-            updateIosNowPlaying(PlayerState(), engineReady = false, artwork = null)
+            controller.close()
+            scope.cancel()
         }
     }
 
@@ -289,7 +415,7 @@ class IosMediaSessionTest {
         val remote = MPRemoteCommandCenter.sharedCommandCenter()
         try {
             for ((forward, replay) in listOf(10 to -10, 45 to -20, 300 to -5)) {
-                updateIosSkipIntervals(forward, replay)
+                updateAppleSkipIntervals(forwardSeconds = forward, replaySeconds = replay)
                 assertEquals(
                     forward,
                     (remote.skipForwardCommand.preferredIntervals.single() as NSNumber).intValue
@@ -300,7 +426,7 @@ class IosMediaSessionTest {
                 )
             }
         } finally {
-            updateIosSkipIntervals(10, -10)
+            updateAppleSkipIntervals(forwardSeconds = 10, replaySeconds = -10)
         }
     }
 

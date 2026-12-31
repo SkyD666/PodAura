@@ -1,7 +1,6 @@
 package com.skyd.podaura.ui.player
 
 import co.touchlab.kermit.Logger
-import coil3.ImageLoader
 import coil3.PlatformContext
 import com.skyd.podaura.ext.flowOf
 import com.skyd.podaura.ext.getOrDefault
@@ -13,8 +12,10 @@ import com.skyd.podaura.model.preference.player.PlayerReplaySecondsPreference
 import com.skyd.podaura.ui.component.imageLoaderBuilder
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
 import com.skyd.podaura.ui.player.coordinator.isReady
+import com.skyd.podaura.ui.player.media.AppleMediaSessionAdapter
+import com.skyd.podaura.ui.player.media.SystemMediaSessionController
 import com.skyd.podaura.ui.player.media.loadAppleArtwork
-import com.skyd.podaura.ui.player.service.PlayerState
+import com.skyd.podaura.ui.player.media.updateAppleSkipIntervals
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -25,7 +26,6 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -52,23 +52,7 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.create
-import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
-import platform.MediaPlayer.MPMediaItemPropertyArtist
-import platform.MediaPlayer.MPMediaItemPropertyArtwork
-import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
-import platform.MediaPlayer.MPMediaItemPropertyTitle
-import platform.MediaPlayer.MPNowPlayingInfoCenter
-import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
-import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
-import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
-import platform.MediaPlayer.MPRemoteCommand
-import platform.MediaPlayer.MPRemoteCommandCenter
-import platform.MediaPlayer.MPRemoteCommandEvent
-import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
-import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoActionableNowPlayingItem
-import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
-import platform.MediaPlayer.MPSkipIntervalCommandEvent
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
@@ -87,62 +71,63 @@ internal class IosMediaSession(
 ) : AutoCloseable {
     private val audio = AVAudioSession.sharedInstance()
     private val center = NSNotificationCenter.defaultCenter
-    private val remote = MPRemoteCommandCenter.sharedCommandCenter()
-    private val nowPlaying = MPNowPlayingInfoCenter.defaultCenter()
     private val imageLoader = lazy { PlatformContext.INSTANCE.imageLoaderBuilder().build() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val commands = mutableListOf<Pair<MPRemoteCommand, Any>>()
     private val observers = mutableListOf<Any>()
     private val resumePolicy = PlaybackResumePolicy(
-        initiallyBackground = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground,
+        initiallyBackground =
+            UIApplication.sharedApplication.applicationState == UIApplicationStateBackground,
         initiallyScreenLocked = !UIApplication.sharedApplication.protectedDataAvailable,
         pauseOnScreenOff = dataStore.getOrDefault(PauseOnScreenOffPreference),
     )
 
     // Seed once when creating the session; system events use the subscription's latest values.
     private var backgroundEnabled = dataStore.getOrDefault(BackgroundPlayPreference)
-    private var artworkSource: Any? = null
-    private var artwork: MPMediaItemArtwork? = null
-    private var artworkJob: Job? = null
-
     private var audioActivationGeneration = 0L
     private var requestedAudioActivationGeneration: Long? = null
     private var closed = false
 
+    private val adapter = createIosMediaSessionAdapter(
+        onArtwork = { image -> if (!closed) onArtwork(image) },
+        isCommandReady = {
+            !closed &&
+                    coordinator.engineState.value.isReady &&
+                    coordinator.playerState.value.mediaStarted
+        },
+    )
+    private val mediaController = SystemMediaSessionController(
+        adapter = adapter,
+        artworkLoader = { source -> loadAppleArtwork(source, imageLoader.value) },
+        commandSink = coordinator::onCommand,
+        scope = scope,
+        requireMediaStarted = true,
+        beforeCommand = { command ->
+            // Recheck availability after dispatching to the player's main thread.
+            updateNowPlaying()
+            adapter.isCommandEnabled(command)
+        },
+    )
+
     init {
         coordinator.onPlaybackCommand = ::userCommand
         coordinator.preparePlaybackCommand = ::preparePlaybackCommand
-        // Activate when a playback command arrives, rather than blocking player presentation.
-        command(remote.playCommand) { PlayerCommand.Paused(false) }
-        command(remote.pauseCommand) { PlayerCommand.Paused(true) }
-        command(remote.togglePlayPauseCommand) { PlayerCommand.PlayOrPause }
-        command(remote.nextTrackCommand) { PlayerCommand.NextMedia }
-        command(remote.previousTrackCommand) { PlayerCommand.PreviousMedia }
-        command(remote.changePlaybackPositionCommand) { event ->
-            (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
-                ?.takeIf { it.isFinite() && it >= 0.0 }
-                ?.let { PlayerCommand.SeekTo(it.toLong()) }
-        }
-        command(remote.skipForwardCommand) { event ->
-            (event as? MPSkipIntervalCommandEvent)?.interval
-                ?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { PlayerCommand.SeekTo((coordinator.playerState.value.position + it).toLong()) }
-        }
-        command(remote.skipBackwardCommand) { event ->
-            (event as? MPSkipIntervalCommandEvent)?.interval
-                ?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { PlayerCommand.SeekTo((coordinator.playerState.value.position - it).toLong()) }
-        }
         scope.launch {
             dataStore.flowOf(PlayerForwardSecondsPreference, PlayerReplaySecondsPreference)
-                .collect { (forward, replay) -> updateIosSkipIntervals(forward, replay) }
+                .collect { (forward, replay) ->
+                    updateAppleSkipIntervals(
+                        forwardSeconds = forward,
+                        replaySeconds = replay,
+                    )
+                }
         }
         observe(UIApplicationDidEnterBackgroundNotification) {
             if (resumePolicy.enterBackground(
-                    !coordinator.playerState.value.paused,
-                    backgroundEnabled
+                    playing = !coordinator.playerState.value.paused,
+                    enabled = backgroundEnabled,
                 )
-            ) systemPause(true)
+            ) {
+                systemPause(true)
+            }
             updateNowPlaying()
         }
         observe(UIApplicationDidBecomeActiveNotification) {
@@ -167,8 +152,8 @@ internal class IosMediaSession(
                     (info[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.unsignedIntegerValue
                         ?: 0u
                 val resume = resumePolicy.endInterruption(
-                    options and AVAudioSessionInterruptionOptionShouldResume != 0uL,
-                    backgroundEnabled
+                    shouldResume = options and AVAudioSessionInterruptionOptionShouldResume != 0uL,
+                    backgroundEnabled = backgroundEnabled,
                 )
                 if (resume) {
                     systemPause(false)
@@ -176,13 +161,17 @@ internal class IosMediaSession(
             }
         }
         observe(AVAudioSessionRouteChangeNotification) { notification ->
-            if ((notification.userInfo?.get(AVAudioSessionRouteChangeReasonKey) as? NSNumber)?.unsignedIntegerValue == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
-                send(PlayerCommand.Paused(true))
+            val reason = (notification.userInfo?.get(AVAudioSessionRouteChangeReasonKey) as? NSNumber)
+                ?.unsignedIntegerValue
+            if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
+                coordinator.onCommand(PlayerCommand.Paused(true))
             }
         }
         observe(AVAudioSessionMediaServicesWereResetNotification) {
-            if (!coordinator.playerState.value.paused) scope.launch {
-                if (!activateAudio()) systemPause(true)
+            if (!coordinator.playerState.value.paused) {
+                scope.launch {
+                    if (!activateAudio()) systemPause(true)
+                }
             }
         }
         scope.launch {
@@ -195,31 +184,7 @@ internal class IosMediaSession(
                     val (enabled, pauseOnScreenOff) = preferences
                     backgroundEnabled = enabled
                     resumePolicy.pauseOnScreenOff = pauseOnScreenOff
-                    if (resumePolicy.pauseWhenRequired(
-                            !state.paused,
-                            engine.isReady,
-                            backgroundEnabled
-                        )
-                    ) {
-                        systemPause(true)
-                    }
-                    val source = state.currentMedia?.thumbnail
-                        ?: state.mediaThumbnail
-                        ?: state.currentMedia?.thumbnailAny
-                    if (source != artworkSource) {
-                        artworkSource = source
-                        artwork = null
-                        onArtwork(null)
-                        artworkJob?.cancel()
-                        if (source != null) artworkJob = launch {
-                            val image = loadIosArtwork(source, imageLoader.value)
-                            if (image != null && artworkSource == source) {
-                                artwork = MPMediaItemArtwork(image.size) { image }
-                                onArtwork(image)
-                                updateNowPlaying()
-                            }
-                        }
-                    }
+                    enforcePolicy(playing = !state.paused, ready = engine.isReady)
                     updateNowPlaying()
                 }
         }
@@ -227,9 +192,9 @@ internal class IosMediaSession(
 
     private fun setScreenLocked(locked: Boolean) {
         if (resumePolicy.setScreenLocked(
-                locked,
-                !coordinator.playerState.value.paused,
-                backgroundEnabled,
+                locked = locked,
+                playing = !coordinator.playerState.value.paused,
+                backgroundEnabled = backgroundEnabled,
             )
         ) {
             systemPause(locked)
@@ -246,13 +211,18 @@ internal class IosMediaSession(
         updateNowPlaying()
     }
 
-    private fun enforcePolicy() {
+    private fun enforcePolicy(
+        playing: Boolean = !coordinator.playerState.value.paused,
+        ready: Boolean = coordinator.engineState.value.isReady,
+    ) {
         if (resumePolicy.pauseWhenRequired(
-                !coordinator.playerState.value.paused,
-                coordinator.engineState.value.isReady,
-                backgroundEnabled
+                playing = playing,
+                ready = ready,
+                backgroundEnabled = backgroundEnabled,
             )
-        ) systemPause(true)
+        ) {
+            systemPause(true)
+        }
     }
 
     private fun systemPause(paused: Boolean) = coordinator.setSystemPaused(paused)
@@ -284,15 +254,14 @@ internal class IosMediaSession(
         }
     }
 
-    private fun send(command: PlayerCommand) {
-        coordinator.onCommand(command)
-    }
-
     private fun updateNowPlaying() {
         val state = coordinator.playerState.value
         UIApplication.sharedApplication.idleTimerDisabled =
             state.mediaStarted && !resumePolicy.background && !state.paused && state.isVideo
-        updateIosNowPlaying(state, coordinator.engineState.value.isReady, artwork)
+        mediaController.update(
+            state = state,
+            engineReady = coordinator.engineState.value.isReady,
+        )
     }
 
     private suspend fun activateAudio(): Boolean = withContext(audioSessionDispatcher) {
@@ -305,7 +274,7 @@ internal class IosMediaSession(
                 ) {
                     Logger.w(
                         "Audio session: ${error.value?.localizedDescription}",
-                        tag = "IosMediaSession"
+                        tag = "IosMediaSession",
                     )
                     false
                 } else {
@@ -315,35 +284,9 @@ internal class IosMediaSession(
         }
     }
 
-    private fun command(command: MPRemoteCommand, map: (MPRemoteCommandEvent) -> PlayerCommand?) {
-        command.enabled = false
-        val token = command.addTargetWithHandler { event ->
-            if (closed || !command.enabled || !coordinator.engineState.value.isReady ||
-                !coordinator.playerState.value.mediaStarted
-            ) {
-                MPRemoteCommandHandlerStatusNoActionableNowPlayingItem
-            } else {
-                val mapped = event?.let(map)
-                if (mapped == null) MPRemoteCommandHandlerStatusCommandFailed else {
-                    scope.launch {
-                        // Recheck availability after dispatching to the player's main thread.
-                        if (!closed) {
-                            updateNowPlaying()
-                            if (command.enabled) send(mapped)
-                        }
-                    }
-                    MPRemoteCommandHandlerStatusSuccess
-                }
-            }
-        }
-        commands += command to token
-    }
-
     private fun observe(name: String?, block: (NSNotification) -> Unit) {
         observers += center.addObserverForName(name, null, NSOperationQueue.mainQueue) {
-            it?.let(
-                block
-            )
+            it?.let(block)
         }
     }
 
@@ -353,12 +296,9 @@ internal class IosMediaSession(
         coordinator.onPlaybackCommand = null
         coordinator.preparePlaybackCommand = null
         observers.forEach(center::removeObserver)
-        commands.forEach { (command, token) ->
-            command.removeTarget(token); command.enabled = false
-        }
+        mediaController.close()
         scope.cancel()
         if (imageLoader.isInitialized()) imageLoader.value.shutdown()
-        nowPlaying.nowPlayingInfo = null
         UIApplication.sharedApplication.idleTimerDisabled = false
         // This job must survive cancellation of the player session above.
         CoroutineScope(audioSessionDispatcher).launch {
@@ -367,12 +307,12 @@ internal class IosMediaSession(
                 if (!audio.setActive(
                         false,
                         AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation,
-                        error.ptr
+                        error.ptr,
                     )
                 ) {
                     Logger.w(
                         "Audio session deactivation: ${error.value?.localizedDescription}",
-                        tag = "IosMediaSession"
+                        tag = "IosMediaSession",
                     )
                 }
             }
@@ -380,60 +320,29 @@ internal class IosMediaSession(
     }
 }
 
-internal fun updateIosSkipIntervals(forwardSeconds: Int, replaySeconds: Int) {
-    val remote = MPRemoteCommandCenter.sharedCommandCenter()
-    remote.skipForwardCommand.preferredIntervals = listOf(NSNumber(int = forwardSeconds))
-    // The app stores replay as a negative offset; MediaPlayer expects a positive interval.
-    remote.skipBackwardCommand.preferredIntervals = listOf(NSNumber(int = -replaySeconds))
-}
+internal fun createIosMediaSessionAdapter(
+    onArtwork: (UIImage?) -> Unit = {},
+    isCommandReady: () -> Boolean = { true },
+): AppleMediaSessionAdapter = AppleMediaSessionAdapter(
+    createArtwork = { data ->
+        val image = data.pngBytes.toUIImage() ?: return@AppleMediaSessionAdapter null
+        onArtwork(image)
+        MPMediaItemArtwork(image.size) { image }
+    },
+    onArtworkCleared = { onArtwork(null) },
+    enableSkipCommands = true,
+    keepPlayPauseEnabledWhenActive = true,
+    isCommandReady = isCommandReady,
+)
 
-internal fun updateIosNowPlaying(
-    state: PlayerState,
-    engineReady: Boolean,
-    artwork: MPMediaItemArtwork?,
-) {
-    val remote = MPRemoteCommandCenter.sharedCommandCenter()
-    val available = state.mediaStarted && engineReady
-    val queueAvailable = available && state.playlistPosition in 0 until state.playlist.size
-    remote.playCommand.enabled = available
-    remote.pauseCommand.enabled = available
-    remote.togglePlayPauseCommand.enabled = available
-    remote.previousTrackCommand.enabled = queueAvailable && !state.playlistFirst
-    remote.nextTrackCommand.enabled = queueAvailable && !state.playlistLast
-    remote.changePlaybackPositionCommand.enabled = available && state.seekable
-    remote.skipForwardCommand.enabled = available && state.seekable
-    remote.skipBackwardCommand.enabled = available && state.seekable
-
-    val nowPlaying = MPNowPlayingInfoCenter.defaultCenter()
-    if (!state.mediaStarted) {
-        nowPlaying.nowPlayingInfo = null
-        return
+internal fun ByteArray.toUIImage(): UIImage? {
+    if (isEmpty()) return null
+    return usePinned {
+        UIImage.imageWithData(
+            NSData.create(
+                bytes = it.addressOf(0),
+                length = size.toULong(),
+            )
+        )
     }
-    val media = state.currentMedia
-    val title = media?.article?.articleWithEnclosure?.article?.title.orEmpty()
-        .ifBlank { media?.playlistMediaBean?.title.orEmpty() }
-        .ifBlank { state.mediaTitle.orEmpty() }
-        .ifBlank { media?.playlistMediaBean?.stableUrl?.substringAfterLast("/").orEmpty() }
-    val info = mutableMapOf<Any?, Any?>(
-        MPMediaItemPropertyTitle to title,
-        MPMediaItemPropertyArtist to state.currentMedia?.artist.orEmpty()
-            .ifBlank { state.artist.orEmpty() },
-        MPMediaItemPropertyPlaybackDuration to NSNumber(double = state.duration.toDouble()),
-        MPNowPlayingInfoPropertyElapsedPlaybackTime to NSNumber(double = state.position.toDouble()),
-        MPNowPlayingInfoPropertyPlaybackRate to NSNumber(
-            double = if (state.paused || state.loading || !engineReady) 0.0 else state.speed.toDouble()
-        ),
-        MPNowPlayingInfoPropertyDefaultPlaybackRate to NSNumber(double = state.speed.toDouble()),
-    )
-    artwork?.let { info[MPMediaItemPropertyArtwork] = it }
-    nowPlaying.nowPlayingInfo = info
 }
-
-/** Share the player's Coil fetchers, decoders and disk cache with the native artwork layer. */
-internal suspend fun loadIosArtwork(source: Any, imageLoader: ImageLoader): UIImage? =
-    withContext(Dispatchers.IO) {
-        val bytes = loadAppleArtwork(source, imageLoader)?.pngBytes ?: return@withContext null
-        bytes.usePinned {
-            UIImage.imageWithData(NSData.create(it.addressOf(0), bytes.size.toULong()))
-        }
-    }

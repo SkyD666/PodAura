@@ -4,22 +4,21 @@ import com.skyd.fundation.util.Platform
 import com.skyd.fundation.util.platform
 import com.sun.jna.Callback
 import com.sun.jna.Library
-import com.sun.jna.Native
 
 /** Process-lifetime native notification service. The caller buffers activation until UI startup. */
 object NativeArticleNotifications {
     private val macLibrary: MacNotificationLibrary by lazy {
-        load(
-            "podaura_media_player",
-            "libpodaura_media_player.dylib",
-            MacNotificationLibrary::class.java
+        DesktopNativeLibrary.load(
+            baseName = "podaura_media_player",
+            fileName = "libpodaura_media_player.dylib",
+            type = MacNotificationLibrary::class.java,
         )
     }
     private val windowsLibrary: WindowsNotificationLibrary by lazy {
-        load(
-            "podaura_windows_media_player",
-            "podaura_windows_media_player.dll",
-            WindowsNotificationLibrary::class.java
+        DesktopNativeLibrary.load(
+            baseName = "podaura_windows_media_player",
+            fileName = "podaura_windows_media_player.dll",
+            type = WindowsNotificationLibrary::class.java,
         )
     }
 
@@ -68,13 +67,6 @@ object NativeArticleNotifications {
         }
         return true
     }
-
-    private fun <T : Library> load(baseName: String, fileName: String, type: Class<T>): T =
-        Native.load(
-            DesktopNativeLibrary.file(baseName, fileName).absolutePath,
-            type,
-            mapOf(Library.OPTION_STRING_ENCODING to Charsets.UTF_8.name()),
-        )
 }
 
 internal fun interface NotificationActivationCallback : Callback {

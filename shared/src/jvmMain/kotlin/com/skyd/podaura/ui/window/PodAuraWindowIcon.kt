@@ -3,7 +3,7 @@ package com.skyd.podaura.ui.window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.window.WindowScope
-import com.skyd.fundation.jna.windows.WindowsMediaPlayer
+import com.skyd.fundation.jna.DesktopMediaBridge
 import com.skyd.fundation.util.Platform
 import com.skyd.fundation.util.platform
 import com.sun.jna.Native
@@ -36,7 +36,7 @@ fun initWindowsAppIdentity() {
         Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(
             WString(WINDOWS_APP_USER_MODEL_ID)
         )
-        runCatching { WindowsMediaPlayer.ensureAppIdentity() }
+        runCatching { DesktopMediaBridge.ensureWindowsAppIdentity() }
     }
     runCatching {
         val taskbar = Taskbar.getTaskbar()

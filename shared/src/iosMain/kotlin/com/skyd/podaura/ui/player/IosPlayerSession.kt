@@ -82,7 +82,7 @@ internal class IosPlayerSession : PlayerSession {
             coordinator = created
             val pip = IosPictureInPicture(created, this)
             pictureInPicture = pip
-            mediaSession = IosMediaSession(created, pip::updateArtwork)
+            mediaSession = IosMediaSession(created) { pictureInPicture?.updateArtwork(it) }
             created.lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onDestroy(owner: LifecycleOwner) {
                     if (coordinator === created) destroySession()

@@ -18,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 
-internal object CoilDesktopArtworkLoader : DesktopArtworkLoader {
+internal object CoilDesktopArtworkLoader : SystemMediaArtworkLoader {
     private const val MAX_ARTWORK_SIZE = 1024
     private val context = PlatformContext.INSTANCE
     private val imageLoader by lazy {
@@ -37,7 +37,7 @@ internal object CoilDesktopArtworkLoader : DesktopArtworkLoader {
             .build()
     }
 
-    override suspend fun load(source: Any): DesktopArtworkData? {
+    override suspend fun load(source: Any): SystemMediaArtworkData? {
         val request = ImageRequest.Builder(context)
             .data(source)
             .size(MAX_ARTWORK_SIZE, MAX_ARTWORK_SIZE)
@@ -54,7 +54,7 @@ internal object CoilDesktopArtworkLoader : DesktopArtworkLoader {
             is SuccessResult -> result.image.toBitmap().let { bitmap ->
                 Image.makeFromBitmap(bitmap).use { image ->
                     image.encodeToData(EncodedImageFormat.PNG, 100)?.use { data ->
-                        DesktopArtworkData(
+                        SystemMediaArtworkData(
                             pngBytes = data.bytes,
                             width = image.width,
                             height = image.height,

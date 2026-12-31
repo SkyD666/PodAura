@@ -9,10 +9,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.FrameWindowScope
 import co.touchlab.kermit.Logger
+import com.skyd.fundation.jna.NativeMediaWindowRegistration
+import com.skyd.fundation.jna.NativeTaskbarTooltips
 import com.skyd.fundation.util.Platform
 import com.skyd.fundation.util.platform
-import com.skyd.podaura.ui.player.media.DesktopMediaWindowRegistration
-import com.skyd.podaura.ui.player.media.DesktopMediaWindowTooltips
 import org.jetbrains.compose.resources.stringResource
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.pause
@@ -29,7 +29,7 @@ internal fun FrameWindowScope.WindowsMediaControlsEffect(
 
     val coordinator = controller.coordinator ?: return
     val windowHandle = window.windowHandle
-    val tooltips = DesktopMediaWindowTooltips(
+    val tooltips = NativeTaskbarTooltips(
         previous = stringResource(Res.string.skip_previous),
         play = stringResource(Res.string.play),
         pause = stringResource(Res.string.pause),
@@ -39,7 +39,7 @@ internal fun FrameWindowScope.WindowsMediaControlsEffect(
         coordinator,
         windowHandle,
         isMainWindow,
-    ) { mutableStateOf<DesktopMediaWindowRegistration?>(null) }
+    ) { mutableStateOf<NativeMediaWindowRegistration?>(null) }
     val logger = remember { Logger.withTag("WindowsMediaControls") }
 
     DisposableEffect(coordinator, windowHandle, isMainWindow) {

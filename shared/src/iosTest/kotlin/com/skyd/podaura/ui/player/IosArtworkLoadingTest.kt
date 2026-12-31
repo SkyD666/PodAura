@@ -6,6 +6,7 @@ import coil3.request.SuccessResult
 import coil3.toBitmap
 import com.skyd.podaura.ui.component.imageLoaderBuilder
 import com.skyd.podaura.ui.component.imageRequest
+import com.skyd.podaura.ui.player.media.loadAppleArtwork
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -55,7 +56,7 @@ class IosArtworkLoadingTest {
             assertNotNull(preview.diskCacheKey)
             previewLoader.shutdown()
             offline = true
-            val image = assertNotNull(loadIosArtwork(url, nativeLoader))
+            val image = assertNotNull(loadAppleArtwork(url, nativeLoader)?.pngBytes?.toUIImage())
             assertNotNull(image.CGImage)
             image.size.useContents {
                 assertTrue(width > 0 && width <= 1024)
@@ -63,7 +64,7 @@ class IosArtworkLoadingTest {
                 assertEquals(2.0, width / height, 0.01)
             }
             // The mpv-provided bitmap fallback uses the same pipeline too.
-            assertNotNull(loadIosArtwork(preview.image.toBitmap(), nativeLoader))
+            assertNotNull(loadAppleArtwork(preview.image.toBitmap(), nativeLoader)?.pngBytes?.toUIImage())
             assertEquals(1, networkRequests)
         } finally {
             previewLoader.shutdown()

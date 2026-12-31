@@ -1,5 +1,10 @@
 package com.skyd.podaura.ui.player.media
 
+import com.skyd.podaura.model.bean.article.ArticleBean
+import com.skyd.podaura.model.bean.article.ArticleWithEnclosureBean
+import com.skyd.podaura.model.bean.article.ArticleWithFeed
+import com.skyd.podaura.model.bean.article.RssMediaBean
+import com.skyd.podaura.model.bean.feed.FeedBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaBean
 import com.skyd.podaura.model.bean.playlist.PlaylistMediaWithArticleBean
 import com.skyd.podaura.ui.player.service.PlayerState
@@ -35,8 +40,10 @@ import platform.posix.getenv
 import kotlin.io.encoding.Base64
 import kotlin.native.runtime.GC
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -44,14 +51,14 @@ import kotlin.test.assertTrue
 class MacosMediaSessionAdapterTest {
     @Test
     fun failedCoverLoadFallsBackToDecodedMediaArtwork() = runTest {
-        val snapshots = mutableListOf<DesktopMediaSnapshot>()
+        val snapshots = mutableListOf<SystemMediaSnapshot>()
         val loaded = mutableListOf<Any>()
         val image = Bitmap().apply { allocN32Pixels(1, 1) }
-        val data = DesktopArtworkData(byteArrayOf(1), 1, 1)
-        val controller = DesktopMediaSessionController(
-            adapter = object : DesktopMediaSessionAdapter {
-                override fun setCommandListener(listener: (DesktopMediaCommand) -> Unit) = Unit
-                override fun update(snapshot: DesktopMediaSnapshot) { snapshots += snapshot }
+        val data = SystemMediaArtworkData(pngBytes = byteArrayOf(1), width = 1, height = 1)
+        val controller = SystemMediaSessionController(
+            adapter = object : SystemMediaSessionAdapter {
+                override fun setCommandListener(listener: (SystemMediaCommand) -> Unit) = Unit
+                override fun update(snapshot: SystemMediaSnapshot) { snapshots += snapshot }
                 override fun clear() = Unit
                 override fun close() = Unit
             },
@@ -80,6 +87,96 @@ class MacosMediaSessionAdapterTest {
         }
     }
 
+    @Test
+    fun appendingFallbackMediaThumbnailDoesNotClearOrReloadLoadedCover() = runTest {
+        val snapshots = mutableListOf<SystemMediaSnapshot>()
+        val loaded = mutableListOf<Any>()
+        val fallbackCover = Bitmap().apply { allocN32Pixels(1, 1) }
+        val controller = SystemMediaSessionController(
+            adapter = object : SystemMediaSessionAdapter {
+                override fun setCommandListener(listener: (SystemMediaCommand) -> Unit) = Unit
+                override fun update(snapshot: SystemMediaSnapshot) { snapshots += snapshot }
+                override fun clear() = Unit
+                override fun close() = Unit
+            },
+            artworkLoader = { source ->
+                loaded += source
+                SystemMediaArtworkData(
+                    pngBytes = byteArrayOf(loaded.size.toByte()),
+                    width = 100,
+                    height = 100,
+                )
+            },
+            commandSink = {},
+            scope = this,
+        )
+        val path = "https://example.com/audio.mp3"
+        val article = ArticleWithFeed(
+            articleWithEnclosure = ArticleWithEnclosureBean(
+                article = ArticleBean(
+                    articleId = "article",
+                    feedUrl = "feed",
+                    image = "article.jpg",
+                ),
+                enclosures = emptyList(),
+                categories = emptyList(),
+                media = RssMediaBean(articleId = "article", image = " "),
+            ),
+            feed = FeedBean(url = "feed", icon = "feed.jpg"),
+        )
+        val item = PlaylistMediaWithArticleBean(
+            playlistMediaBean = PlaylistMediaBean(
+                playlistId = "test",
+                url = path,
+                articleId = "article",
+                orderPosition = 0.0,
+                createTime = 0L,
+            ),
+            article = article,
+        )
+        val baseState = PlayerState(
+            playlist = listOf(item),
+            path = path,
+            playlistPosition = 0,
+            mediaStarted = true,
+        )
+        try {
+            controller.update(baseState)
+            advanceUntilIdle()
+            val initialArtwork = assertIs<SystemMediaArtwork>(snapshots.last().artwork)
+            val updateCountAfterLoad = snapshots.size
+            assertEquals(listOf<Any>("article.jpg"), loaded)
+
+            controller.update(baseState.copy(mediaThumbnail = fallbackCover))
+            advanceUntilIdle()
+            assertEquals(listOf<Any>("article.jpg"), loaded)
+            assertEquals(updateCountAfterLoad, snapshots.size)
+            assertEquals(initialArtwork, snapshots.last().artwork)
+
+            val enclosure = article.articleWithEnclosure
+            val upgradedArticle = article.copy(
+                articleWithEnclosure = enclosure.copy(
+                    media = RssMediaBean(articleId = "article", image = "episode.jpg"),
+                ),
+            )
+            controller.update(
+                baseState.copy(
+                    playlist = listOf(item.copy(article = upgradedArticle)),
+                    mediaThumbnail = fallbackCover,
+                )
+            )
+            advanceUntilIdle()
+            assertEquals(listOf<Any>("article.jpg", "episode.jpg"), loaded)
+            assertContentEquals(
+                byteArrayOf(2),
+                assertIs<SystemMediaArtwork>(snapshots.last().artwork).data.pngBytes,
+            )
+        } finally {
+            controller.close()
+            fallbackCover.close()
+        }
+    }
+
     /**
      * Publishes to the real system-wide Now Playing center. Run the linked test.kexe with
      * PODAURA_RUN_MAC_MEDIA_INTEGRATION=1 and --ktest_filter=*MacosMediaSessionAdapterTest*.
@@ -94,8 +191,8 @@ class MacosMediaSessionAdapterTest {
         val center = MPNowPlayingInfoCenter.defaultCenter()
         val remote = MPRemoteCommandCenter.sharedCommandCenter()
         val sharedImages = mutableListOf<NSImage?>()
-        val adapter = MacosMediaSessionAdapter { sharedImages += it }
-        val snapshot = DesktopMediaSnapshot(
+        val adapter = createMacosMediaSessionAdapter { sharedImages += it }
+        val snapshot = SystemMediaSnapshot(
             mediaId = "test",
             title = "PodAura media integration test",
             artist = "PodAura",
@@ -107,17 +204,17 @@ class MacosMediaSessionAdapterTest {
             queueIndex = 0,
             queueCount = 2,
             isVideo = false,
-            playbackState = DesktopPlaybackState.Playing,
+            playbackState = SystemPlaybackState.Playing,
             canPlay = false,
             canPause = true,
             canTogglePlayPause = true,
             canGoPrevious = false,
             canGoNext = true,
             canChangePlaybackPosition = true,
-            artwork = DesktopArtwork(
-                "cover",
-                DesktopArtworkData(
-                    Base64.decode(
+            artwork = SystemMediaArtwork(
+                id = "cover",
+                data = SystemMediaArtworkData(
+                    pngBytes = Base64.decode(
                         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUB" +
                                 "AScY42YAAAAASUVORK5CYII="
                     ),
@@ -159,17 +256,19 @@ class MacosMediaSessionAdapterTest {
             val image = assertNotNull(artwork.imageWithSize(NSMakeSize(64.0, 64.0))) as NSImage
             assertEquals(1.0, image.size.useContents { width })
 
-            adapter.update(snapshot.copy(
-                isVideo = true,
-                playbackState = DesktopPlaybackState.Paused,
-                playbackRate = 0.0,
-                canPlay = true,
-                canPause = false,
-                canGoPrevious = true,
-                canGoNext = false,
-                canChangePlaybackPosition = false,
-                artwork = null,
-            ))
+            adapter.update(
+                snapshot.copy(
+                    isVideo = true,
+                    playbackState = SystemPlaybackState.Paused,
+                    playbackRate = 0.0,
+                    canPlay = true,
+                    canPause = false,
+                    canGoPrevious = true,
+                    canGoNext = false,
+                    canChangePlaybackPosition = false,
+                    artwork = null,
+                )
+            )
             assertNull(sharedImages.last(), "changing to no cover must clear PiP artwork")
             val paused = assertNotNull(center.nowPlayingInfo)
             assertNull(paused[MPMediaItemPropertyArtwork])
@@ -196,6 +295,6 @@ class MacosMediaSessionAdapterTest {
         assertNull(center.nowPlayingInfo)
         assertFalse(remote.pauseCommand.enabled)
         assertFalse(remote.changePlaybackPositionCommand.enabled)
-        MacosMediaSessionAdapter().close()
+        createMacosMediaSessionAdapter().close()
     }
 }

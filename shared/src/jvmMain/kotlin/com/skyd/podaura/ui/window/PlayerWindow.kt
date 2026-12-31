@@ -25,6 +25,8 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.rememberWindowState
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.skyd.fundation.jna.NativeMediaWindowRegistration
+import com.skyd.fundation.jna.NativeTaskbarTooltips
 import com.skyd.podaura.ext.getOrDefault
 import com.skyd.podaura.ext.hasModifier
 import com.skyd.podaura.model.preference.appearance.DarkModePreference
@@ -46,9 +48,7 @@ import com.skyd.podaura.ui.player.PressAndHoldSpeedController
 import com.skyd.podaura.ui.player.PressAndHoldSpeedSource
 import com.skyd.podaura.ui.player.coordinator.PlayerCoordinator
 import com.skyd.podaura.ui.player.followPlaylistChanges
-import com.skyd.podaura.ui.player.media.DesktopMediaSessionManager
-import com.skyd.podaura.ui.player.media.DesktopMediaWindowRegistration
-import com.skyd.podaura.ui.player.media.DesktopMediaWindowTooltips
+import com.skyd.podaura.ui.player.media.SystemMediaSessionManager
 import com.skyd.podaura.ui.player.media.attachWindow
 import com.skyd.podaura.ui.player.media.createDesktopMediaSessionManager
 import com.skyd.podaura.ui.player.volume.LocalVolumeControlFocus
@@ -147,9 +147,9 @@ internal class PlayerWindowController(
     fun attachDesktopMediaWindow(
         windowHandle: Long,
         isMainWindow: Boolean,
-        tooltips: DesktopMediaWindowTooltips,
-    ): DesktopMediaWindowRegistration? =
-        (mediaSession as? DesktopMediaSessionManager)?.attachWindow(
+        tooltips: NativeTaskbarTooltips,
+    ): NativeMediaWindowRegistration? =
+        (mediaSession as? SystemMediaSessionManager)?.attachWindow(
             windowHandle = windowHandle,
             isMainWindow = isMainWindow,
             tooltips = tooltips,

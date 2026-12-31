@@ -1,11 +1,11 @@
 package com.skyd.podaura.ui.player.media
 
-import com.skyd.fundation.jna.mac.MacArtwork
-import com.skyd.fundation.jna.mac.MacMediaPlayer
-import com.skyd.fundation.jna.mac.MacMediaType
-import com.skyd.fundation.jna.mac.MacNowPlayingInfo
-import com.skyd.fundation.jna.mac.MacPlaybackState
-import com.skyd.fundation.jna.mac.MacRemoteCommandAvailability
+import com.skyd.fundation.jna.DesktopMediaBridge
+import com.skyd.fundation.jna.NativeCommandAvailability
+import com.skyd.fundation.jna.NativeMediaArtwork
+import com.skyd.fundation.jna.NativeMediaType
+import com.skyd.fundation.jna.NativeNowPlayingInfo
+import com.skyd.fundation.jna.NativePlaybackState
 import com.sun.jna.Library
 import com.sun.jna.Native
 import java.util.Base64
@@ -51,10 +51,10 @@ class MacMediaPlayerIntegrationTest {
         if (System.getenv("PODAURA_RUN_MAC_MEDIA_INTEGRATION") != "1") return
         check(System.getProperty("os.name").contains("mac", ignoreCase = true))
 
-        val session = MacMediaPlayer.openSession { true }
+        val session = DesktopMediaBridge.openSession { true }
         try {
             session.update(
-                info = MacNowPlayingInfo(
+                info = NativeNowPlayingInfo(
                     title = "PodAura media integration test",
                     artist = "PodAura",
                     album = "System media controls",
@@ -64,16 +64,16 @@ class MacMediaPlayerIntegrationTest {
                     defaultPlaybackRate = 1.0,
                     queueIndex = 0,
                     queueCount = 1,
-                    mediaType = MacMediaType.Audio,
-                    playbackState = MacPlaybackState.Playing,
-                    artwork = MacArtwork(
+                    mediaType = NativeMediaType.Audio,
+                    playbackState = NativePlaybackState.Playing,
+                    artwork = NativeMediaArtwork(
                         id = "integration-test",
                         pngBytes = Base64.getDecoder().decode(TEST_PNG_BASE64),
                         width = 1,
                         height = 1,
                     ),
                 ),
-                commandAvailability = MacRemoteCommandAvailability(
+                commandAvailability = NativeCommandAvailability(
                     canPlay = false,
                     canPause = true,
                     canTogglePlayPause = true,
@@ -89,7 +89,7 @@ class MacMediaPlayerIntegrationTest {
             session.close()
         }
 
-        MacMediaPlayer.openSession { true }.close()
+        DesktopMediaBridge.openSession { true }.close()
     }
 
     private fun requestPublishedArtwork() {
