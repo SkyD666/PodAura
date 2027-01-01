@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -196,29 +197,84 @@ class FeedRepository(
         existsExpandedGroup == 0 && !defaultGroupExpanded
     }.flowOn(Dispatchers.IO)
 
-    fun requestGroupAnyPaging(): Flow<PagingData<Any>> = dataStore.run {
-        combine(
-            flowOf(FeedDefaultGroupExpandPreference),
-            flowOf(HideEmptyDefaultPreference),
-            flowOf(HideMutedFeedPreference),
-            refreshes.joinedRefreshes,
-        ) { defaultGroupExpand, hideEmptyDefault, hideMutedFeed, _ ->
-            listOf(defaultGroupExpand, hideEmptyDefault, hideMutedFeed)
-        }
-    }.flatMapLatest { (defaultGroupExpand, hideEmptyDefault, hideMutedFeed) ->
-        Pager(pagingConfig) {
-            groupDao.getGroupsAndFeeds(
-                defaultGroupIsExpanded = defaultGroupExpand,
-                hideEmptyDefaultGroup = hideEmptyDefault,
-                hideMutedFeed = hideMutedFeed,
-            )
-        }.flow.map { pagingData ->
-            pagingData.map { entity ->
-                entity.feed ?: GroupWithFeedCount(
-                    group = entity.group?.toVo() ?: GroupVo.DefaultGroup,
-                    feedCount = entity.feedCount,
-                    mutedFeedCount = entity.mutedFeedCount,
+    fun observeFilterGroups(): Flow<List<GroupWithFeedCount>> = combine(
+        groupDao.observeAllGroups(),
+        groupDao.observeFeedCounts(),
+        dataStore.flowOf(HideEmptyDefaultPreference),
+    ) { groups, counts, hideEmptyDefault ->
+        val countsByGroupId = counts.associateBy { it.groupId }
+        val defaultCount = countsByGroupId[null]
+        buildList {
+            if (!hideEmptyDefault || (defaultCount?.feedCount ?: 0) > 0) {
+                add(
+                    GroupWithFeedCount(
+                        group = GroupVo.DefaultGroup,
+                        feedCount = defaultCount?.feedCount ?: 0,
+                        mutedFeedCount = defaultCount?.mutedCount ?: 0,
+                    )
                 )
+            }
+            groups.forEach { group ->
+                val groupCount = countsByGroupId[group.groupId]
+                add(
+                    GroupWithFeedCount(
+                        group = group.toVo(),
+                        feedCount = groupCount?.feedCount ?: 0,
+                        mutedFeedCount = groupCount?.mutedCount ?: 0,
+                    )
+                )
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private data class FeedPagingQuery(
+        val defaultGroupExpand: Boolean,
+        val hideEmptyDefault: Boolean,
+        val hideMutedFeed: Boolean,
+        val selectedGroupId: String?,
+    )
+
+    fun requestGroupAnyPaging(
+        selectedGroupId: Flow<String?> = flowOf(null),
+    ): Flow<PagingData<Any>> = combine(
+        dataStore.flowOf(FeedDefaultGroupExpandPreference),
+        dataStore.flowOf(HideEmptyDefaultPreference),
+        dataStore.flowOf(HideMutedFeedPreference),
+        selectedGroupId,
+        refreshes.joinedRefreshes,
+    ) { defaultGroupExpand, hideEmptyDefault, hideMutedFeed, groupId, _ ->
+        FeedPagingQuery(
+            defaultGroupExpand = defaultGroupExpand,
+            hideEmptyDefault = hideEmptyDefault,
+            hideMutedFeed = hideMutedFeed,
+            selectedGroupId = groupId,
+        )
+    }.flatMapLatest { query ->
+        val filterGroupId = query.selectedGroupId
+        if (filterGroupId != null) {
+            Pager(pagingConfig) {
+                feedDao.getFeedViewPagingSourceInGroup(
+                    groupId = filterGroupId.storedGroupId(),
+                    hideMutedFeed = query.hideMutedFeed,
+                )
+            }.flow.map { pagingData ->
+                pagingData.map<FeedViewBean, Any> { it }
+            }
+        } else {
+            Pager(pagingConfig) {
+                groupDao.getGroupsAndFeeds(
+                    defaultGroupIsExpanded = query.defaultGroupExpand,
+                    hideEmptyDefaultGroup = query.hideEmptyDefault,
+                    hideMutedFeed = query.hideMutedFeed,
+                )
+            }.flow.map { pagingData ->
+                pagingData.map { entity ->
+                    entity.feed ?: GroupWithFeedCount(
+                        group = entity.group?.toVo() ?: GroupVo.DefaultGroup,
+                        feedCount = entity.feedCount,
+                        mutedFeedCount = entity.mutedFeedCount,
+                    )
+                }
             }
         }
     }.flowOn(Dispatchers.IO)

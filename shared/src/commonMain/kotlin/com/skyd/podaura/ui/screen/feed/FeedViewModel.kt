@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
@@ -36,6 +37,8 @@ class FeedViewModel(
     private val feedRepo: FeedRepository,
     private val articleRepo: IArticleRepository,
 ) : AbstractMviViewModel<FeedIntent, FeedState, FeedEvent>() {
+
+    private val selectedGroupFilterId = MutableStateFlow<String?>(null)
 
     override val viewState: StateFlow<FeedState>
 
@@ -128,14 +131,24 @@ class FeedViewModel(
     private fun Flow<FeedIntent>.toFeedPartialStateChangeFlow(): Flow<FeedPartialStateChange> {
         return merge(
             filterIsInstance<FeedIntent.Init>().flatMapConcat {
+                val groupsFlow = feedRepo.requestGroups().cachedIn(viewModelScope)
+                val listFlow = feedRepo.requestGroupAnyPaging(selectedGroupFilterId)
+                    .cachedIn(viewModelScope)
                 combine(
                     feedRepo.allGroupCollapsed(),
-                    flowOf(feedRepo.requestGroups().cachedIn(viewModelScope)),
-                    flowOf(feedRepo.requestGroupAnyPaging().cachedIn(viewModelScope)),
-                ) { allGroupCollapsed, groups, list ->
+                    feedRepo.observeFilterGroups().onEach { filterGroups ->
+                        val current = selectedGroupFilterId.value
+                        if (current != null && filterGroups.none { it.group.groupId == current }) {
+                            selectedGroupFilterId.value = null
+                        }
+                    },
+                    flowOf(groupsFlow),
+                    flowOf(listFlow),
+                ) { allGroupCollapsed, filterGroups, groups, list ->
                     FeedPartialStateChange.FeedList.Success(
                         allGroupCollapsed = allGroupCollapsed,
                         groups = groups,
+                        filterGroups = filterGroups,
                         dataPagingDataFlow = list,
                     )
                 }.startWith(FeedPartialStateChange.FeedList.Loading)
@@ -229,6 +242,10 @@ class FeedViewModel(
                     FeedPartialStateChange.CollapseAllGroup.Success
                 }.startWith(FeedPartialStateChange.LoadingDialog.Show)
                     .catchMap { FeedPartialStateChange.CollapseAllGroup.Failed(it.message.toString()) }
+            },
+            filterIsInstance<FeedIntent.SelectGroupFilter>().flatMapConcat { intent ->
+                selectedGroupFilterId.value = intent.groupId
+                flowOf(FeedPartialStateChange.SelectGroupFilter(intent.groupId))
             },
         )
     }

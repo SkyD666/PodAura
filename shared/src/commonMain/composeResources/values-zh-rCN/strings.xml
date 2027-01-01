@@ -512,9 +512,14 @@
     <string name="player_config_screen_forward_second_button_value">快进秒数</string>
     <string name="player_config_screen_replay_second_button_value">后退秒数</string>
     <string name="list_item_type_list">列表</string>
+    <string name="list_item_type_grid">网格</string>
     <string name="list_item_type_compact_grid">紧凑网格</string>
     <string name="list_item_type_comfortable_grid">松散网格</string>
     <string name="list_item_type_cover_grid">仅封面网格</string>
+    <string name="feed_style_screen_list_item_type">布局样式</string>
+    <string name="feed_style_screen_grid_min_width_dp">网格最小宽度</string>
+    <string name="feed_screen_switch_to_grid_view">网格视图</string>
+    <string name="feed_screen_switch_to_list_view">列表视图</string>
     <string name="media_style_screen_media_list_item_category">媒体项</string>
     <string name="media_style_screen_media_list_item_type">媒体项类型</string>
     <string name="media_style_screen_media_item_list_type_min_width_dp">列表类型最小宽度</string>

@@ -46,6 +46,13 @@ interface GroupDao {
     )
     suspend fun feedCounts(): List<GroupFeedCount>
 
+    @Query(
+        "SELECT ${FeedBean.GROUP_ID_COLUMN}, COUNT(*) AS feedCount, " +
+                "SUM(${FeedBean.MUTE_COLUMN}) AS mutedCount FROM `$FEED_TABLE_NAME` " +
+                "GROUP BY ${FeedBean.GROUP_ID_COLUMN}"
+    )
+    fun observeFeedCounts(): Flow<List<GroupFeedCount>>
+
     @Transaction
     @Query("DELETE FROM `$GROUP_TABLE_NAME` WHERE ${GroupBean.GROUP_ID_COLUMN} = :groupId")
     suspend fun innerRemoveGroup(groupId: String): Int

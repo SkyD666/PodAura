@@ -519,9 +519,14 @@
     <string name="player_config_screen_forward_second_button_value">Forward seconds</string>
     <string name="player_config_screen_replay_second_button_value">Replay seconds</string>
     <string name="list_item_type_list">List</string>
+    <string name="list_item_type_grid">Grid</string>
     <string name="list_item_type_compact_grid">Compact grid</string>
     <string name="list_item_type_comfortable_grid">Comfortable grid</string>
     <string name="list_item_type_cover_grid">Cover grid</string>
+    <string name="feed_style_screen_list_item_type">Layout</string>
+    <string name="feed_style_screen_grid_min_width_dp">Grid item min width</string>
+    <string name="feed_screen_switch_to_grid_view">Grid view</string>
+    <string name="feed_screen_switch_to_list_view">List view</string>
     <string name="media_style_screen_media_list_item_category">Media item</string>
     <string name="media_style_screen_media_list_item_type">Media item type</string>
     <string name="media_style_screen_media_item_list_type_min_width_dp">List type min width</string>

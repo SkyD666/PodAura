@@ -512,9 +512,14 @@
     <string name="player_config_screen_forward_second_button_value">快轉秒數</string>
     <string name="player_config_screen_replay_second_button_value">倒轉秒數</string>
     <string name="list_item_type_list">清單</string>
+    <string name="list_item_type_grid">網格</string>
     <string name="list_item_type_compact_grid">緊密網格</string>
     <string name="list_item_type_comfortable_grid">寬鬆網格</string>
     <string name="list_item_type_cover_grid">封面網格</string>
+    <string name="feed_style_screen_list_item_type">版面樣式</string>
+    <string name="feed_style_screen_grid_min_width_dp">網格最小寬度</string>
+    <string name="feed_screen_switch_to_grid_view">網格檢視</string>
+    <string name="feed_screen_switch_to_list_view">清單檢視</string>
     <string name="media_style_screen_media_list_item_category">媒體項目</string>
     <string name="media_style_screen_media_list_item_type">媒體項目顯示方式</string>
     <string name="media_style_screen_media_item_list_type_min_width_dp">清單顯示的最小寬度</string>

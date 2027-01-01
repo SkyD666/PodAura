@@ -18,6 +18,8 @@ import com.skyd.podaura.model.preference.appearance.article.ArticleTopBarTonalEl
 import com.skyd.podaura.model.preference.appearance.article.ShowArticlePullRefreshPreference
 import com.skyd.podaura.model.preference.appearance.article.ShowArticleTopBarRefreshPreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedDefaultGroupExpandPreference
+import com.skyd.podaura.model.preference.appearance.feed.FeedItemGridTypeMinWidthPreference
+import com.skyd.podaura.model.preference.appearance.feed.FeedListItemTypePreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedListTonalElevationPreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedNumberBadgePreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedTopBarTonalElevationPreference
@@ -131,6 +133,8 @@ val preferences: List<BasePreference<*>> by lazy {
         ShowArticlePullRefreshPreference,
         ShowArticleTopBarRefreshPreference,
         FeedDefaultGroupExpandPreference,
+        FeedItemGridTypeMinWidthPreference,
+        FeedListItemTypePreference,
         FeedListTonalElevationPreference,
         FeedNumberBadgePreference,
         FeedTopBarTonalElevationPreference,

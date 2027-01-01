@@ -49,7 +49,7 @@ import podaura.shared.generated.resources.feed_screen_feed_muted
 @Composable
 fun Feed1Item(
     data: FeedViewBean,
-    maxDescriptionLines: Int = 3,
+    maxDescriptionLines: Int = 2,
     selected: Boolean = false,
     inGroup: Boolean = false,
     isEnd: Boolean = false,
@@ -137,9 +137,10 @@ private fun FeedNumberBadge(feedView: FeedViewBean) {
         val feedNumberBadge = FeedNumberBadgePreference.current
         var allCountContent: (@Composable RowScope.() -> Unit)? = null
         var unreadCountContent: (@Composable RowScope.() -> Unit)? = null
-        val showUnread = feedNumberBadge and FeedNumberBadgePreference.UNREAD != 0
-                && feedView.unreadArticleCount > 0
+        val showUnread = feedNumberBadge and FeedNumberBadgePreference.UNREAD != 0 &&
+                feedView.unreadArticleCount > 0
         val showAll = feedNumberBadge and FeedNumberBadgePreference.ALL != 0
+        if (!showUnread && !showAll) return
         if (showUnread) {
             unreadCountContent = {
                 Text(

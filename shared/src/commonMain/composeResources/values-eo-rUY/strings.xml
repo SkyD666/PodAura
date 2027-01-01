@@ -512,9 +512,14 @@
     <string name="player_config_screen_forward_second_button_value">Sekundoj antaŭen</string>
     <string name="player_config_screen_replay_second_button_value">Sekundoj malantaŭen</string>
     <string name="list_item_type_list">Listo</string>
+    <string name="list_item_type_grid">Krado</string>
     <string name="list_item_type_compact_grid">Densa krado</string>
     <string name="list_item_type_comfortable_grid">Vasta krado</string>
     <string name="list_item_type_cover_grid">Kovrila krado</string>
+    <string name="feed_style_screen_list_item_type">Aranĝo</string>
+    <string name="feed_style_screen_grid_min_width_dp">Minimuma larĝo de krada ero</string>
+    <string name="feed_screen_switch_to_grid_view">Krada aspekto</string>
+    <string name="feed_screen_switch_to_list_view">Lista aspekto</string>
     <string name="media_style_screen_media_list_item_category">Aŭdvida ero</string>
     <string name="media_style_screen_media_list_item_type">Aspekto de aŭdvida ero</string>
     <string name="media_style_screen_media_item_list_type_min_width_dp">Minimuma larĝo de la lista aspekto</string>

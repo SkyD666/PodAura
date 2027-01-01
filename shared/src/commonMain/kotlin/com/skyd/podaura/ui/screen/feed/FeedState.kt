@@ -3,12 +3,15 @@ package com.skyd.podaura.ui.screen.feed
 import androidx.paging.PagingData
 import com.skyd.mvi.MviViewState
 import com.skyd.podaura.model.bean.group.GroupVo
+import com.skyd.podaura.model.bean.group.GroupWithFeedCount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
 data class FeedState(
     val allGroupCollapsed: Boolean,
     val groups: Flow<PagingData<GroupVo>>,
+    val filterGroups: List<GroupWithFeedCount> = emptyList(),
+    val selectedGroupFilterId: String? = null,
     val listState: ListState,
     val editFeedUrl: String?,
     val editGroupDialogBean: GroupVo?,
@@ -21,6 +24,8 @@ data class FeedState(
         fun initial() = FeedState(
             allGroupCollapsed = false,
             groups = flowOf(PagingData.empty()),
+            filterGroups = emptyList(),
+            selectedGroupFilterId = null,
             listState = ListState.Init,
             editFeedUrl = null,
             editGroupDialogBean = null,

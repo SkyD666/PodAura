@@ -1,20 +1,31 @@
 package com.skyd.podaura.ui.screen.feed
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RssFeed
@@ -48,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,6 +89,8 @@ import com.skyd.podaura.model.bean.feed.FeedViewBean
 import com.skyd.podaura.model.bean.group.GroupVo
 import com.skyd.podaura.model.bean.group.GroupVo.Companion.DEFAULT_GROUP_ID
 import com.skyd.podaura.model.bean.group.GroupWithFeedCount
+import com.skyd.podaura.model.preference.appearance.feed.FeedItemGridTypeMinWidthPreference
+import com.skyd.podaura.model.preference.appearance.feed.FeedListItemTypePreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedListTonalElevationPreference
 import com.skyd.podaura.model.preference.appearance.feed.FeedTopBarTonalElevationPreference
 import com.skyd.podaura.ui.component.PagingRefreshStateIndicator
@@ -85,6 +99,11 @@ import com.skyd.podaura.ui.notification.PlatformArticleNotification
 import com.skyd.podaura.ui.screen.download.DownloadRoute
 import com.skyd.podaura.ui.screen.feed.item.Feed1Item
 import com.skyd.podaura.ui.screen.feed.item.Feed1ItemPlaceholder
+import com.skyd.podaura.ui.screen.feed.item.FeedFilteredGroupBar
+import com.skyd.podaura.ui.screen.feed.item.FeedGridGroupHeader
+import com.skyd.podaura.ui.screen.feed.item.FeedGridItem
+import com.skyd.podaura.ui.screen.feed.item.FeedGridItemPlaceholder
+import com.skyd.podaura.ui.screen.feed.item.FeedGroupChipRow
 import com.skyd.podaura.ui.screen.feed.item.Group1Item
 import com.skyd.podaura.ui.screen.feed.mute.MuteFeedRoute
 import com.skyd.podaura.ui.screen.feed.reorder.feed.ReorderFeedRoute
@@ -110,6 +129,8 @@ import podaura.shared.generated.resources.feed_screen_refresh_all_subscriptions
 import podaura.shared.generated.resources.feed_screen_refreshing_subscriptions_in_background
 import podaura.shared.generated.resources.feed_screen_rss_url
 import podaura.shared.generated.resources.feed_screen_search_feed
+import podaura.shared.generated.resources.feed_screen_switch_to_grid_view
+import podaura.shared.generated.resources.feed_screen_switch_to_list_view
 import podaura.shared.generated.resources.feed_style_screen_name
 import podaura.shared.generated.resources.more
 import podaura.shared.generated.resources.mute_feed_screen_name
@@ -153,9 +174,16 @@ internal fun FeedList(
 
     val uiState by viewModel.viewState.collectAsStateWithLifecycle()
     val dispatch = viewModel.getDispatcher(startWith = FeedIntent.Init)
+    val listItemType = FeedListItemTypePreference.current
     val refreshingSubscriptionsMessage = stringResource(
         Res.string.feed_screen_refreshing_subscriptions_in_background
     )
+
+    LaunchedEffect(listItemType) {
+        if (listItemType != FeedListItemTypePreference.GRID && uiState.selectedGroupFilterId != null) {
+            dispatch(FeedIntent.SelectGroupFilter(null))
+        }
+    }
 
     if (supportsInitialItemFocus && !initialFocusHandled) {
         LaunchedEffect(initialPaneFocusRequester) {
@@ -208,10 +236,12 @@ internal fun FeedList(
                     MoreMenu(
                         expanded = openMoreMenu,
                         allGroupCollapsed = uiState.allGroupCollapsed,
+                        listItemType = listItemType,
                         refreshAllFeedsInProgress = uiState.refreshAllFeedsInProgress,
                         onRefreshAllFeeds = { dispatch(FeedIntent.RefreshAllFeeds) },
                         onShowAllArticles = { onShowArticleListByFeedUrls(emptyList()) },
                         onCollapseAllGroup = { dispatch(FeedIntent.CollapseAllGroup(it)) },
+                        onSwitchListItemType = { FeedListItemTypePreference.put(scope, it) },
                         onDismissRequest = { openMoreMenu = false },
                     )
                 },
@@ -291,10 +321,16 @@ internal fun FeedList(
                             }
                         ),
                     lazyPagingItems = lazyPagingItems,
+                    listItemType = listItemType,
+                    filterGroups = uiState.filterGroups,
+                    selectedGroupFilterId = uiState.selectedGroupFilterId,
                     contentPadding = innerPadding,
                     fabPadding = fabHeight + 16.dp,
                     selectedFeedUrls = listPaneSelectedFeedUrls,
                     selectedGroupIds = listPaneSelectedGroupIds,
+                    onSelectGroupFilter = { groupId ->
+                        dispatch(FeedIntent.SelectGroupFilter(groupId))
+                    },
                     onShowArticleListByFeedUrls = onShowArticleListByFeedUrls,
                     onShowArticleListByGroupId = onShowArticleListByGroupId,
                     onExpandChanged = { group, expanded ->
@@ -511,10 +547,14 @@ private fun AddFeedDialog(
 private fun FeedList(
     modifier: Modifier = Modifier,
     lazyPagingItems: LazyPagingItems<Any>,
+    listItemType: String,
+    filterGroups: List<GroupWithFeedCount>,
+    selectedGroupFilterId: String?,
     contentPadding: PaddingValues = PaddingValues(),
     fabPadding: Dp = 0.dp,
     selectedFeedUrls: List<String>? = null,
     selectedGroupIds: List<String>? = null,
+    onSelectGroupFilter: (String?) -> Unit,
     onShowArticleListByFeedUrls: (List<String>) -> Unit,
     onShowArticleListByGroupId: (String) -> Unit,
     onExpandChanged: (GroupVo, Boolean) -> Unit,
@@ -525,16 +565,179 @@ private fun FeedList(
         lazyPagingItems = lazyPagingItems,
         placeholderPadding = contentPadding,
     ) {
-        LazyColumn(
+        if (listItemType == FeedListItemTypePreference.GRID) {
+            FeedGridContent(
+                modifier = modifier,
+                lazyPagingItems = lazyPagingItems,
+                filterGroups = filterGroups,
+                selectedGroupFilterId = selectedGroupFilterId,
+                contentPadding = contentPadding,
+                fabPadding = fabPadding,
+                selectedFeedUrls = selectedFeedUrls,
+                selectedGroupIds = selectedGroupIds,
+                onSelectGroupFilter = onSelectGroupFilter,
+                onShowArticleListByFeedUrls = onShowArticleListByFeedUrls,
+                onShowArticleListByGroupId = onShowArticleListByGroupId,
+                onExpandChanged = onExpandChanged,
+                onEditFeed = onEditFeed,
+                onEditGroup = onEditGroup,
+            )
+        } else {
+            FeedColumnContent(
+                modifier = modifier,
+                lazyPagingItems = lazyPagingItems,
+                contentPadding = contentPadding,
+                fabPadding = fabPadding,
+                selectedFeedUrls = selectedFeedUrls,
+                selectedGroupIds = selectedGroupIds,
+                onShowArticleListByFeedUrls = onShowArticleListByFeedUrls,
+                onShowArticleListByGroupId = onShowArticleListByGroupId,
+                onExpandChanged = onExpandChanged,
+                onEditFeed = onEditFeed,
+                onEditGroup = onEditGroup,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedColumnContent(
+    modifier: Modifier = Modifier,
+    lazyPagingItems: LazyPagingItems<Any>,
+    contentPadding: PaddingValues,
+    fabPadding: Dp,
+    selectedFeedUrls: List<String>?,
+    selectedGroupIds: List<String>?,
+    onShowArticleListByFeedUrls: (List<String>) -> Unit,
+    onShowArticleListByGroupId: (String) -> Unit,
+    onExpandChanged: (GroupVo, Boolean) -> Unit,
+    onEditFeed: (FeedViewBean) -> Unit,
+    onEditGroup: (GroupVo) -> Unit,
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("FeedLazyColumn"),
+        contentPadding = contentPadding + PaddingValues(
+            bottom = fabPadding,
+            start = 16.dp,
+            end = 16.dp,
+        ),
+    ) {
+        items(
+            count = lazyPagingItems.itemCount,
+            key = lazyPagingItems.safeItemKey { item ->
+                when (item) {
+                    is GroupWithFeedCount -> item.group.groupId
+                    is FeedViewBean -> item.feed.url
+                    else -> item
+                }
+            },
+        ) { index ->
+            Box(modifier = Modifier.animateItem()) {
+                when (val item = lazyPagingItems[index]) {
+                    is GroupWithFeedCount -> Group1Item(
+                        index = index,
+                        data = item,
+                        onExpandChange = onExpandChanged,
+                        isEmpty = {
+                            it == lazyPagingItems.lastIndex ||
+                                    lazyPagingItems[it + 1] is GroupWithFeedCount
+                        },
+                        onShowAllArticles = { group -> onShowArticleListByGroupId(group.groupId) },
+                        onEdit = onEditGroup,
+                    )
+
+                    is FeedViewBean -> Feed1Item(
+                        data = item,
+                        selected = isFeedSelected(
+                            feed = item,
+                            selectedFeedUrls = selectedFeedUrls,
+                            selectedGroupIds = selectedGroupIds,
+                        ),
+                        inGroup = true,
+                        isEnd = index == lazyPagingItems.lastIndex ||
+                                lazyPagingItems[index + 1] is GroupWithFeedCount,
+                        onClick = { onShowArticleListByFeedUrls(listOf(it.url)) },
+                        onEdit = onEditFeed,
+                    )
+
+                    else -> Feed1ItemPlaceholder()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedGridContent(
+    modifier: Modifier = Modifier,
+    lazyPagingItems: LazyPagingItems<Any>,
+    filterGroups: List<GroupWithFeedCount>,
+    selectedGroupFilterId: String?,
+    contentPadding: PaddingValues,
+    fabPadding: Dp,
+    selectedFeedUrls: List<String>?,
+    selectedGroupIds: List<String>?,
+    onSelectGroupFilter: (String?) -> Unit,
+    onShowArticleListByFeedUrls: (List<String>) -> Unit,
+    onShowArticleListByGroupId: (String) -> Unit,
+    onExpandChanged: (GroupVo, Boolean) -> Unit,
+    onEditFeed: (FeedViewBean) -> Unit,
+    onEditGroup: (GroupVo) -> Unit,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val activeGroup = remember(filterGroups, selectedGroupFilterId) {
+        selectedGroupFilterId?.let { id ->
+            filterGroups.firstOrNull { it.group.groupId == id }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                top = contentPadding.calculateTopPadding(),
+                start = contentPadding.calculateStartPadding(layoutDirection),
+                end = contentPadding.calculateEndPadding(layoutDirection),
+            ),
+    ) {
+        FeedGroupChipRow(
+            groups = filterGroups,
+            selectedGroupId = selectedGroupFilterId,
+            onSelectGroup = onSelectGroupFilter,
+            onEditGroup = onEditGroup,
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(FeedItemGridTypeMinWidthPreference.current.dp),
             modifier = modifier
-                .fillMaxSize()
-                .testTag("FeedLazyColumn"),
-            contentPadding = contentPadding + PaddingValues(
-                bottom = fabPadding,
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("FeedLazyGrid"),
+            contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
+                top = 6.dp,
+                bottom = contentPadding.calculateBottomPadding() + fabPadding,
             ),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (activeGroup != null) {
+                item(
+                    key = "filtered_group_bar_${activeGroup.group.groupId}",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "filtered_group_bar",
+                ) {
+                    FeedFilteredGroupBar(
+                        data = activeGroup,
+                        onShowAllArticles = { group ->
+                            onShowArticleListByGroupId(group.groupId)
+                        },
+                        onEdit = onEditGroup,
+                    )
+                }
+            }
             items(
                 count = lazyPagingItems.itemCount,
                 key = lazyPagingItems.safeItemKey { item ->
@@ -544,30 +747,45 @@ private fun FeedList(
                         else -> item
                     }
                 },
+                span = { index ->
+                    if (lazyPagingItems.peek(index) is GroupWithFeedCount) {
+                        GridItemSpan(maxLineSpan)
+                    } else {
+                        GridItemSpan(1)
+                    }
+                },
+                contentType = { index ->
+                    when (lazyPagingItems.peek(index)) {
+                        is GroupWithFeedCount -> "group"
+                        is FeedViewBean -> "feed"
+                        else -> "placeholder"
+                    }
+                },
             ) { index ->
                 Box(modifier = Modifier.animateItem()) {
                     when (val item = lazyPagingItems[index]) {
-                        is GroupWithFeedCount -> Group1Item(
-                            index = index,
+                        is GroupWithFeedCount -> FeedGridGroupHeader(
                             data = item,
                             onExpandChange = onExpandChanged,
-                            isEmpty = { it == lazyPagingItems.lastIndex || lazyPagingItems[it + 1] is GroupWithFeedCount },
-                            onShowAllArticles = { group -> onShowArticleListByGroupId(group.groupId) },
+                            onShowAllArticles = { group ->
+                                onShowArticleListByGroupId(group.groupId)
+                            },
                             onEdit = onEditGroup,
+                            isFirst = index == 0,
                         )
 
-                        is FeedViewBean -> Feed1Item(
+                        is FeedViewBean -> FeedGridItem(
                             data = item,
-                            selected = selectedFeedUrls != null && item.feed.url in selectedFeedUrls ||
-                                    selectedGroupIds != null &&
-                                    (item.feed.groupId ?: DEFAULT_GROUP_ID) in selectedGroupIds,
-                            inGroup = true,
-                            isEnd = index == lazyPagingItems.lastIndex || lazyPagingItems[index + 1] is GroupWithFeedCount,
+                            selected = isFeedSelected(
+                                feed = item,
+                                selectedFeedUrls = selectedFeedUrls,
+                                selectedGroupIds = selectedGroupIds,
+                            ),
                             onClick = { onShowArticleListByFeedUrls(listOf(it.url)) },
                             onEdit = onEditFeed,
                         )
 
-                        else -> Feed1ItemPlaceholder()
+                        else -> FeedGridItemPlaceholder()
                     }
                 }
             }
@@ -575,17 +793,30 @@ private fun FeedList(
     }
 }
 
+private fun isFeedSelected(
+    feed: FeedViewBean,
+    selectedFeedUrls: List<String>?,
+    selectedGroupIds: List<String>?,
+): Boolean {
+    return selectedFeedUrls != null && feed.feed.url in selectedFeedUrls ||
+            selectedGroupIds != null &&
+            (feed.feed.groupId ?: DEFAULT_GROUP_ID) in selectedGroupIds
+}
+
 @Composable
 private fun MoreMenu(
     expanded: Boolean,
     allGroupCollapsed: Boolean,
+    listItemType: String,
     refreshAllFeedsInProgress: Boolean,
     onRefreshAllFeeds: () -> Unit,
     onShowAllArticles: () -> Unit,
     onCollapseAllGroup: (Boolean) -> Unit,
+    onSwitchListItemType: (String) -> Unit,
     onDismissRequest: () -> Unit,
 ) {
     val globalNavBackStack = LocalGlobalNavBackStack.current
+    val isGrid = listItemType == FeedListItemTypePreference.GRID
     GroupedDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -605,6 +836,29 @@ private fun MoreMenu(
                 ),
             ),
             listOf(
+                DropdownMenuAction(
+                    text = stringResource(
+                        if (isGrid) {
+                            Res.string.feed_screen_switch_to_list_view
+                        } else {
+                            Res.string.feed_screen_switch_to_grid_view
+                        }
+                    ),
+                    icon = if (isGrid) {
+                        Icons.AutoMirrored.Outlined.ViewList
+                    } else {
+                        Icons.Outlined.GridView
+                    },
+                    onClick = {
+                        onSwitchListItemType(
+                            if (isGrid) {
+                                FeedListItemTypePreference.LIST
+                            } else {
+                                FeedListItemTypePreference.GRID
+                            }
+                        )
+                    },
+                ),
                 DropdownMenuAction(
                     text = stringResource(
                         if (allGroupCollapsed) {

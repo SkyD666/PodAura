@@ -4,6 +4,7 @@ import androidx.paging.PagingData
 import com.skyd.podaura.model.bean.article.ArticleDeleteResult
 import com.skyd.podaura.model.bean.feed.FeedViewBean
 import com.skyd.podaura.model.bean.group.GroupVo
+import com.skyd.podaura.model.bean.group.GroupWithFeedCount
 import kotlinx.coroutines.flow.Flow
 
 
@@ -205,6 +206,10 @@ internal sealed interface FeedPartialStateChange {
                 is Success -> oldState.copy(
                     allGroupCollapsed = allGroupCollapsed,
                     groups = groups,
+                    filterGroups = filterGroups,
+                    selectedGroupFilterId = oldState.selectedGroupFilterId?.takeIf { selectedId ->
+                        filterGroups.any { it.group.groupId == selectedId }
+                    },
                     listState = ListState.Success(dataPagingDataFlow = dataPagingDataFlow),
                 )
 
@@ -221,11 +226,18 @@ internal sealed interface FeedPartialStateChange {
         data class Success(
             val allGroupCollapsed: Boolean,
             val groups: Flow<PagingData<GroupVo>>,
+            val filterGroups: List<GroupWithFeedCount> = emptyList(),
             val dataPagingDataFlow: Flow<PagingData<Any>>,
         ) : FeedList
 
         data class Failed(val msg: String) : FeedList
         data object Loading : FeedList
+    }
+
+    data class SelectGroupFilter(val groupId: String?) : FeedPartialStateChange {
+        override fun reduce(oldState: FeedState): FeedState {
+            return oldState.copy(selectedGroupFilterId = groupId)
+        }
     }
 
     sealed interface MuteFeedsInGroup : FeedPartialStateChange {

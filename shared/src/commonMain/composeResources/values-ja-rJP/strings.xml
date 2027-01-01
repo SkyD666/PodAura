@@ -511,9 +511,14 @@
     <string name="player_config_screen_forward_second_button_value">早送り秒数</string>
     <string name="player_config_screen_replay_second_button_value">巻き戻し秒数</string>
     <string name="list_item_type_list">リスト</string>
+    <string name="list_item_type_grid">グリッド</string>
     <string name="list_item_type_compact_grid">コンパクトグリッド</string>
     <string name="list_item_type_comfortable_grid">ゆったりグリッド</string>
     <string name="list_item_type_cover_grid">カバーグリッド</string>
+    <string name="feed_style_screen_list_item_type">表示形式</string>
+    <string name="feed_style_screen_grid_min_width_dp">グリッド項目の最小幅</string>
+    <string name="feed_screen_switch_to_grid_view">グリッド表示</string>
+    <string name="feed_screen_switch_to_list_view">リスト表示</string>
     <string name="media_style_screen_media_list_item_category">メディア項目</string>
     <string name="media_style_screen_media_list_item_type">メディア項目の表示形式</string>
     <string name="media_style_screen_media_item_list_type_min_width_dp">リスト表示の最小幅</string>

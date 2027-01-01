@@ -232,6 +232,19 @@ interface FeedDao {
     fun getFeedViewPagingSourceInGroup(groupId: String?): PagingSource<Int, FeedViewBean>
 
     @Transaction
+    @Query(
+        "SELECT * FROM $FEED_VIEW_NAME " +
+                "WHERE (:groupId IS NULL AND ${FeedBean.GROUP_ID_COLUMN} IS NULL " +
+                "OR ${FeedBean.GROUP_ID_COLUMN} = :groupId) " +
+                "AND (:hideMutedFeed = 0 OR NOT ${FeedBean.MUTE_COLUMN}) " +
+                "ORDER BY ${FeedBean.ORDER_POSITION_COLUMN}, ${FeedBean.URL_COLUMN}"
+    )
+    fun getFeedViewPagingSourceInGroup(
+        groupId: String?,
+        hideMutedFeed: Boolean,
+    ): PagingSource<Int, FeedViewBean>
+
+    @Transaction
     @Query("SELECT * FROM $FEED_VIEW_NAME WHERE ${FeedBean.URL_COLUMN} = :feedUrl")
     suspend fun getFeedView(feedUrl: String): FeedViewBean
 
