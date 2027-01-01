@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -118,7 +119,7 @@ internal fun ConversationHistoryPane(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.medium,
+                shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.medium),
                 border = BorderStroke(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant
@@ -173,12 +174,12 @@ internal fun ConversationHistoryPane(
                             (state.summaryOffset - 50).coerceAtLeast(0)
                         )
                     )
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_previous_page))
                 }
             }
             if (state.hasMoreSummaries) {
-                TextButton(onClick = { dispatch(NanoIntent.LoadSummaries(state.summaryOffset + 50)) }) {
+                TextButton(onClick = { dispatch(NanoIntent.LoadSummaries(state.summaryOffset + 50)) }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_next_page))
                 }
             }
@@ -215,12 +216,13 @@ internal fun ConversationHistoryPane(
                         rename = null
                     },
                     enabled = title.isNotBlank(),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(stringResource(Res.string.nano_save))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { rename = null }) {
+                TextButton(onClick = { rename = null }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_cancel))
                 }
             },
@@ -238,7 +240,8 @@ internal fun ConversationHistoryPane(
                     onClick = {
                         dispatch(NanoIntent.Delete(target.id, running))
                         delete = null
-                    }
+                    },
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(
                         stringResource(if (running) Res.string.nano_delete_stop else Res.string.nano_delete),
@@ -247,7 +250,7 @@ internal fun ConversationHistoryPane(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { delete = null }) {
+                TextButton(onClick = { delete = null }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_cancel))
                 }
             }

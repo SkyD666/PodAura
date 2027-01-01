@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -40,27 +41,29 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldLabelPosition
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -73,6 +76,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +90,7 @@ import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.DefaultBackClick
+import com.skyd.compone.component.connectedButtonShapes
 import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.compone.component.navigation.LocalNavBackStack
 import com.skyd.compone.component.pointerOnBack
@@ -347,10 +354,10 @@ fun TranslationSettingsScreen(
                 TextButton(onClick = {
                     viewModel.delete(id, clearCachedTranslations = clearProfileCache)
                     deleteProfile = null
-                }) { Text(stringResource(Res.string.delete)) }
+                }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteProfile = null }) {
+                TextButton(onClick = { deleteProfile = null }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.cancel))
                 }
             },
@@ -502,13 +509,14 @@ private fun TranslationProfileEditor(
                                 onTest(it, apiKey.trim().ifBlank { null })
                             }
                         },
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Icon(Icons.Outlined.Translate, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(Res.string.translation_action_test))
                     }
                     onCopy?.let { action ->
-                        OutlinedButton(onClick = action) {
+                        OutlinedButton(onClick = action, shapes = ButtonDefaults.shapes()) {
                             Icon(Icons.Outlined.ContentCopy, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(Res.string.copy))
@@ -518,7 +526,7 @@ private fun TranslationProfileEditor(
                         OutlinedButton(onClick = {
                             enabled = true
                             action()
-                        }) {
+                        }, shapes = ButtonDefaults.shapes()) {
                             Icon(Icons.Outlined.Star, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(Res.string.translation_action_make_default))
@@ -530,6 +538,7 @@ private fun TranslationProfileEditor(
                             colors = ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error,
                             ),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Icon(Icons.Outlined.Delete, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
@@ -596,7 +605,7 @@ private fun TranslationProfileEditor(
                         TextObfuscationMode.Hidden
                     },
                     trailingIcon = {
-                        IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                        IconButton(onClick = { apiKeyVisible = !apiKeyVisible }, shapes = IconButtonDefaults.shapes()) {
                             Icon(
                                 imageVector = if (apiKeyVisible) {
                                     Icons.Outlined.VisibilityOff
@@ -623,24 +632,42 @@ private fun TranslationProfileEditor(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    listOf(true, false).forEachIndexed { index, free ->
-                        SegmentedButton(
-                            selected = useFreeEndpoint == free,
-                            onClick = { useFreeEndpoint = free },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
-                            label = {
-                                Text(
-                                    stringResource(
-                                        if (free) {
-                                            Res.string.translation_endpoint_free
-                                        } else {
-                                            Res.string.translation_endpoint_pro
-                                        }
-                                    )
-                                )
+                val endpointOptions = listOf(true, false)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        space = ButtonGroupDefaults.ConnectedSpaceBetween,
+                        alignment = Alignment.CenterHorizontally,
+                    ),
+                ) {
+                    endpointOptions.forEachIndexed { index, free ->
+                        ToggleButton(
+                            checked = useFreeEndpoint == free,
+                            onCheckedChange = {
+                                if (it) {
+                                    useFreeEndpoint = free
+                                }
                             },
-                        )
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { role = Role.RadioButton },
+                            shapes = ButtonGroupDefaults.connectedButtonShapes(
+                                endpointOptions,
+                                index,
+                            ),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (free) {
+                                        Res.string.translation_endpoint_free
+                                    } else {
+                                        Res.string.translation_endpoint_pro
+                                    }
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -695,6 +722,7 @@ private fun TranslationProfileEditor(
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
                     onClick = onDismissRequest,
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(stringResource(Res.string.cancel))
                 }
@@ -706,6 +734,7 @@ private fun TranslationProfileEditor(
                             onSave(it, apiKey.trim().ifBlank { null })
                         }
                     },
+                    shapes = ButtonDefaults.shapes(),
                 ) { Text(stringResource(Res.string.translation_action_save)) }
             }
             Spacer(Modifier.height(8.dp))
@@ -755,23 +784,28 @@ private fun <T> CompactDropdownField(
                 .matchParentSize()
                 .clickable { expanded = true },
         )
-        DropdownMenu(
+        DropdownMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(optionLabel(option)) },
-                    trailingIcon = if (option == value) {
-                        { Icon(Icons.Outlined.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        onValueChange(option)
-                        expanded = false
-                    },
-                )
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(0, 1),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                options.forEachIndexed { index, option ->
+                    SelectableDropdownMenuItem(
+                        selected = option == value,
+                        onClick = {
+                            onValueChange(option)
+                            expanded = false
+                        },
+                        text = { Text(optionLabel(option)) },
+                        selectedLeadingIcon = {
+                            Icon(imageVector = Icons.Outlined.Check, contentDescription = null)
+                        },
+                        shapes = MenuDefaults.itemShape(index, options.size),
+                    )
+                }
             }
         }
     }
@@ -797,23 +831,28 @@ fun TargetLanguagePicker(
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
             },
         )
-        DropdownMenu(
+        DropdownMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            options.forEach { language ->
-                DropdownMenuItem(
-                    text = { Text(language) },
-                    trailingIcon = if (language == value) {
-                        { Icon(Icons.Outlined.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        onValueChange(language)
-                        expanded = false
-                    },
-                )
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(0, 1),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                options.forEachIndexed { index, language ->
+                    SelectableDropdownMenuItem(
+                        selected = language == value,
+                        onClick = {
+                            onValueChange(language)
+                            expanded = false
+                        },
+                        text = { Text(language) },
+                        selectedLeadingIcon = {
+                            Icon(imageVector = Icons.Outlined.Check, contentDescription = null)
+                        },
+                        shapes = MenuDefaults.itemShape(index, options.size),
+                    )
+                }
             }
         }
     }

@@ -24,8 +24,6 @@ import androidx.compose.material.icons.outlined.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.podaura.ui.player.component.ControllerBarGray
 import com.skyd.podaura.ui.player.component.ControllerIconButton
 import com.skyd.podaura.ui.player.component.SleepTimerButton
@@ -130,24 +130,23 @@ internal fun TopBar(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = stringResource(Res.string.more),
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.player_audio_track)) },
-                    leadingIcon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
-                    enabled = enabled,
-                    onClick = {
-                        menuOpen = false
-                        onDialogVisibilityChanged.onAudioTrackDialog(true)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(Res.string.player_subtitle_track)) },
-                    leadingIcon = { Icon(Icons.Rounded.ClosedCaption, contentDescription = null) },
-                    enabled = enabled,
-                    onClick = {
-                        menuOpen = false
-                        onDialogVisibilityChanged.onSubtitleTrackDialog(true)
-                    },
+            ActionDropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                listOf(
+                    DropdownMenuAction(
+                        text = stringResource(Res.string.player_audio_track),
+                        icon = Icons.Rounded.MusicNote,
+                        enabled = enabled,
+                        onClick = { onDialogVisibilityChanged.onAudioTrackDialog(true) },
+                    ),
+                    DropdownMenuAction(
+                        text = stringResource(Res.string.player_subtitle_track),
+                        icon = Icons.Rounded.ClosedCaption,
+                        enabled = enabled,
+                        onClick = { onDialogVisibilityChanged.onSubtitleTrackDialog(true) },
+                    ),
                 )
             }
         }

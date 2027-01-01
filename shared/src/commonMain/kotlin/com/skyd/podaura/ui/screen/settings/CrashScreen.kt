@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -73,7 +74,7 @@ fun CrashScreen(
             Spacer(modifier = Modifier.height(30.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 val clipboard = LocalClipboard.current
-                TextButton(onClick = { scope.launch { clipboard.setText(message) } }) {
+                TextButton(onClick = { scope.launch { clipboard.setText(message) } }, shapes = ButtonDefaults.shapes()) {
                     Text(text = stringResource(Res.string.crash_screen_copy_crash_log))
                 }
 
@@ -82,7 +83,7 @@ fun CrashScreen(
                 Button(onClick = {
                     scope.launch { clipboard.setText(message) }
                     onReport()
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(text = stringResource(Res.string.submit_an_issue_on_github))
                 }
             }

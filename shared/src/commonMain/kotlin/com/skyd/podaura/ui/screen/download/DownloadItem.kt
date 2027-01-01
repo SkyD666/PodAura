@@ -17,10 +17,10 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -299,7 +299,7 @@ private fun ArticleDownloadArtwork(info: ArticleDownloadInfoBean) {
 @Composable
 private fun ProgressIndicator(
     modifier: Modifier = Modifier,
-    data: DownloadInfoBean
+    data: DownloadInfoBean,
 ) {
     when (data.status) {
         Status.Init,
@@ -308,26 +308,43 @@ private fun ProgressIndicator(
         Status.Failed,
         Status.Cancelled -> {
             if (data.status == Status.Downloading && data.totalBytes == 0L) {
-                LinearProgressIndicator(modifier = modifier)
+                LinearWavyProgressIndicator(modifier = modifier)
                 return
             }
             val animatedProgress by animateFloatAsState(
-                targetValue = if (data.totalBytes == 0L) 0f else data.downloadedBytes.toFloat() / data.totalBytes,
-                animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
-                label = "progressIndicatorAnimatedProgress"
+                targetValue = if (data.totalBytes == 0L) {
+                    0f
+                } else {
+                    data.downloadedBytes.toFloat() / data.totalBytes
+                },
+                animationSpec = WavyProgressIndicatorDefaults.ProgressAnimationSpec,
+                label = "progressIndicatorAnimatedProgress",
             )
-            LinearProgressIndicator(
-                modifier = modifier,
+            val isDownloading = data.status == Status.Downloading
+            LinearWavyProgressIndicator(
                 progress = { animatedProgress },
+                modifier = modifier,
+                amplitude = if (isDownloading) {
+                    WavyProgressIndicatorDefaults.indicatorAmplitude
+                } else {
+                    { 0f }
+                },
+                waveSpeed = if (isDownloading) {
+                    WavyProgressIndicatorDefaults.LinearDeterminateWavelength
+                } else {
+                    0.dp
+                },
             )
         }
 
         Status.Started,
-        Status.Queued -> LinearProgressIndicator(modifier = modifier)
+        Status.Queued -> LinearWavyProgressIndicator(modifier = modifier)
 
-        Status.Success -> LinearProgressIndicator(
-            modifier = modifier,
+        Status.Success -> LinearWavyProgressIndicator(
             progress = { 1f },
+            modifier = modifier,
+            amplitude = { 0f },
+            waveSpeed = 0.dp,
         )
     }
 }

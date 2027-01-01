@@ -95,6 +95,7 @@ internal fun NanoCopyButton(text: String, label: String) {
                 colors = IconButtonDefaults.iconButtonColors(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
+                shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,

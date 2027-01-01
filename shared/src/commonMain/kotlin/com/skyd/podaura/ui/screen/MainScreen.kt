@@ -1,10 +1,13 @@
 package com.skyd.podaura.ui.screen
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -24,16 +27,21 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.RssFeed
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.windowsizeclass.WindowHeightSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
@@ -214,42 +222,90 @@ private fun NavigationBarOrRail(
         )
     }
 
+    val windowSizeClass = LocalWindowSizeClass.current
     val navigationBarLabel = NavigationBarLabelPreference.current
-    if (LocalWindowSizeClass.current.isCompact) {
-        NavigationBar(
+    if (windowSizeClass.isCompact) {
+        ShortNavigationBar(
             windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(
                 WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom
-            )
+            ),
         ) {
             items.forEachIndexed { index, item ->
                 val selected = routes[index] == navigationState.topLevelRoute
-                NavigationBarItem(
-                    icon = { Icon(icons[selected]!![index], contentDescription = item) },
-                    label = if (navigationBarLabel == NavigationBarLabelPreference.NONE) null else {
-                        { Text(item) }
+                val labelAlpha by animateFloatAsState(
+                    targetValue = if (navigationBarLabel == NavigationBarLabelPreference.SHOW || selected) {
+                        1f
+                    } else {
+                        0f
                     },
-                    alwaysShowLabel = navigationBarLabel == NavigationBarLabelPreference.SHOW,
+                    label = "shortNavBarLabelAlpha",
+                )
+                ShortNavigationBarItem(
+                    icon = { Icon(icons[selected]!![index], contentDescription = item) },
+                    label = if (navigationBarLabel == NavigationBarLabelPreference.NONE) {
+                        null
+                    } else {
+                        {
+                            val textModifier = if (
+                                navigationBarLabel == NavigationBarLabelPreference.SHOW_ON_ACTIVE && !selected
+                            ) {
+                                Modifier
+                                    .alpha(labelAlpha)
+                                    .clearAndSetSemantics {}
+                            } else {
+                                Modifier.alpha(labelAlpha)
+                            }
+                            Text(text = item, modifier = textModifier)
+                        }
+                    },
                     selected = selected,
-                    onClick = { onSelectedChanged(routes[index]) }
+                    onClick = { onSelectedChanged(routes[index]) },
                 )
             }
         }
     } else {
-        NavigationRail(
+        val isCompactHeight = windowSizeClass.heightSizeClass == WindowHeightSizeClass.Compact
+        WideNavigationRail(
+            arrangement = if (isCompactHeight) Arrangement.Center else Arrangement.Top,
+            contentPadding = if (isCompactHeight) {
+                PaddingValues(vertical = 8.dp)
+            } else {
+                PaddingValues(top = 12.dp)
+            },
             windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(
                 WindowInsetsSides.Vertical + WindowInsetsSides.Start
-            )
+            ),
         ) {
             items.forEachIndexed { index, item ->
                 val selected = routes[index] == navigationState.topLevelRoute
-                NavigationRailItem(
+                val showLabel = when (navigationBarLabel) {
+                    NavigationBarLabelPreference.SHOW -> true
+                    NavigationBarLabelPreference.SHOW_ON_ACTIVE -> selected
+                    else -> false
+                }
+                val labelAlpha by animateFloatAsState(
+                    targetValue = if (showLabel) 1f else 0f,
+                    label = "wideNavRailLabelAlpha",
+                )
+                WideNavigationRailItem(
+                    railExpanded = false,
                     icon = { Icon(icons[selected]!![index], contentDescription = item) },
-                    label = if (navigationBarLabel == NavigationBarLabelPreference.NONE) null else {
-                        { Text(item) }
+                    label = if (navigationBarLabel == NavigationBarLabelPreference.NONE) {
+                        null
+                    } else {
+                        {
+                            val textModifier = if (!showLabel) {
+                                Modifier
+                                    .alpha(labelAlpha)
+                                    .clearAndSetSemantics {}
+                            } else {
+                                Modifier.alpha(labelAlpha)
+                            }
+                            Text(text = item, modifier = textModifier)
+                        }
                     },
-                    alwaysShowLabel = navigationBarLabel == NavigationBarLabelPreference.SHOW,
                     selected = selected,
-                    onClick = { onSelectedChanged(routes[index]) }
+                    onClick = { onSelectedChanged(routes[index]) },
                 )
             }
         }

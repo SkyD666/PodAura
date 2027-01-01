@@ -1,6 +1,7 @@
 package com.skyd.podaura.nano.ui.screen.chat
 
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,7 +21,7 @@ internal fun NanoDialogs(
             onDismissRequest = { onDismissError() },
             text = { Text(nanoFailureText(failure)) },
             confirmButton = {
-                TextButton(onClick = { onDismissError() }) {
+                TextButton(onClick = { onDismissError() }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_ok))
                 }
             }

@@ -26,10 +26,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -218,6 +219,7 @@ fun MiniPlayer(
                         IconButton(
                             enabled = sessionVisible && !isLoading && state.currentMedia != null && !state.playlistFirst,
                             onClick = { coordinator?.onCommand(PlayerCommand.PreviousMedia) },
+                            shapes = IconButtonDefaults.shapes(),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SkipPrevious,
@@ -229,25 +231,34 @@ fun MiniPlayer(
                     IconButton(
                         enabled = sessionVisible && !isLoading,
                         onClick = { coordinator?.playOrRetry() },
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
-                        if (isLoading) CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp,
-                        ) else Icon(
-                            imageVector = if (isPlaying) {
-                                Icons.Filled.Pause
-                            } else {
-                                Icons.Filled.PlayArrow
-                            },
-                            contentDescription = stringResource(
-                                if (failed) Res.string.retry else if (isPlaying) Res.string.pause else Res.string.play
-                            ),
-                        )
+                        if (isLoading) {
+                            LoadingIndicator(modifier = Modifier.size(24.dp))
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) {
+                                    Icons.Filled.Pause
+                                } else {
+                                    Icons.Filled.PlayArrow
+                                },
+                                contentDescription = stringResource(
+                                    if (failed) {
+                                        Res.string.retry
+                                    } else if (isPlaying) {
+                                        Res.string.pause
+                                    } else {
+                                        Res.string.play
+                                    }
+                                ),
+                            )
+                        }
                     }
 
                     IconButton(
                         enabled = sessionVisible && !isLoading && state.currentMedia != null && !state.playlistLast,
                         onClick = { coordinator?.onCommand(PlayerCommand.NextMedia) },
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.SkipNext,
@@ -255,7 +266,7 @@ fun MiniPlayer(
                         )
                     }
 
-                    IconButton(enabled = sessionVisible, onClick = onClosePlayer) {
+                    IconButton(enabled = sessionVisible, onClick = onClosePlayer, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(Res.string.close),

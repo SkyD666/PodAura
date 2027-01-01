@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -72,7 +73,7 @@ actual fun PlatformPlayerView(
                         stringResource(Res.string.player_pip_active), color = Color.White,
                         textAlign = TextAlign.Center
                     )
-                    Button(onClick = pip::restore) {
+                    Button(onClick = pip::restore, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(Res.string.player_pip_restore))
                     }
                 }

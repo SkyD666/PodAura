@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -140,13 +141,13 @@ internal fun DownloadSheetLayout(
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    IconButton(onClick = onAdd) {
+                    IconButton(onClick = onAdd, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = stringResource(Res.string.download_screen_add_download),
                         )
                     }
-                    IconButton(onClick = dismiss) {
+                    IconButton(onClick = dismiss, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = stringResource(Res.string.close),

@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -95,8 +96,8 @@ fun DeleteArticleWarningDialog(
             TextButton(onClick = {
                 onConfirm()
                 onDismiss()
-            }) { Text(confirmText) }
+            }, shapes = ButtonDefaults.shapes()) { Text(confirmText) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissText) } },
+        dismissButton = { TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(dismissText) } },
     )
 }

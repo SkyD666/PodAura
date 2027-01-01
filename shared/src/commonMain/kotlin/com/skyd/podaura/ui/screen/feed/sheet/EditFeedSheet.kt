@@ -50,13 +50,13 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ToggleOff
 import androidx.compose.material.icons.outlined.Workspaces
 import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -78,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -864,7 +863,7 @@ private fun RefreshDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.cancel))
             }
         },
@@ -872,7 +871,7 @@ private fun RefreshDialog(
             TextButton(onClick = {
                 onDismissRequest()
                 onRefresh(currentIndex == 1)
-            }) {
+            }, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.refresh))
             }
         },
@@ -979,46 +978,43 @@ private fun EditIconDialog(
         icon = { Icon(imageVector = Icons.Outlined.Image, contentDescription = null) },
         title = { Text(text = stringResource(Res.string.feed_screen_rss_edit_icon)) },
         text = {
-            Column {
+            val actions = listOfNotNull(
                 if (onPreview != null) {
-                    ListItem(
-                        modifier = Modifier.clickable(onClick = onPreview),
-                        content = {
-                            Text(text = stringResource(Res.string.image_preview_description))
-                        },
-                        leadingContent = {
-                            Icon(imageVector = Icons.Outlined.ZoomIn, contentDescription = null)
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    Triple(
+                        Icons.Outlined.ZoomIn,
+                        Res.string.image_preview_description,
+                        onPreview,
                     )
-                    HorizontalDivider()
+                } else {
+                    null
+                },
+                Triple(
+                    Icons.Outlined.PhoneAndroid,
+                    Res.string.feed_screen_rss_icon_source_local,
+                    onLocal,
+                ),
+                Triple(
+                    Icons.Outlined.Public,
+                    Res.string.feed_screen_rss_icon_source_network,
+                    onNetwork,
+                ),
+                Triple(
+                    Icons.Outlined.Delete,
+                    Res.string.delete,
+                    onRemove,
+                ),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                actions.forEachIndexed { index, (icon, labelRes, action) ->
+                    SegmentedListItem(
+                        onClick = action,
+                        shapes = ListItemDefaults.segmentedShapes(index, actions.size),
+                        content = { Text(text = stringResource(labelRes)) },
+                        leadingContent = {
+                            Icon(imageVector = icon, contentDescription = null)
+                        },
+                    )
                 }
-                ListItem(
-                    modifier = Modifier.clickable(onClick = onLocal),
-                    content = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_local)) },
-                    leadingContent = {
-                        Icon(imageVector = Icons.Outlined.PhoneAndroid, contentDescription = null)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                HorizontalDivider()
-                ListItem(
-                    modifier = Modifier.clickable(onClick = onNetwork),
-                    content = { Text(text = stringResource(Res.string.feed_screen_rss_icon_source_network)) },
-                    leadingContent = {
-                        Icon(imageVector = Icons.Outlined.Public, contentDescription = null)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-                HorizontalDivider()
-                ListItem(
-                    modifier = Modifier.clickable(onClick = onRemove),
-                    content = { Text(text = stringResource(Res.string.delete)) },
-                    leadingContent = {
-                        Icon(imageVector = Icons.Outlined.Delete, contentDescription = null)
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
             }
         },
         selectable = false,

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenu
@@ -46,6 +47,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
@@ -132,6 +134,7 @@ internal fun AssistantProfileEditor(
             OutlinedButton(
                 onClick = { dispatch(AssistantSettingsIntent.DiscardConflictingEdits) },
                 enabled = editable,
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(stringResource(Res.string.nano_reload_conflicting_profile))
             }
@@ -164,6 +167,8 @@ internal fun AssistantProfileEditor(
                     onClick = { dispatch(AssistantSettingsIntent.SelectProvider(id)) },
                     enabled = editable,
                     label = { Text(displayName) },
+                    shapes = FilterChipDefaults.shapes(),
+                    colors = FilterChipDefaults.tonalFilterChipColors(),
                     leadingIcon = { ProviderIcon(providerId = id) },
                     modifier = Modifier.testTag("nano_provider_$id"),
                 )
@@ -260,6 +265,8 @@ internal fun AssistantProfileEditor(
                                 },
                                 enabled = editable,
                                 label = { Text(model) },
+                                shapes = FilterChipDefaults.shapes(),
+                                colors = FilterChipDefaults.tonalFilterChipColors(),
                                 leadingIcon = if (selected) {
                                     {
                                         Icon(
@@ -278,6 +285,8 @@ internal fun AssistantProfileEditor(
                             onClick = { dispatch(AssistantSettingsIntent.SetManualModel(true)) },
                             enabled = editable,
                             label = { Text(stringResource(Res.string.nano_manual_model)) },
+                            shapes = FilterChipDefaults.shapes(),
+                            colors = FilterChipDefaults.tonalFilterChipColors(),
                             leadingIcon = if (state.manualModel) {
                                 {
                                     Icon(
@@ -368,6 +377,7 @@ internal fun AssistantProfileEditor(
                         onClick = { onApiKeyVisibleChange(!apiKeyVisible) },
                         enabled = editable,
                         modifier = Modifier.testTag("nano_key_visibility"),
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             imageVector = if (apiKeyVisible) {
@@ -586,6 +596,7 @@ internal fun EditorBottomBar(
                             modifier = buttonModifier.testTag(
                                 if (testing) "nano_cancel_test" else "nano_test_connection"
                             ),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Text(
                                 text = stringResource(
@@ -606,6 +617,7 @@ internal fun EditorBottomBar(
                             enabled = state.canSave,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = buttonModifier.testTag("nano_save_profile"),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             if (saving) {
                                 CircularProgressIndicator(

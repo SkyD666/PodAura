@@ -3,6 +3,7 @@ package com.skyd.podaura.nano.capabilities.downloads
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +68,7 @@ internal object DownloadUi : AssistantCapabilityUi {
                                 )
                             )
                         },
+                        shapes = ButtonDefaults.shapes(),
                     ) {
                         Text(stringResource(Res.string.nano_download_open))
                     }

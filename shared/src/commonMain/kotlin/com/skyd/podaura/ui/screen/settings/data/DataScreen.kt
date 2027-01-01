@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.PermMedia
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.SnackbarHost
@@ -252,12 +253,13 @@ private fun DeleteArticleBeforeDatePickerDialog(
             TextButton(
                 onClick = { onConfirm(datePickerState.selectedDateMillis!!) },
                 enabled = confirmEnabled.value,
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(stringResource(Res.string.delete))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.cancel))
             }
         }

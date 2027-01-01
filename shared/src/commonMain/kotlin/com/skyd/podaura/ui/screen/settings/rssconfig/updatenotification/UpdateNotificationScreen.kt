@@ -33,12 +33,12 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Pattern
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -73,6 +73,8 @@ import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
 import com.skyd.compone.component.dialog.ComponeDialog
 import com.skyd.compone.component.dialog.WaitingDialog
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.compone.ext.plus
 import com.skyd.mvi.MviEventListener
 import com.skyd.mvi.getDispatcher
@@ -280,7 +282,8 @@ internal fun AddRuleDialog(
                     focusManager.clearFocus()
                     onAdd(draft)
                     onDismissRequest()
-                }
+                },
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(
                     text = stringResource(Res.string.ok),
@@ -293,7 +296,7 @@ internal fun AddRuleDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.cancel))
             }
         },
@@ -362,49 +365,30 @@ internal fun RuleItem(
                     )
                 }
                 Box {
-                    IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { showActions = true }, modifier = Modifier.size(48.dp), shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
                             contentDescription = stringResource(Res.string.more),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    DropdownMenu(
+                    ActionDropdownMenu(
                         expanded = showActions,
-                        onDismissRequest = { showActions = false }) {
-                        if (!rule.isManaged) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(Res.string.edit)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    showActions = false
-                                    onEdit()
-                                },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = stringResource(Res.string.delete),
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Delete,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            onClick = {
-                                showActions = false
-                                showDeleteConfirmation = true
-                            },
+                        onDismissRequest = { showActions = false },
+                    ) {
+                        listOf(
+                            DropdownMenuAction(
+                                text = stringResource(Res.string.edit),
+                                icon = Icons.Outlined.Edit,
+                                visible = !rule.isManaged,
+                                onClick = onEdit,
+                            ),
+                            DropdownMenuAction(
+                                text = stringResource(Res.string.delete),
+                                icon = Icons.Outlined.Delete,
+                                isDestructive = true,
+                                onClick = { showDeleteConfirmation = true },
+                            ),
                         )
                     }
                 }
@@ -458,12 +442,12 @@ internal fun RuleItem(
                 TextButton(onClick = {
                     showDeleteConfirmation = false
                     onRemove(rule.id)
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteConfirmation = false }) {
+                TextButton(onClick = { showDeleteConfirmation = false }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.cancel))
                 }
             },
@@ -485,7 +469,7 @@ internal fun RuleItem(
                 Text(stringResource(if (rule.isManaged) Res.string.notification_managed_help else Res.string.notification_match_help))
             },
             confirmButton = {
-                TextButton(onClick = { showRuleHelp = false }) {
+                TextButton(onClick = { showRuleHelp = false }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.ok))
                 }
             },
@@ -579,7 +563,7 @@ private fun TargetPicker(
         queryState.clearText()
         pendingSelected = selected
         open = true
-    }) {
+    }, shapes = ButtonDefaults.shapes()) {
         Text("$title: $summary", maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     if (open) {
@@ -597,7 +581,7 @@ private fun TargetPicker(
                         shape = OutlinedTextFieldDefaults.roundedShape,
                         colors = expressiveOutlinedTextFieldColors(),
                     )
-                    TextButton(onClick = { pendingSelected = emptyList() }) {
+                    TextButton(onClick = { pendingSelected = emptyList() }, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(Res.string.notification_unrestricted))
                     }
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
@@ -634,10 +618,10 @@ private fun TargetPicker(
                 TextButton(onClick = {
                     onSelected(pendingSelected)
                     open = false
-                }) { Text(stringResource(Res.string.ok)) }
+                }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.ok)) }
             },
             dismissButton = {
-                TextButton(onClick = { open = false }) { Text(stringResource(Res.string.cancel)) }
+                TextButton(onClick = { open = false }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.cancel)) }
             },
         )
     }

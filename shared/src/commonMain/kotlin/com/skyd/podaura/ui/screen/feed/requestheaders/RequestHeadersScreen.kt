@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Http
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -197,7 +198,8 @@ private fun AddHeaderDialog(
                     focusManager.clearFocus()
                     onAdd(key, value)
                     onDismissRequest()
-                }
+                },
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(
                     text = stringResource(Res.string.ok),
@@ -210,7 +212,7 @@ private fun AddHeaderDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.cancel))
             }
         },

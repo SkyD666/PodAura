@@ -491,7 +491,7 @@ private fun ArticleItemPlayButton(
                 )
             }
         },
-        shape = CircleShape,
+        shapes = ButtonDefaults.shapes(shape = CircleShape),
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
             contentColor = MaterialTheme.colorScheme.primary,

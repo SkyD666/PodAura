@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -245,6 +246,7 @@ private fun SmallerCircleButton(
         onClick = {},
         enabled = enabled,
         interactionSource = interactionSource,
+        shapes = IconButtonDefaults.shapes(),
     ) {
         Icon(
             imageVector = imageVector,

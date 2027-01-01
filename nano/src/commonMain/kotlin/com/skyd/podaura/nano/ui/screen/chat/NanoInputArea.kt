@@ -9,18 +9,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -214,6 +220,7 @@ private fun MessageInputBox(
                         modifier = Modifier
                             .size(48.dp)
                             .testTag(if (running) "nano_stop" else "nano_send"),
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             imageVector = if (running) Icons.Outlined.Stop else Icons.Outlined.ArrowUpward,
@@ -236,7 +243,7 @@ private fun ProfileMenu(profiles: AssistantProfiles, dispatch: (NanoIntent) -> U
             } else {
                 expanded = true
             }
-        }) {
+        }, shapes = ButtonDefaults.shapes()) {
             Text(
                 text = profiles.label(profiles.active)
                     .ifEmpty { stringResource(Res.string.nano_add_profile) },
@@ -246,20 +253,28 @@ private fun ProfileMenu(profiles: AssistantProfiles, dispatch: (NanoIntent) -> U
             )
             Icon(imageVector = Icons.Outlined.ArrowDropDown, contentDescription = null)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            profiles.profiles.forEach { profile ->
-                DropdownMenuItem(
-                    text = { Text(profiles.label(profile)) },
-                    trailingIcon = {
-                        if (profile.configId == profiles.activeProfileId) {
+        DropdownMenuPopup(
+            expanded = expanded && profiles.profiles.isNotEmpty(),
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(0, 1),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                profiles.profiles.forEachIndexed { index, profile ->
+                    SelectableDropdownMenuItem(
+                        selected = profile.configId == profiles.activeProfileId,
+                        onClick = {
+                            expanded = false
+                            dispatch(NanoIntent.SelectModel(requireNotNull(profile.configId)))
+                        },
+                        text = { Text(profiles.label(profile)) },
+                        selectedLeadingIcon = {
                             Icon(imageVector = Icons.Outlined.Check, contentDescription = null)
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        dispatch(NanoIntent.SelectModel(requireNotNull(profile.configId)))
-                    },
-                )
+                        },
+                        shapes = MenuDefaults.itemShape(index, profiles.profiles.size),
+                    )
+                }
             }
         }
     }

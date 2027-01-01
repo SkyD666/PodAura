@@ -39,9 +39,10 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -51,7 +52,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.LoadingIndicator
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.surfaceColorAtElevation
@@ -304,12 +305,12 @@ fun ArticleScreen(
             confirmButton = {
                 TextButton(onClick = {
                     dispatch(ArticleIntent.Selection.ConfirmDownload(plan, selectedDownloader))
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.download))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dispatch(ArticleIntent.Selection.DismissConfirmation) }) {
+                TextButton(onClick = { dispatch(ArticleIntent.Selection.DismissConfirmation) }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.cancel))
                 }
             },
@@ -619,7 +620,7 @@ internal fun ArticleSelectionActions(
     )
     if (selection.busy) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(24.dp))
+            LoadingIndicator(modifier = Modifier.size(28.dp))
         }
     } else {
         ComponeIconButton(
@@ -685,10 +686,10 @@ internal fun ArticleSelectionExitDialog(onDismiss: () -> Unit, onConfirm: () -> 
         title = { Text(stringResource(Res.string.article_selection_exit_title)) },
         text = { Text(stringResource(Res.string.article_selection_exit_message)) },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(Res.string.article_selection_stop_exit)) }
+            TextButton(onClick = onConfirm, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.article_selection_stop_exit)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.article_selection_continue)) }
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.article_selection_continue)) }
         },
     )
 }
@@ -816,7 +817,7 @@ private fun Content(
         }
 
         if (ShowArticlePullRefreshPreference.current) {
-            LoadingIndicator(
+            PullToRefreshDefaults.LoadingIndicator(
                 isRefreshing = uiState.articleListState.loading,
                 state = state,
                 modifier = Modifier.align(Alignment.TopCenter),

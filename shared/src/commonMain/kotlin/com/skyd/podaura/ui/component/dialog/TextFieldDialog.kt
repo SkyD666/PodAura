@@ -6,9 +6,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import com.skyd.compone.component.ComponeTextFieldStyle
 import com.skyd.compone.component.DefaultTrailingIcon
+import com.skyd.compone.generated.resources.Res as ComponeRes
+import com.skyd.compone.generated.resources.cancel
+import com.skyd.compone.generated.resources.ok
 import com.skyd.podaura.model.preference.appearance.TextFieldStylePreference
-import compone.shared.generated.resources.cancel
-import compone.shared.generated.resources.ok
 import org.jetbrains.compose.resources.stringResource
 import podaura.shared.generated.resources.Res
 import podaura.shared.generated.resources.cancel
@@ -79,8 +80,8 @@ fun TextFieldDialog(
     trailingIcon: @Composable (() -> Unit)? = DefaultTrailingIcon,
     isPassword: Boolean = false,
     errorText: String = "",
-    dismissText: String = stringResource(compone.shared.generated.resources.Res.string.cancel),
-    confirmText: String = stringResource(compone.shared.generated.resources.Res.string.ok),
+    dismissText: String = stringResource(ComponeRes.string.cancel),
+    confirmText: String = stringResource(ComponeRes.string.ok),
     enableConfirm: (String) -> Boolean = { it.isNotBlank() && errorText.isEmpty() },
     onValueChange: (String) -> Unit = {},
     onDismissRequest: () -> Unit = {},

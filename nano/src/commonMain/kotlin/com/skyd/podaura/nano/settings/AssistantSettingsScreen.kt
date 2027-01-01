@@ -389,7 +389,7 @@ fun AssistantSettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                            OutlinedButton(onClick = { send(AssistantSettingsIntent.Reload) }) {
+                            OutlinedButton(onClick = { send(AssistantSettingsIntent.Reload) }, shapes = ButtonDefaults.shapes()) {
                                 Text(stringResource(Res.string.nano_reload))
                             }
                         }
@@ -486,7 +486,7 @@ fun AssistantSettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInfo = false }) {
+                TextButton(onClick = { showInfo = false }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_ok))
                 }
             },
@@ -588,12 +588,13 @@ private fun DeleteProfileDialog(
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.error,
                 ),
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(stringResource(Res.string.nano_delete_profile_confirm))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.nano_cancel))
             }
         },
@@ -628,6 +629,7 @@ private fun ProfileList(
                 onClick = { onEdit(null) },
                 enabled = enabled,
                 modifier = Modifier.testTag("nano_add_profile"),
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,
@@ -765,6 +767,7 @@ private fun ProfileRow(
             IconButton(
                 onClick = onEdit,
                 enabled = enabled,
+                shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Edit,

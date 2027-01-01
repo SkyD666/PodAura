@@ -5,7 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,7 +62,7 @@ internal fun ConversationStorageNotice(state: NanoState, dispatch: (NanoIntent) 
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (storage == ConversationStorageState.LOADING) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val retry = if (storage == ConversationStorageState.SAVE_FAILED) {
@@ -69,7 +70,7 @@ internal fun ConversationStorageNotice(state: NanoState, dispatch: (NanoIntent) 
                     } else {
                         Res.string.nano_retry_open
                     }
-                    TextButton(onClick = { dispatch(NanoIntent.RetrySave) }) {
+                    TextButton(onClick = { dispatch(NanoIntent.RetrySave) }, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(retry))
                     }
                     if (storage.canBackUpAndStartOver) {
@@ -84,6 +85,7 @@ internal fun ConversationStorageNotice(state: NanoState, dispatch: (NanoIntent) 
                         TextButton(
                             onClick = picker::launch,
                             modifier = Modifier.testTag("nano_backup"),
+                            shapes = ButtonDefaults.shapes(),
                         ) {
                             Text(stringResource(Res.string.nano_back_up_and_start_over))
                         }
@@ -95,7 +97,7 @@ internal fun ConversationStorageNotice(state: NanoState, dispatch: (NanoIntent) 
     if (state.session.context is UnreadableContext) {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
             Text(stringResource(Res.string.nano_search_context_required))
-            TextButton(onClick = { dispatch(NanoIntent.ResetContext(state.session.id)) }) {
+            TextButton(onClick = { dispatch(NanoIntent.ResetContext(state.session.id)) }, shapes = ButtonDefaults.shapes()) {
                 Text(stringResource(Res.string.nano_reset_context))
             }
         }

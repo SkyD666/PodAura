@@ -21,9 +21,10 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -277,7 +278,7 @@ internal fun NanoMessageList(
             if (!uiState.available) {
                 item {
                     Text(nanoErrorText(error = AssistantError.UNAVAILABLE))
-                    TextButton(onClick = { dispatch(NanoIntent.OpenSearch) }) {
+                    TextButton(onClick = { dispatch(NanoIntent.OpenSearch) }, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(Res.string.nano_open_search))
                     }
                 }
@@ -383,6 +384,7 @@ internal fun NanoMessageList(
                     .align(Alignment.BottomCenter)
                     .onSizeChanged { latestButtonHeight = it.height }
                     .padding(bottom = 12.dp),
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ArrowDownward,
@@ -430,10 +432,7 @@ private fun AssistantReply(turn: AssistantSessionTurn) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 2.dp
-                        )
+                        LoadingIndicator(modifier = Modifier.size(20.dp))
                         Text(
                             text = nanoProgressText(turn.progress),
                             style = MaterialTheme.typography.bodySmall,
@@ -488,7 +487,8 @@ private fun AssistantTurnNotice(
                 TextButton(
                     onClick = onRetry,
                     enabled = ready,
-                    modifier = Modifier.align(Alignment.End)
+                    modifier = Modifier.align(Alignment.End),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Refresh,

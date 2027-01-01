@@ -30,6 +30,7 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,6 +81,7 @@ fun FilterIcon(
                 if (hasFilter) expandMenu = true
                 else onFilterBarVisibilityChanged(it)
             },
+            shapes = IconButtonDefaults.toggleableShapes(),
         ) {
             Icon(
                 imageVector = Icons.Outlined.FilterAlt,
@@ -213,20 +215,26 @@ internal fun SortSetting(
                 )
             },
             selected = current != FeedBean.SortBy.default,
+            shapes = FilterChipDefaults.shapes(),
+            colors = FilterChipDefaults.tonalFilterChipColors(),
             leadingIcon = {
                 Icon(
                     imageVector = items[current]!!.second,
                     contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
                 )
             },
             trailingIcon = {
                 Icon(
-                    imageVector = if (expandMenu) Icons.Default.ArrowDropUp
-                    else Icons.Default.ArrowDropDown,
+                    imageVector = if (expandMenu) {
+                        Icons.Default.ArrowDropUp
+                    } else {
+                        Icons.Default.ArrowDropDown
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(FilterChipDefaults.IconSize),
                 )
-            }
+            },
         )
         ListMenu(
             expanded = expandMenu,
@@ -341,20 +349,26 @@ private fun FavoriteReadMuteFilter(
                 )
             },
             selected = current != null,
+            shapes = FilterChipDefaults.shapes(),
+            colors = FilterChipDefaults.tonalFilterChipColors(),
             leadingIcon = {
                 Icon(
                     imageVector = items[current]!!.second,
                     contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
                 )
             },
             trailingIcon = {
                 Icon(
-                    imageVector = if (expandMenu) Icons.Default.ArrowDropUp
-                    else Icons.Default.ArrowDropDown,
+                    imageVector = if (expandMenu) {
+                        Icons.Default.ArrowDropUp
+                    } else {
+                        Icons.Default.ArrowDropDown
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(FilterChipDefaults.IconSize),
                 )
-            }
+            },
         )
         ListMenu(
             expanded = expandMenu,

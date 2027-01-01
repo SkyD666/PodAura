@@ -3,6 +3,7 @@ package com.skyd.podaura.nano.capabilities.playlists
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -118,7 +119,7 @@ internal object PlaylistUi : AssistantCapabilityUi {
                             resultId = card.resultId,
                         )
                     )
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_retry))
                 }
             } else if (card.phase != PlaylistPhase.FINISHED) {
@@ -147,7 +148,7 @@ internal object PlaylistUi : AssistantCapabilityUi {
             }
             PlaylistRangeNotice(total = maxOf(card.total, card.listingSize), range = range)
             card.lists.forEachIndexed { index, list ->
-                TextButton(onClick = { onAction(ViewPlaylist(list.id)) }) {
+                TextButton(onClick = { onAction(ViewPlaylist(list.id)) }, shapes = ButtonDefaults.shapes()) {
                     Text("${card.pageOffset + index + 1}. " + list.label(formatDate))
                 }
             }
@@ -162,7 +163,7 @@ internal object PlaylistUi : AssistantCapabilityUi {
                             queue = card.queue,
                         )
                     )
-                }) {
+                }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_playlist_view))
                 }
             }

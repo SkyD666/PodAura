@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -99,7 +100,7 @@ fun TermsOfServiceScreen(onAgree: () -> Unit) {
                 )
             }
             Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                TextButton(onClick = onDisagree) {
+                TextButton(onClick = onDisagree, shapes = ButtonDefaults.shapes()) {
                     Text(text = stringResource(Res.string.terms_of_service_screen_disagree))
                 }
                 Spacer(modifier = Modifier.width(10.dp))
@@ -112,7 +113,8 @@ fun TermsOfServiceScreen(onAgree: () -> Unit) {
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Text(text = stringResource(Res.string.terms_of_service_screen_agree))
                 }

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -111,6 +112,7 @@ internal fun SleepTimerButton(
             enabled = enabled,
             onClick = onClick,
             colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            shapes = ButtonDefaults.shapes(),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -130,7 +132,7 @@ internal fun SleepTimerButton(
             }
         }
     } else {
-        IconButton(onClick = onClick, enabled = enabled, modifier = modifier) {
+        IconButton(onClick = onClick, enabled = enabled, modifier = modifier, shapes = IconButtonDefaults.shapes()) {
             Icon(Icons.Outlined.Bedtime, contentDescription = title)
         }
     }
@@ -198,7 +200,7 @@ internal fun SleepTimerDialog(
                 )
                 TextButton(onClick = {
                     showSettings = false
-                }) { Text(stringResource(Res.string.back)) }
+                }, shapes = ButtonDefaults.shapes()) { Text(stringResource(Res.string.back)) }
             } else {
                 if (state.option != SleepTimerOption.Off) {
                     Text(
@@ -218,7 +220,7 @@ internal fun SleepTimerDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp),
                     )
-                    TextButton(onClick = { showSettings = true }) {
+                    TextButton(onClick = { showSettings = true }, shapes = ButtonDefaults.shapes()) {
                         Text(stringResource(Res.string.sleep_timer_playback_settings))
                     }
                 }

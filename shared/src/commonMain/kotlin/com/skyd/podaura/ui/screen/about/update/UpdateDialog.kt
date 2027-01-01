@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -195,12 +196,12 @@ private fun NewerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onDownloadClick(updateBean) }) {
+            TextButton(onClick = { onDownloadClick(updateBean) }, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.download_update))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.cancel))
             }
         }
@@ -223,7 +224,7 @@ private fun NoUpdateDialog(
         title = { Text(text = stringResource(Res.string.update_check)) },
         text = { Text(text = stringResource(Res.string.update_no_update)) },
         confirmButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.ok))
             }
         }

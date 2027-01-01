@@ -24,8 +24,9 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -192,10 +193,8 @@ fun ImagePreviewScreen(
 
             when (val loadState = uiState.loadState) {
                 ImagePreviewLoadState.Loading -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(40.dp),
+                    LoadingIndicator(
+                        modifier = Modifier.align(Alignment.Center),
                         color = Color.White,
                     )
                 }
@@ -344,7 +343,7 @@ private fun ImageLoadFailed(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Button(onClick = onRetry) {
+        Button(onClick = onRetry, shapes = ButtonDefaults.shapes()) {
             Text(text = stringResource(Res.string.retry))
         }
     }

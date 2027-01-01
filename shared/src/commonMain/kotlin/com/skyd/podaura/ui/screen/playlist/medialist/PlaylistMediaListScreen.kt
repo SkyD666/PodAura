@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -82,6 +83,7 @@ import podaura.shared.generated.resources.created_on
 import podaura.shared.generated.resources.play
 import podaura.shared.generated.resources.playlist_screen_item_count
 import podaura.shared.generated.resources.sort
+import kotlin.time.Duration.Companion.milliseconds
 
 
 @Serializable
@@ -206,7 +208,7 @@ fun PlaylistMediaListScreen(
                             try {
                                 viewModel.reorder(playlistId, fromUrl, toUrl, displayedOrder, coordinator)
                                 // Keep the drag preview until Paging has delivered the committed order.
-                                withTimeoutOrNull(2_000) {
+                                withTimeoutOrNull(2_000.milliseconds) {
                                     snapshotFlow { lazyPagingItems.itemSnapshotList.items.map { it.playlistMediaBean.url } }
                                         .first { it != before && it.isNotEmpty() }
                                 }
@@ -308,6 +310,7 @@ private fun PlaylistInfo(
                         .size(55.dp)
                         .align(Alignment.Bottom),
                     enabled = playlistViewBean.itemCount > 0,
+                    shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PlayArrow,

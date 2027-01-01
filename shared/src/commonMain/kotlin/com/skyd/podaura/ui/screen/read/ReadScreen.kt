@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -40,23 +42,24 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
@@ -76,6 +79,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +92,7 @@ import com.skyd.compone.component.ComponeIconButton
 import com.skyd.compone.component.ComponeScaffold
 import com.skyd.compone.component.ComponeTopBar
 import com.skyd.compone.component.ComponeTopBarStyle
+import com.skyd.compone.component.connectedButtonShapes
 import com.skyd.compone.component.dialog.WaitingDialog
 import com.skyd.compone.component.menu.ActionDropdownMenu
 import com.skyd.compone.component.menu.DropdownMenuAction
@@ -495,11 +502,16 @@ private fun CategoryArea(categories: List<ArticleCategoryBean>) {
         ) {
             val scope = rememberCoroutineScope()
             val clipboard = LocalClipboard.current
+            val buttonHeight = ButtonDefaults.ExtraSmallContainerHeight
             categories.forEach { category ->
-                SuggestionChip(
+                OutlinedButton(
                     onClick = { scope.launch { clipboard.setText(category.category) } },
-                    label = { Text(text = category.category) },
-                )
+                    shapes = ButtonDefaults.shapesFor(buttonHeight),
+                    modifier = Modifier.heightIn(buttonHeight),
+                    contentPadding = ButtonDefaults.contentPaddingFor(buttonHeight),
+                ) {
+                    Text(text = category.category)
+                }
             }
         }
     }
@@ -545,31 +557,42 @@ private fun Content(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (hasTranslation) {
-                SingleChoiceSegmentedButtonRow(
+                Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .widthIn(min = 220.dp, max = 320.dp),
+                        .widthIn(min = 220.dp, max = 320.dp)
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        space = ButtonGroupDefaults.ConnectedSpaceBetween,
+                        alignment = Alignment.CenterHorizontally,
+                    ),
                 ) {
                     TranslationDisplayMode.entries.forEachIndexed { index, mode ->
-                        SegmentedButton(
-                            selected = translationState.displayMode == mode,
-                            onClick = { onTranslationDisplayModeChange(mode) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = TranslationDisplayMode.entries.size,
-                            ),
-                            label = {
-                                Text(
-                                    stringResource(
-                                        if (mode == TranslationDisplayMode.Original) {
-                                            Res.string.translation_original
-                                        } else {
-                                            Res.string.translation_translated
-                                        }
-                                    )
-                                )
+                        ToggleButton(
+                            checked = translationState.displayMode == mode,
+                            onCheckedChange = {
+                                if (it) {
+                                    onTranslationDisplayModeChange(mode)
+                                }
                             },
-                        )
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { role = Role.RadioButton },
+                            shapes = ButtonGroupDefaults.connectedButtonShapes(
+                                TranslationDisplayMode.entries,
+                                index,
+                            ),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (mode == TranslationDisplayMode.Original) {
+                                        Res.string.translation_original
+                                    } else {
+                                        Res.string.translation_translated
+                                    }
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -578,13 +601,13 @@ private fun Content(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    LoadingIndicator(modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = stringResource(Res.string.translation_translating),
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = onCancelTranslation) {
+                    OutlinedButton(onClick = onCancelTranslation, shapes = ButtonDefaults.shapes()) {
                         Icon(Icons.Outlined.Close, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(Res.string.cancel))
@@ -809,6 +832,7 @@ private fun TranslationBottomSheet(
                 Button(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onConfigureProfiles,
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Icon(Icons.Outlined.Settings, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -870,6 +894,7 @@ private fun TranslationBottomSheet(
                     onClick = {
                         selectedProfileId?.let { onTranslate(it, targetLanguage) }
                     },
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     Icon(Icons.Outlined.Translate, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -901,36 +926,36 @@ private fun TranslationProfilePicker(
                 Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
             },
         )
-        DropdownMenu(
+        DropdownMenuPopup(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            profiles.forEach { profile ->
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(profile.name)
-                            Text(
-                                text = listOfNotNull(
-                                    profile.targetLanguage,
-                                    stringResource(Res.string.translation_is_default)
-                                        .takeIf { profile.isDefault },
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    trailingIcon = if (profile.id == selectedProfileId) {
-                        { Icon(Icons.Outlined.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        onProfileSelected(profile)
-                        expanded = false
-                    },
-                )
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(0, 1),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                profiles.forEachIndexed { index, profile ->
+                    val subtitle = listOfNotNull(
+                        profile.targetLanguage,
+                        stringResource(Res.string.translation_is_default)
+                            .takeIf { profile.isDefault },
+                    ).joinToString(" · ")
+                    SelectableDropdownMenuItem(
+                        selected = profile.id == selectedProfileId,
+                        onClick = {
+                            onProfileSelected(profile)
+                            expanded = false
+                        },
+                        text = { Text(profile.name) },
+                        supportingText = subtitle.takeIf { it.isNotEmpty() }?.let {
+                            { Text(it) }
+                        },
+                        selectedLeadingIcon = {
+                            Icon(imageVector = Icons.Outlined.Check, contentDescription = null)
+                        },
+                        shapes = MenuDefaults.itemShape(index, profiles.size),
+                    )
+                }
             }
         }
     }

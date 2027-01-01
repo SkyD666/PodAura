@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.SwapVert
@@ -17,9 +19,11 @@ import androidx.compose.material.icons.outlined.SwipeRight
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -272,11 +276,26 @@ internal fun MediaFileFilterDialog(
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MediaFileFilterPreference.values.forEach { filter ->
-                        SuggestionChip(
+                        val selected = value == filter
+                        FilterChip(
+                            selected = selected,
                             onClick = { value = filter },
                             label = {
                                 Text(suspendString { MediaFileFilterPreference.toDisplayName(filter) })
-                            }
+                            },
+                            shapes = FilterChipDefaults.shapes(),
+                            colors = FilterChipDefaults.tonalFilterChipColors(),
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Done,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                         )
                     }
                 }
@@ -290,7 +309,8 @@ internal fun MediaFileFilterDialog(
                 onClick = {
                     onConfirm(value)
                     onDismissRequest()
-                }
+                },
+                shapes = ButtonDefaults.shapes(),
             ) {
                 Text(
                     text = stringResource(Res.string.ok),
@@ -303,7 +323,7 @@ internal fun MediaFileFilterDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
+            TextButton(onClick = onDismissRequest, shapes = ButtonDefaults.shapes()) {
                 Text(text = stringResource(Res.string.cancel))
             }
         },

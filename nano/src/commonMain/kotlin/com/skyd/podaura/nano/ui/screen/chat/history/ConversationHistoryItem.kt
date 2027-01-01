@@ -12,10 +12,9 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
@@ -37,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.skyd.compone.component.ComponeTooltipBox
+import com.skyd.compone.component.menu.ActionDropdownMenu
+import com.skyd.compone.component.menu.DropdownMenuAction
 import com.skyd.nano.resources.Res
 import com.skyd.nano.resources.nano_delete
 import com.skyd.nano.resources.nano_history_failed
@@ -124,7 +125,8 @@ internal fun ConversationHistoryItem(
             Box {
                 IconButton(
                     onClick = { menu = true },
-                    modifier = Modifier.testTag("nano_history_more_${summary.id}")
+                    modifier = Modifier.testTag("nano_history_more_${summary.id}"),
+                    shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.MoreVert,
@@ -133,35 +135,22 @@ internal fun ConversationHistoryItem(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.nano_rename)) },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Outlined.Edit, contentDescription = null)
-                        },
-                        onClick = {
-                            menu = false
-                            onRename()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = stringResource(Res.string.nano_delete),
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        onClick = {
-                            menu = false
-                            onDelete()
-                        }
+                ActionDropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                ) {
+                    listOf(
+                        DropdownMenuAction(
+                            text = stringResource(Res.string.nano_rename),
+                            icon = Icons.Outlined.Edit,
+                            onClick = onRename,
+                        ),
+                        DropdownMenuAction(
+                            text = stringResource(Res.string.nano_delete),
+                            icon = Icons.Outlined.DeleteOutline,
+                            isDestructive = true,
+                            onClick = onDelete,
+                        ),
                     )
                 }
             }

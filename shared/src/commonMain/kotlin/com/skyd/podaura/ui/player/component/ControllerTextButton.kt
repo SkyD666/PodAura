@@ -27,7 +27,8 @@ internal fun ControllerTextButton(
             // For vertical centering
             .wrapContentHeight(),
         colors = colors,
-        enabled = enabled
+        enabled = enabled,
+        shapes = ButtonDefaults.shapes(),
     ) {
         Text(text = text)
     }

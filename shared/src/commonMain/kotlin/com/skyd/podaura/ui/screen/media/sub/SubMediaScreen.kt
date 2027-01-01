@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -68,7 +69,7 @@ fun SubMediaScreenRoute(media: MediaBean?) {
             title = { Text(text = stringResource(Res.string.warning)) },
             text = { Text(text = stringResource(Res.string.sub_media_screen_path_illegal)) },
             confirmButton = {
-                TextButton(onClick = navBackStack::removeLastOrNull) {
+                TextButton(onClick = navBackStack::removeLastOrNull, shapes = ButtonDefaults.shapes()) {
                     Text(text = stringResource(Res.string.exit))
                 }
             },

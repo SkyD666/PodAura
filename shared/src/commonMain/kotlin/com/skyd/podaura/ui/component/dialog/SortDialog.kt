@@ -5,20 +5,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -85,29 +84,32 @@ fun SortDialog(
                         }
                     }
                 }
-                sortByValues.forEach {
-                    ListItem(
-                        modifier = Modifier.selectable(
-                            selected = sortBy == it,
-                            onClick = { onSortBy(it) },
-                            role = Role.RadioButton
-                        ),
-                        content = { Text(suspendString { onSortByDisplayName(it) }) },
-                        leadingContent = {
-                            onSortByIcon(it)?.let { icon ->
-                                Icon(imageVector = icon, contentDescription = null)
-                            }
-                        },
-                        trailingContent = {
-                            if (sortBy == it) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Done,
-                                    contentDescription = stringResource(Res.string.item_selected),
-                                )
-                            }
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    )
+                Column(
+                    modifier = Modifier.selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    sortByValues.forEachIndexed { index, item ->
+                        val selected = sortBy == item
+                        SegmentedListItem(
+                            selected = selected,
+                            onClick = { onSortBy(item) },
+                            shapes = ListItemDefaults.segmentedShapes(index, sortByValues.size),
+                            content = { Text(suspendString { onSortByDisplayName(item) }) },
+                            leadingContent = {
+                                onSortByIcon(item)?.let { icon ->
+                                    Icon(imageVector = icon, contentDescription = null)
+                                }
+                            },
+                            trailingContent = {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Done,
+                                        contentDescription = stringResource(Res.string.item_selected),
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             }
         },

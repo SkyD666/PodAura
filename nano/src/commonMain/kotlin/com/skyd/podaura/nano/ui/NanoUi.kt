@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -213,7 +214,7 @@ internal fun rememberVerifiedHistoryOpener(
                 )
             },
             confirmButton = {
-                TextButton(onClick = { error = null }) {
+                TextButton(onClick = { error = null }, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.nano_ok))
                 }
             },

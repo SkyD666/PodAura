@@ -135,8 +135,8 @@ import com.skyd.nano.resources.nano_open_search
 import com.skyd.nano.resources.nano_preparing
 import com.skyd.nano.resources.nano_retry
 import com.skyd.nano.resources.nano_settings_title
-import compone.shared.generated.resources.Res as ComponeRes
-import compone.shared.generated.resources.back
+import com.skyd.compone.generated.resources.Res as ComponeRes
+import com.skyd.compone.generated.resources.back
 import io.github.vinceglb.filekit.PlatformFile
 import java.io.File
 import java.nio.file.Files

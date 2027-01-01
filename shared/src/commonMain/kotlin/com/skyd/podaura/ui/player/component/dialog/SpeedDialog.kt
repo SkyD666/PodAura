@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -146,7 +147,7 @@ internal fun SpeedDialog(
                         text = speedTitle,
                         style = MaterialTheme.typography.headlineSmall,
                     )
-                    IconButton(onClick = { applySpeed(1f) }) {
+                    IconButton(onClick = { applySpeed(1f) }, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Rounded.RestartAlt,
                             contentDescription = stringResource(Res.string.reset),

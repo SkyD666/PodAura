@@ -160,7 +160,7 @@ icu4j = { module = "com.ibm.icu:icu4j", version = "79.1" }
 ocpsoft-prettytime = { module = "org.ocpsoft.prettytime:prettytime", version = "5.0.9.Final" }
 
 skyd666-settings = { module = "io.github.skyd666:settings", version = "1.0-beta10" }
-skyd666-compone = { module = "io.github.skyd666:compone", version = "1.0-beta30" }
+skyd666-compone = { module = "io.github.skyd666:compone", version = "1.0-beta31" }
 skyd666-mvi = { module = "io.github.skyd666:mvi", version = "1.0-beta05" }
 
 junit = { module = "junit:junit", version = "4.13.2" }

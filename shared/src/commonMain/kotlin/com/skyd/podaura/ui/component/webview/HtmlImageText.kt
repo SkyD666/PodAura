@@ -171,6 +171,7 @@ private fun ArticleImage(
                             .size(targetSize)
                             .wrapContentSize()
                             .size(IconButtonDefaults.extraSmallContainerSize()),
+                        shapes = IconButtonDefaults.shapes(),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,

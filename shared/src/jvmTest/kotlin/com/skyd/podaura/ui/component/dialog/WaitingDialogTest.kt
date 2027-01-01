@@ -26,8 +26,8 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.skyd.compone.component.dialog.WaitingDialog
-import compone.shared.generated.resources.Res
-import compone.shared.generated.resources.cancel
+import com.skyd.compone.generated.resources.Res
+import com.skyd.compone.generated.resources.cancel
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.skia.Image
 import java.io.File

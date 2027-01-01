@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,7 +63,9 @@ fun AddToPlaylistSheet(
             style = MaterialTheme.typography.titleLarge,
         )
         Spacer(modifier = Modifier.height(6.dp))
-        if (!enabled) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (!enabled) {
+            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
         Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             when (val playlistState = uiState.playlistState) {
                 is PlaylistState.Failed -> ErrorPlaceholder(playlistState.msg)

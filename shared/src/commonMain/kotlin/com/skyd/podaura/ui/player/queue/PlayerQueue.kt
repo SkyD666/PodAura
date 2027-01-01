@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -168,6 +169,7 @@ internal fun PlayerQueue(
                             queueState.positioned = true
                         }
                     },
+                    shapes = IconButtonDefaults.toggleableShapes(),
                 ) {
                     Icon(
                         Icons.Outlined.MyLocation, stringResource(
